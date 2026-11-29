@@ -57,12 +57,12 @@ def manifest(tx, shipment_id, catalog, *, allow_ship_failed=False):
                 row.id,
                 row.source_line_id,
                 row.offer_id,
-                row.name,
-                row.article,
+                card["recipe"]["name"] if card and card.get("recipe") else row.name,
+                card["recipe"]["article"] if card and card.get("recipe") else row.article,
                 row.quantity,
                 tuple((r["kind"], r["value"]) for r in row.references),
                 card["codes"] if card else (),
-                card["card"].image_url if card else None,
+                (card.get("recipe") or {}).get("image_url") or card["card"].image_url if card else None,
                 "cis" in row.required_fields
                 or "cis" in row.optional_fields
                 or bool(card and card["marking_declared"]),
@@ -70,10 +70,18 @@ def manifest(tx, shipment_id, catalog, *, allow_ship_failed=False):
                 tuple(row.required_fields),
                 tuple(row.optional_fields),
                 card["gtins"] if card else (),
+                card.get("recipe", {}) if card else {},
             )
         )
     physical = [
-        (str(i.item_id), i.source_line_id, str(i.offer_id), i.quantity, i.has_components) for i in lines
+        (
+            str(i.item_id),
+            i.source_line_id,
+            str(i.offer_id),
+            i.quantity,
+            i.has_components and i.recipe.get("kind") not in ("set", "kit"),
+        )
+        for i in lines
     ]
     basis = hashlib.sha256(json.dumps(physical, separators=(",", ":")).encode()).hexdigest()
     return PackingManifest(
@@ -247,10 +255,16 @@ def candidates(
 def plan_units(tx, manifest):
     if not manifest.eligible or not manifest.items:
         raise Conflict("Отправление сейчас недоступно для сборки")
-    if any(i.offer_id is None or not i.codes for i in manifest.items):
+    if any(i.offer_id is None or not i.codes and i.recipe.get("kind") != "set" for i in manifest.items):
         raise Conflict("Для товара не найдены штрихкоды. Обновите каталог и сопоставление")
-    if any(i.has_components for i in manifest.items):
+    if any(i.has_components and i.recipe.get("kind") not in ("set", "kit") for i in manifest.items):
         raise Conflict("У товара задан состав. Требуется сборка комплекта")
+    if any(
+        i.recipe.get("kind") in ("set", "kit")
+        and (not i.recipe.get("components") or any(not p["codes"] for p in i.recipe["components"]))
+        for i in manifest.items
+    ):
+        raise Conflict("У части состава нет штрихкода. Проверьте состав товара")
     if sum(i.quantity for i in manifest.items) > 1000:
         raise Conflict("В отправлении слишком много единиц для этой операции")
     # Serialize allocation of the same physical order positions across sibling shipments.

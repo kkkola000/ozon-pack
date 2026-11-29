@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
@@ -86,6 +86,7 @@ class PackingLine:
     required_fields: tuple[str, ...] = ()
     optional_fields: tuple[str, ...] = ()
     gtins: tuple[str, ...] = ()
+    recipe: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

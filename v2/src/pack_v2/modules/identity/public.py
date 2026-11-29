@@ -29,6 +29,15 @@ def _password(value: str) -> str:
 
 class Identity:
     @staticmethod
+    def require_manager(tx, actor):
+        from .models import User
+
+        actor.require("settings")
+        user = tx.get(User, actor.id)
+        if not user or not user.active or user.role not in ("owner", "admin"):
+            raise Forbidden("Изменять данные может владелец или администратор")
+
+    @staticmethod
     def actor_labels(tx, ids):
         from sqlalchemy import select
 

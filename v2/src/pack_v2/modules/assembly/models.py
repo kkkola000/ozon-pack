@@ -106,6 +106,7 @@ class AssemblyLine(Base):
     quantity: Mapped[int] = mapped_column(Integer)
     references: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     marking_hint: Mapped[bool] = mapped_column(default=False, server_default="false")
+    recipe: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     __table_args__ = (CheckConstraint("quantity > 0", name="quantity"),)
 
 
@@ -120,6 +121,7 @@ class AssemblyUnit(Record, Base):
     allocation_id: Mapped[UUID]
     ordinal: Mapped[int] = mapped_column(Integer)
     scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    scan_progress: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     __table_args__ = (
         ForeignKeyConstraint(
             ["account_id", "shipment_id"], ["pack_v2.shipments.account_id", "pack_v2.shipments.id"]

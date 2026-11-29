@@ -13,6 +13,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pack_v2.infrastructure.database import Base, Record
@@ -24,6 +25,18 @@ class Product(Record, Base):
     article: Mapped[str | None] = mapped_column(String(200))
     archived: Mapped[bool] = mapped_column(default=False, server_default="false")
     revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    main_offer_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("pack_v2.offers.id", use_alter=True, name="fk_products_main_offer_id_offers")
+    )
+    use_source_name: Mapped[bool] = mapped_column(default=False, server_default="false")
+    use_source_article: Mapped[bool] = mapped_column(default=False, server_default="false")
+    composition_kind: Mapped[str] = mapped_column(String(16), default="ordinary", server_default="ordinary")
+    composition_active: Mapped[bool] = mapped_column(default=False, server_default="false")
+    merged_into_id: Mapped[UUID | None] = mapped_column(ForeignKey("pack_v2.products.id"), index=True)
+    __table_args__ = (
+        CheckConstraint("composition_kind IN ('ordinary','set','kit')", name="composition_kind"),
+        CheckConstraint("revision >= 0", name="revision"),
+    )
 
 
 class Offer(Record, Base):
@@ -89,6 +102,7 @@ class ProductComponent(Base):
     part_key: Mapped[str] = mapped_column(String(64), primary_key=True)
     component_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.products.id"))
     quantity: Mapped[int] = mapped_column(Integer)
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     __table_args__ = (
         CheckConstraint("quantity > 0", name="quantity"),
         CheckConstraint("product_id <> component_id", name="not_self"),
@@ -122,3 +136,19 @@ class CatalogSync(Record, Base):
             postgresql_where=text("status IN ('queued','running','retrying')"),
         ),
     )
+
+
+class LinkSkip(Base):
+    __tablename__ = "catalog_link_skips"
+    article: Mapped[str] = mapped_column(String(256), primary_key=True)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
+class CatalogCommand(Base):
+    __tablename__ = "catalog_commands"
+    command_id: Mapped[UUID] = mapped_column(primary_key=True)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.users.id"), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    outcome: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))

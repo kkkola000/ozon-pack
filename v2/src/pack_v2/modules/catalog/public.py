@@ -10,12 +10,16 @@ from pack_v2.shared.errors import DomainError
 
 from . import repository as store
 from .contracts import CatalogPage
-from .models import CatalogSync, Offer, OfferCode, ProductCode, ProductComponent
+from .locking import lock
+from .models import CatalogSync, Offer, OfferCode, Product, ProductCode, ProductComponent
+from .recipes import snapshots
+from .warehouse import Warehouse
 
 
 class Catalog:
     def __init__(self, db: Database, connections: Connections):
         self.db, self.connections = db, connections
+        self.workspace = Warehouse(db, connections)
         self.sync = AccountSync(
             db,
             connections,
@@ -72,6 +76,7 @@ class Catalog:
     @staticmethod
     def packing_cards(tx, ids):
         """Current scan codes from the offer and explicitly linked warehouse product."""
+        lock(tx, shared=True)
         rows = list(tx.scalars(select(Offer).where(Offer.id.in_(ids))))
         cards = {r.id: r for r in store.views(tx, rows)}
         product_ids = {r.product_id for r in rows if r.product_id}
@@ -93,16 +98,13 @@ class Catalog:
             codes.setdefault(siblings[code.offer_id], set()).add(code.value)
             if code.kind == "gtin":
                 gtins.setdefault(siblings[code.offer_id], set()).add(code.value)
-        components = set(
-            tx.scalars(
-                select(ProductComponent.product_id).where(ProductComponent.product_id.in_(product_ids))
-            )
-        )
+        recipes = snapshots(tx, product_ids)
         return {
             r.id: {
                 "card": cards[r.id],
                 "codes": tuple(sorted(set(cards[r.id].codes) | codes.get(r.product_id, set()))),
-                "has_components": r.product_id in components,
+                "has_components": recipes.get(r.product_id, {}).get("has_components", False),
+                "recipe": recipes.get(r.product_id, {}),
                 "marking_declared": r.marking_declared is True,
                 "gtins": tuple(sorted(own_gtins.get(r.id, set()) | gtins.get(r.product_id, set()))),
             }
@@ -111,6 +113,7 @@ class Catalog:
 
     @staticmethod
     def packing_code_offers(tx, code, account_id=None):
+        lock(tx, shared=True)
         direct = Catalog.code_offers(tx, code, account_id)
         product_ids = (
             select(ProductCode.product_id)
@@ -124,11 +127,25 @@ class Catalog:
         query = select(Offer.id).where(Offer.product_id.in_(product_ids))
         if account_id:
             query = query.where(Offer.account_id == account_id)
-        return direct | set(tx.scalars(query))
+        matched = direct | set(tx.scalars(query))
+        parent_ids = (
+            select(ProductComponent.product_id)
+            .join(Product, Product.id == ProductComponent.product_id)
+            .where(
+                ProductComponent.component_id.in_(product_ids),
+                Product.composition_kind == "set",
+                Product.composition_active.is_(True),
+            )
+        )
+        parents = select(Offer.id).where(Offer.product_id.in_(parent_ids))
+        if account_id:
+            parents = parents.where(Offer.account_id == account_id)
+        return matched | set(tx.scalars(parents))
 
     @staticmethod
     def print_codes(tx, offer_ids, prefix):
         """Prefer this offer's marketplace code; warehouse fallback excludes OZN/MRKT."""
+        lock(tx, shared=True)
         offers = list(tx.scalars(select(Offer).where(Offer.id.in_(offer_ids))))
         own, fallback = {}, {}
         products = {o.product_id for o in offers if o.product_id}
@@ -146,12 +163,20 @@ class Catalog:
         ):
             if printable(code.value) and not code.value.upper().startswith(("OZN", "MRKT")):
                 fallback.setdefault(code.product_id, []).append(code.value)
-        for code, product_id in tx.execute(
-            select(OfferCode, Offer.product_id)
-            .join(Offer, Offer.id == OfferCode.offer_id)
-            .where(Offer.product_id.in_(products))
-            .order_by(OfferCode.value)
-        ):
+        from .models import Product
+
+        main_offers = dict(
+            tx.execute(select(Product.id, Product.main_offer_id).where(Product.id.in_(products))).all()
+        )
+        linked_codes = list(
+            tx.execute(
+                select(OfferCode, Offer.product_id, Offer.id)
+                .join(Offer, Offer.id == OfferCode.offer_id)
+                .where(Offer.product_id.in_(products))
+            )
+        )
+        linked_codes.sort(key=lambda entry: (entry[2] != main_offers.get(entry[1]), entry[0].value))
+        for code, product_id, _ in linked_codes:
             if printable(code.value) and not code.value.upper().startswith(("OZN", "MRKT")):
                 fallback.setdefault(product_id, []).append(code.value)
         result = {}

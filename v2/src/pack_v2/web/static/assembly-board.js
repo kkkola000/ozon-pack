@@ -7,6 +7,7 @@
   const message = root.querySelector('[data-refresh-message]');
   const scope = root.dataset.account ? '?account_id=' + encodeURIComponent(root.dataset.account) : '';
   let loading = false, posting = false, tracked = new Set(), pendingReload = false, submissionErrors = [], lastRows = null;
+  let pollTimer = null, generation = 0;
   const element = (tag, text, cls) => {
     const node = document.createElement(tag);
     if (text !== undefined) node.textContent = text;
@@ -81,19 +82,23 @@
   async function reload() {
     if (loading) { pendingReload = true; return; }
     loading = true;
+    const requestedGeneration = generation;
     try {
       const response = await fetch('/api/v2/assembly/board' + scope, {signal:AbortSignal.timeout(15000)});
       if (!response.ok) throw new Error('Не удалось обновить список заказов');
-      render(await response.json());
+      const board = await response.json();
+      if (requestedGeneration === generation) render(board);
     } catch (error) {
       if (tracked.size) note('Не удалось получить результат обновления. Проверим повторно.', true);
     } finally {
       loading = false;
       if (pendingReload) { pendingReload = false; reload(); }
+      else schedulePoll();
     }
   }
   refresh.addEventListener('click', async () => {
     if (posting || refresh.disabled) return;
+    generation++;
     posting = true; refresh.disabled = true; refresh.classList.add('is-pending'); refresh.textContent = 'Обновляем заказы…';
     note('Запрашиваем свежие заказы у площадок…');
     try {
@@ -107,9 +112,10 @@
       tracked = new Set(result.run_ids); submissionErrors = result.errors;
       note(result.errors.length ? result.errors.join('. ') : tracked.size ? 'Заказы загружаются…' : 'Нет активных кабинетов для обновления', result.errors.length > 0);
     } catch (error) { note(error.message || 'Не удалось запросить заказы', true); }
-    finally { posting = false; refresh.disabled = false; refresh.classList.remove('is-pending'); refresh.textContent = 'Обновить заказы'; reload(); }
+    finally { generation++; posting = false; refresh.disabled = false; refresh.classList.remove('is-pending'); refresh.textContent = 'Обновить заказы'; reload(); }
   });
   root.addEventListener('assembly-board-change', reload);
-  async function poll() { if (!document.hidden) await reload(); setTimeout(poll, tracked.size ? 1000 : 15000); }
+  function schedulePoll() { clearTimeout(pollTimer); pollTimer = setTimeout(poll, tracked.size ? 1000 : 15000); }
+  async function poll() { if (!document.hidden) await reload(); else schedulePoll(); }
   poll();
 })();

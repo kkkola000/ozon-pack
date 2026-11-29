@@ -110,6 +110,14 @@ class SplitExecution:
                 u.unit_id: u.scanned_at
                 for u in tx.scalars(select(AssemblyUnit).where(AssemblyUnit.session_id == session.id))
             }
+            original_progress = {
+                u.unit_id: u.scan_progress
+                for u in tx.scalars(select(AssemblyUnit).where(AssemblyUnit.session_id == session.id))
+            }
+            original_recipes = {
+                line.source_line_id: line.recipe
+                for line in tx.scalars(select(AssemblyLine).where(AssemblyLine.session_id == session.id))
+            }
             result = []
             if self.r.documents:
                 self.r.documents.invalidate(tx, row.shipment_id)
@@ -148,6 +156,7 @@ class SplitExecution:
                             quantity=item.quantity,
                             references=list(item.references),
                             marking_hint=item.marking_hint,
+                            recipe=original_recipes.get(item.source_line_id, {}),
                         )
                     )
                 tx.flush()
@@ -165,6 +174,7 @@ class SplitExecution:
                             allocation_id=UUID(entry["allocation_id"]),
                             ordinal=index,
                             scanned_at=original_checks[uid],
+                            scan_progress=original_progress[uid],
                         )
                     )
                 if session.status != "cancelled" and self.r.on_complete:

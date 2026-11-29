@@ -653,3 +653,266 @@ body.assembly-is-open { overflow: hidden; }
 [data-return-line] textarea { min-width: 170px; width: 100%; min-height: 64px; font: inherit; color: var(--text); border: 1px solid var(--line-strong); border-radius: 10px; padding: 8px; }
 [data-return-select] { width: 20px; height: 20px; }
 @media print { @page { size: A4; margin: 12mm; } body:has([data-print-document]) .topbar, body:has([data-print-document]) footer, .no-print { display: none !important; } body:has([data-print-document]) .wrap { max-width: none; padding: 0; } body:has([data-print-document]) .panel { box-shadow: none; border: 0; padding: 0; } body:has([data-print-document]) tr { break-inside: avoid; } }
+
+/* Catalog workspace: existing panel colors, forms and shared navigation. */
+.catalog-shop {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  font-size:13px;
+  line-height:1.5;
+  margin:4px 0;
+  white-space:nowrap}
+  .catalog-dot {
+    display:inline-block;
+    width:8px;
+    height:8px;
+    border-radius:50%;
+    background:var(--accent);
+    flex-shrink:0}
+    .catalog-dot.yandex {
+      background:#ff4926}
+      .catalog-actions,.warehouse-cabinets,.warehouse-subtabs {
+        display:flex;
+        align-items:center;
+        gap:10px;
+        flex-wrap:wrap}
+        .catalog-actions form {
+          margin:0}
+          .warehouse-cabinets .chip {
+            display:inline-flex;
+            align-items:center;
+            gap:8px;
+            padding:10px 15px;
+            border:1px solid var(--line-strong);
+            border-radius:24px;
+            color:var(--text);
+            font-weight:600}
+            .warehouse-cabinets .chip.active {
+              border-color:var(--accent);
+              box-shadow:inset 0 0 0 1px var(--accent);
+              background:#fff}
+              .warehouse-tabs {
+                display:flex;
+                gap:24px;
+                margin-bottom:20px;
+                border-bottom:1px solid var(--line)}
+                .warehouse-tabs>a {
+                  padding:0 0 14px;
+                  color:var(--muted);
+                  font-weight:600;
+                  border-bottom:2px solid transparent}
+                  .warehouse-tabs>a.active {
+                    color:var(--text);
+                    border-color:var(--accent)}
+                    .warehouse-subtabs {
+                      margin-bottom:16px}
+                      .warehouse-subtabs .chip {
+                        padding:8px 12px;
+                        background:var(--surface);
+                        border-radius:10px;
+                        color:var(--muted)}
+                        .warehouse-subtabs .chip.active {
+                          color:var(--accent);
+                          background:var(--accent-soft)}
+                          .warehouse-subtabs>button {
+                            margin-left:auto}
+                            .warehouse-photo {
+                              width:64px;
+                              height:72px;
+                              object-fit:contain;
+                              border-radius:10px;
+                              flex-shrink:0;
+                              border:1px solid var(--line)}
+                              .warehouse-photo.placeholder {
+                                display:grid;
+                                place-items:center;
+                                background:var(--surface);
+                                color:var(--muted)}
+                                .warehouse-name {
+                                  color:var(--text);
+                                  font-weight:650}
+                                  .warehouse-name:hover {
+                                    color:var(--accent)}
+                                    .warehouse-source {
+                                      margin-top:8px}
+                                      .warehouse-source>div {
+                                        padding:10px 0}
+                                        .warehouse-back {
+                                          display:inline-block;
+                                          margin-bottom:16px}
+                                          .warehouse-intro {
+                                            display:flex;
+                                            align-items:center;
+                                            gap:18px;
+                                            margin:20px 0}
+                                            .warehouse-intro h2 {
+                                              font-size:21px}
+                                              .warehouse-edit-grid {
+                                                display:grid;
+                                                grid-template-columns:1fr 1fr;
+                                                gap:20px}
+                                                .warehouse-edit-grid .panel+.panel {
+                                                  margin-top:0}
+                                                  .warehouse-space {
+                                                    margin-top:20px}
+                                                    .warehouse-save {
+                                                      margin:20px 0;
+                                                      justify-content:flex-end}
+                                                      .warehouse-source-codes>div {
+                                                        display:flex;
+                                                        justify-content:space-between;
+                                                        gap:16px;
+                                                        padding:7px 0}
+                                                        .warehouse-check {
+                                                          display:flex!important;
+                                                          flex-direction:row!important;
+                                                          align-items:center;
+                                                          gap:8px;
+                                                          margin:14px 0!important}
+                                                          .warehouse-check input {
+                                                            width:auto!important}
+                                                            .warehouse-own-row,.warehouse-usage {
+                                                              display:flex;
+                                                              align-items:center;
+                                                              justify-content:space-between;
+                                                              gap:12px;
+                                                              margin-top:12px}
+                                                              .warehouse-usage {
+                                                                padding:10px 0;
+                                                                border-bottom:1px solid var(--line)}
+                                                                .warehouse-match {
+                                                                  border:1px solid var(--line);
+                                                                  border-radius:14px;
+                                                                  overflow:hidden;
+                                                                  margin:18px 0}
+                                                                  .warehouse-match-heading {
+                                                                    display:flex;
+                                                                    justify-content:space-between;
+                                                                    gap:12px;
+                                                                    align-items:center;
+                                                                    background:var(--surface);
+                                                                    padding:16px}
+                                                                    .warehouse-match-heading input[type=checkbox] {
+                                                                      width:auto;
+                                                                      accent-color:var(--accent)}
+                                                                      .catalog-summary {
+                                                                        display:flex;
+                                                                        align-items:center;
+                                                                        justify-content:space-between;
+                                                                        gap:12px}
+                                                                        .catalog-picker {
+                                                                          width:min(1000px,95vw);
+                                                                          border:1px solid var(--line);
+                                                                          border-radius:18px;
+                                                                          padding:24px;
+                                                                          color:var(--text);
+                                                                          max-height:90vh}
+                                                                          .catalog-picker::backdrop {
+                                                                            background:#001a3466}
+                                                                            .catalog-picker-filter {
+                                                                              display:flex;
+                                                                              gap:12px;
+                                                                              margin:16px 0}
+                                                                              .catalog-picker-filter input {
+                                                                                flex:1;
+                                                                                min-width:0}
+                                                                                .catalog-picker-filter select {
+                                                                                  max-width:250px}
+                                                                                  .catalog-picker-row {
+                                                                                    display:flex;
+                                                                                    justify-content:space-between;
+                                                                                    align-items:center;
+                                                                                    gap:14px;
+                                                                                    padding:12px 0;
+                                                                                    border-bottom:1px solid var(--line)}
+                                                                                    .catalog-picker-row>div {
+                                                                                      min-width:0}
+                                                                                      .catalog-picker [data-picker-selected] {
+                                                                                        padding:12px 0}
+                                                                                        .catalog-picker .catalog-actions {
+                                                                                          justify-content:flex-end;
+                                                                                          margin-top:16px}
+                                                                                          .catalog-picker-row input[type=radio] {
+                                                                                            width:auto}
+                                                                                            .catalog-recipe-choice {
+                                                                                              display:block;
+                                                                                              margin-top:16px}
+                                                                                              .catalog-picker select,.warehouse-subtabs select,[data-catalog-editor] select {
+                                                                                                padding:10px 14px;
+                                                                                                border:1px solid var(--line-strong);
+                                                                                                border-radius:12px;
+                                                                                                background:#fff;
+                                                                                                color:var(--text);
+                                                                                                font:inherit}
+                                                                                                [data-catalog-editor] fieldset {
+                                                                                                  border:0;
+                                                                                                  padding:0;
+                                                                                                  margin:0;
+                                                                                                  min-width:0}
+                                                                                                  [data-catalog-editor] label {
+                                                                                                    display:block;
+                                                                                                    color:var(--muted);
+                                                                                                    font-size:13px;
+                                                                                                    margin-bottom:12px}
+                                                                                                    [data-catalog-editor] label>input[type=text] {
+                                                                                                      display:block;
+                                                                                                      width:100%;
+                                                                                                      margin-top:7px}
+                                                                                                      [data-catalog-editor] .catalog-actions input[type=text] {
+                                                                                                        flex:1;
+                                                                                                        min-width:0}
+                                                                                                        .warehouse-manual-part {
+                                                                                                          display:grid;
+                                                                                                          grid-template-columns:1fr 1fr auto;
+                                                                                                          gap:12px;
+                                                                                                          align-items:end;
+                                                                                                          margin-top:16px}
+                                                                                                          .warehouse-manual-part[hidden] {
+                                                                                                            display:none}
+                                                                                                            .catalog-component-quantity {
+                                                                                                              width:85px}
+                                                                                                              .assembly-components {
+                                                                                                                display:grid;
+                                                                                                                gap:6px;
+                                                                                                                margin-top:10px}
+                                                                                                                .assembly-component {
+                                                                                                                  display:flex;
+                                                                                                                  align-items:center;
+                                                                                                                  justify-content:space-between;
+                                                                                                                  gap:14px;
+                                                                                                                  padding:6px 10px;
+                                                                                                                  background:var(--surface);
+                                                                                                                  border-radius:8px;
+                                                                                                                  font-size:13px}
+                                                                                                                  .assembly-component.complete {
+                                                                                                                    color:var(--ok)}
+                                                                                                                    @media(max-width:750px){
+                                                                                                                      .warehouse-edit-grid{
+                                                                                                                        grid-template-columns:1fr}
+                                                                                                                        .warehouse-tabs{
+                                                                                                                          gap:14px;
+                                                                                                                          font-size:13px}
+                                                                                                                          .warehouse-match-heading,.catalog-summary{
+                                                                                                                            align-items:flex-start;
+                                                                                                                            flex-direction:column}
+                                                                                                                            .catalog-picker-filter{
+                                                                                                                              flex-wrap:wrap}
+                                                                                                                              .warehouse-manual-part{
+                                                                                                                                grid-template-columns:1fr}
+                                                                                                                                .warehouse-source-codes>div{
+                                                                                                                                  flex-direction:column;
+                                                                                                                                  gap:3px}
+                                                                                                                                  .warehouse-cabinets .chip{
+                                                                                                                                    font-size:13px}
+                                                                                                                                    .warehouse-usage{
+                                                                                                                                      flex-wrap:wrap}
+                                                                                                                                    }
+                                                                                                                                    .catalog-component-quantity {
+                                                                                                                                      padding:9px 12px;
+                                                                                                                                      border:1px solid var(--line-strong);
+                                                                                                                                      border-radius:10px;
+                                                                                                                                      background:var(--bg);
+                                                                                                                                      color:var(--text);
+                                                                                                                                      font:inherit;
+                                                                                                                                      line-height:1.5}

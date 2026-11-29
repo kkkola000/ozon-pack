@@ -69,8 +69,15 @@ def test_yandex_scanner_gtd_status_ready_and_archive(flow, owner, browser_page):
     expect(page.locator(".assembly-gtd .access-ok")).to_have_text("ГТД принята Яндекс Маркетом")
     page.get_by_role("button", name="Завершить сборку", exact=True).click()
     expect(page.locator("[data-assembly-message]")).to_contain_text("Яндекс Маркет обрабатывает сборку")
-    session = until(flow, owner, session, lambda s: s["status"] == "ready")
-    expect(page.locator("[data-assembly-message]")).to_contain_text("подтвердил готовность отправления к отгрузке", timeout=12000)
+    session = until(
+        flow,
+        owner,
+        session,
+        lambda s: s["status"] == "ready" and any(label["status"] == "ready" for label in s["labels"]),
+    )
+    expect(page.locator("[data-assembly-message]")).to_contain_text(
+        "подтвердил готовность отправления к отгрузке", timeout=12000
+    )
     assert not errors
     page.screenshot(path="/tmp/ozon-pack-v2-yandex-fulfillment.png", full_page=True)
     page.goto("http://testserver/reports/stickers")

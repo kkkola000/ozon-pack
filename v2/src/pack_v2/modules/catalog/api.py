@@ -6,8 +6,7 @@ from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import RedirectResponse
 
 from pack_v2.web.deps import current, manager
-from pack_v2.web.query import SYNC_STATUSES, AccountFilter, SyncRequest, msk
-from pack_v2.web.views import render
+from pack_v2.web.query import AccountFilter, SyncRequest
 
 STATES = {
     "all": "Все товары",
@@ -19,6 +18,10 @@ STATES = {
 
 def build_router() -> APIRouter:
     router = APIRouter()
+    from .workspace_api import build_router as workspace_router
+    from .workspace_api import page as workspace_page
+
+    router.include_router(workspace_router())
 
     @router.get("/products")
     def products(
@@ -27,40 +30,23 @@ def build_router() -> APIRouter:
         q: Annotated[str, Query(max_length=512)] = "",
         state: Literal["all", "active", "archived", "missing"] = "all",
         page: Annotated[int, Query(ge=1, le=10000)] = 1,
+        cab: Annotated[str, Query(max_length=4000)] = "",
+        tab: Literal["catalog", "sets", "match"] = "catalog",
+        view: Literal["new", "linked", "skipped"] = "new",
+        kind: Literal["all", "ordinary", "set", "kit"] = "all",
     ):
         saved = current(request)
-        saved.user.require("products")
-        catalog = request.app.state.catalog
-        result = catalog.list_offers(saved.user, account_id=account_id, query=q, state=state, page=page)
-        accounts = request.app.state.connections.account_labels(saved.user)
-
-        def page_url(number):
-            params = {"q": q, "state": state, "page": number}
-            if account_id:
-                params["account_id"] = str(account_id)
-            return "/products?" + urlencode(params)
-
-        return render(
+        return workspace_page(
             request,
-            "products.html",
-            saved=saved,
-            title="Товары",
-            active_tab="products",
-            result=result,
-            accounts=accounts,
-            account_names={a.id: a.title for a in accounts},
-            account_markets={
-                a.id: "Яндекс Маркет" if a.marketplace == "yandex" else "Ozon" for a in accounts
-            },
-            syncs=catalog.sync_status(saved.user),
-            sync_statuses=SYNC_STATUSES,
-            states=STATES,
-            selected_account=account_id,
+            saved,
+            account_id=account_id,
+            cab=cab,
             q=q,
             state=state,
-            page_url=page_url,
-            queued=request.query_params.get("queued"),
-            msk=msk,
+            kind=kind,
+            tab=tab,
+            view=view,
+            page=page,
         )
 
     @router.get("/api/v2/products")

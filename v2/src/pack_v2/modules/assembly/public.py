@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import re
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -12,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.shared.errors import Conflict, DomainError, NotFound
 
+from . import composition
 from .models import ACTIVE, AssemblyCommand, AssemblyLine, AssemblySession, AssemblyUnit
 
 
@@ -198,7 +200,7 @@ class Assembly:
             tx,
             row.instance_context_id,
             manifest,
-            {u.unit_id for u in physical if u.scanned_at is not None},
+            {u.unit_id for u in physical if composition.started(u)},
             row.last_unit_id,
         )
         if status == "stale":
@@ -220,6 +222,7 @@ class Assembly:
                 .order_by(AssemblyLine.source_line_id)
             )
         )
+        recipes = composition.state(lines, physical)
         if split_done:
             data = self.instances.completed_split_view(tx, row.instance_context_id, lines)
         for line in lines:
@@ -232,7 +235,8 @@ class Assembly:
                     "need": line.quantity,
                     "scanned": scanned.get(line.item_id, 0),
                     "references": line.references,
-                    "codes": list(live.codes) if live else [],
+                    "codes": (line.recipe or {}).get("codes", list(live.codes) if live else []),
+                    "composition": recipes.get(line.item_id),
                     "image_url": live.image_url if live else None,
                     "marking_hint": line.marking_hint or bool(live and live.marking_hint),
                 }
@@ -332,7 +336,8 @@ class Assembly:
         units = list(
             tx.scalars(
                 select(AssemblyUnit.unit_id).where(
-                    AssemblyUnit.session_id == row.id, AssemblyUnit.scanned_at.is_not(None)
+                    AssemblyUnit.session_id == row.id,
+                    or_(AssemblyUnit.scanned_at.is_not(None), AssemblyUnit.scan_progress != {}),
                 )
             )
         )
@@ -774,6 +779,7 @@ class Assembly:
                         quantity=i.quantity,
                         references=list(i.references),
                         marking_hint=i.marking_hint,
+                        recipe={**i.recipe, "gtins": list(i.gtins)} if i.recipe else {},
                     )
                     for i in manifest.items
                 )
@@ -826,18 +832,28 @@ class Assembly:
         )
 
     def _count(self, tx, actor, row, manifest, code):
-        checked = list(
-            tx.scalars(
-                select(AssemblyUnit).where(
-                    AssemblyUnit.session_id == row.id, AssemblyUnit.scanned_at.is_not(None)
-                )
-            )
-        )
+        checked = list(tx.scalars(select(AssemblyUnit).where(AssemblyUnit.session_id == row.id)))
         data = self.instances.view(
-            tx, row.instance_context_id, manifest, {u.unit_id for u in checked}, row.last_unit_id
+            tx,
+            row.instance_context_id,
+            manifest,
+            {u.unit_id for u in checked if composition.started(u)},
+            row.last_unit_id,
         )
         pending = data.get("pending_unit_id")
         if _mark_like(code) and pending:
+            frozen = {
+                line.item_id: line.recipe
+                for line in tx.scalars(select(AssemblyLine).where(AssemblyLine.session_id == row.id))
+                if line.recipe
+            }
+            manifest = replace(
+                manifest,
+                items=tuple(
+                    replace(i, gtins=tuple(frozen[i.item_id]["gtins"])) if i.item_id in frozen else i
+                    for i in manifest.items
+                ),
+            )
             try:
                 with tx.begin_nested():
                     saved = self.instances.capture(
@@ -866,31 +882,12 @@ class Assembly:
             return _result(
                 False, "Сначала отсканируйте Честный знак выбранной единицы товара", "mark_required"
             )
-        candidates = [i.item_id for i in manifest.items if code in i.codes]
-        pending = tx.scalars(
-            select(AssemblyUnit)
-            .where(
-                AssemblyUnit.session_id == row.id,
-                AssemblyUnit.item_id.in_(candidates),
-                AssemblyUnit.scanned_at.is_(None),
-            )
-            .order_by(AssemblyUnit.ordinal)
-        ).all()
-        ids = {u.item_id for u in pending}
-        if len(ids) > 1:
-            return _result(
-                False, "Код совпадает у нескольких товаров. Отсканируйте уникальный штрихкод", "ambiguous"
-            )
-        if not pending:
-            return _result(
-                False,
-                "Все единицы этого товара уже отсканированы"
-                if candidates
-                else "Товар не входит в состав отправления",
-                "already_counted" if candidates else "wrong_product",
-            )
-        unit = pending[0]
-        unit.scanned_at = datetime.now(UTC)
+        lines = list(tx.scalars(select(AssemblyLine).where(AssemblyLine.session_id == row.id)))
+        unit, complete, message, error = composition.count(
+            lines, checked, {i.item_id: i.codes for i in manifest.items}, code
+        )
+        if error:
+            return _result(False, message, error)
         row.last_unit_id = unit.unit_id
         row.lease_until = self._until()
         row.revision += 1
@@ -906,7 +903,9 @@ class Assembly:
                 },
             )
         )
-        return _result(True, "Товар проверен", "accepted", unit_id=str(unit.unit_id))
+        return _result(
+            True, message, "accepted" if complete else "component_scanned", unit_id=str(unit.unit_id)
+        )
 
     def scan(self, actor, command_id, session_id, token, revision, code):
         code = _scan_code(code)
@@ -1165,7 +1164,7 @@ class Assembly:
             unit = tx.scalar(
                 select(AssemblyUnit).where(AssemblyUnit.session_id == row.id, AssemblyUnit.unit_id == unit_id)
             )
-            if row.status != "scanning" or unit is None or unit.scanned_at is None:
+            if row.status != "scanning" or unit is None or not composition.started(unit):
                 return row, _result(False, "Сначала отсканируйте товар", "not_scanned")
             try:
                 with tx.begin_nested():

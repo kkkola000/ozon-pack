@@ -11,7 +11,7 @@ class Module:
 MODULES = (
     Module("identity", "Пользователи и доступ", "staff_management"),
     Module("integrations", "Интеграции", "connections"),
-    Module("catalog", "Товары", "synchronization"),
+    Module("catalog", "Товары", "warehouse_editor"),
     Module("orders", "Заказы", "synchronization"),
     Module("assembly", "Сборка", "ozon_readiness"),
     Module("instance_data", "Данные экземпляров", "ozon_submission"),

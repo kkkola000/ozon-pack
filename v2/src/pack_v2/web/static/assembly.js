@@ -112,6 +112,16 @@
         const sku = item.references.filter(pair => pair[0] === 'sku').map(pair => pair[1]).join(', ');
         description.append(make('div', 'muted small', `Артикул ${item.article || '—'}${sku ? ' · SKU ' + sku : ''}`));
         description.append(make('div', 'muted small code-value', `ШК ${item.codes.join(', ') || '—'}`));
+        if (item.composition) {
+          description.append(make('span', 'badge accent', item.composition.kind === 'kit' ? 'Комплект' : 'Набор'));
+          const parts = item._unitId ? item.composition.units[item._unitId]?.parts || [] : item.composition.parts;
+          const group = make('div', 'assembly-components');
+          for (const part of parts) {
+            const row = make('div', `assembly-component ${part.scanned >= part.need ? 'complete' : ''}`);
+            row.append(make('span', '', part.name), make('b', '', `${part.scanned} / ${part.need}`)); group.append(row);
+          }
+          description.append(group);
+        }
         if (selected && session.status === 'scanning') description.append(make('span', 'badge accent', 'Сканируйте этот товар'));
         info.append(description); card.append(info);
         const extra = session.data?.items?.[item.id];
