@@ -42,7 +42,7 @@ def test_omission_checkbox_and_final_label_scan_keep_working(ready_pipeline, own
         expect(field).to_be_disabled()
         assert not errors
         page.wait_for_function("!document.querySelector('[data-network-retry]:not([hidden])')")
-        expect(page.locator("[data-scanner-state]")).to_have_text("Проверяем данные…")
+        expect(page.locator("[data-assembly-message]")).to_have_text("Проверяем данные экземпляров на площадке")
         view = finish_data(ready_pipeline, owner, view)
         expect(page.locator(".assembly-gtd .access-ok")).to_have_text("ГТД принята Ozon", timeout=12000)
         checkbox.uncheck()
@@ -62,10 +62,10 @@ def test_omission_checkbox_and_final_label_scan_keep_working(ready_pipeline, own
             expect(page.locator("[data-assembly-count]")).to_have_text(f"{expected} из 3")
         scanner.fill("ii50082908916")
         scanner.press("Enter")
-        expect(page.locator("[data-assembly-stage]")).to_have_text("Ozon обрабатывает сборку")
+        expect(page.locator("[data-assembly-message]")).to_contain_text("Ozon обрабатывает сборку")
         run_ready(ready_pipeline)
         run_ready(ready_pipeline)
-        expect(page.locator("[data-assembly-stage]")).to_have_text("Готов к отгрузке", timeout=12000)
+        expect(page.locator("[data-assembly-message]")).to_contain_text("подтвердил готовность отправления к отгрузке", timeout=12000)
         assert assembly.session(owner, UUID(view["id"]))["status"] == "ready"
         assert not errors
         assert len(remote.ship_calls) == 1

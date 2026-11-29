@@ -56,17 +56,12 @@
     document.body.classList.toggle('assembly-is-open', Boolean(session));
     root.querySelector('.assembly-home-scanner').hidden = Boolean(session);
     const waiting = busy && !session || session?.status === 'opening';
-    root.querySelectorAll('[data-scan-input]').forEach(node => { node.readOnly = paused || waiting || Boolean(layoutDraft) || Boolean(session && session.status !== 'scanning'); });
+    root.querySelectorAll('[data-scan-input]').forEach(node => { node.readOnly = paused || waiting || Boolean(layoutDraft) || Boolean(session && !['scanning', 'blocked'].includes(session.status)); });
     root.querySelectorAll('[data-network-retry]').forEach(node => { node.hidden = !paused; });
     if (!session) return;
     find('assembly-account').textContent = `${session.market_title || 'Ozon'} · ${session.account_title}`;
     find('assembly-number').textContent = session.posting_number;
-    find('assembly-stage').textContent = session.status === 'preparing' && session.marketplace === 'yandex' ? 'Яндекс Маркет обрабатывает сборку' : stages[session.status] || session.status;
     renderLabels();
-    find('assembly-stage').className = `badge ${['verified', 'ready'].includes(session.status) ? 'ok' : session.status === 'opening' ? 'accent' : ''}`;
-    const scanner = find('scanner-state');
-    scanner.textContent = session.status === 'opening' ? 'Проверяем…' : paused ? 'Нет связи' : session.status === 'scanning' ? 'Сканер готов' : stages[session.status];
-    scanner.className = `badge ${['opening', 'preparing'].includes(session.status) && !['rejected', 'uncertain', 'stale'].includes(session.readiness?.status) ? 'accent is-loading' : session.status === 'scanning' && !paused ? 'ok' : 'warn'}`;
     find('assembly-progress').max = Math.max(1, session.need);
     find('assembly-progress').value = session.scanned;
     find('assembly-count').textContent = `${session.scanned} из ${session.need}`;
@@ -179,7 +174,6 @@
     verify.textContent = session.shipping_supported === false ? 'Проверить товары' : 'Завершить сборку';
     verify.hidden = !['scanning', ...(session.shipping_supported === false ? [] : ['verified'])].includes(session.status);
     verify.disabled = busy || paused || Boolean(layoutDraft) || queue.length > 0 || session.need === 0 || session.scanned !== session.need || session.data?.can_verify === false;
-    root.querySelector('[data-assembly-action=retry]').hidden = session.status !== 'blocked';
     root.querySelector('[data-assembly-action=check_data]').hidden = !['uncertain', 'rejected'].includes(session.data?.status);
     root.querySelector('[data-assembly-action=cancel]').disabled = busy || paused || queue.length > 0;
     root.querySelector('[data-assembly-action=check_ready]').hidden = !session.readiness?.can_recheck;
@@ -190,12 +184,13 @@
       else if (session.readiness?.message) notice(session.readiness.message, ['rejected', 'stale'].includes(session.readiness.status));
       else if (session.status === 'verified') notice(session.shipping_supported === false ? 'Товары и дополнительные данные проверены. Готовность и ярлыки Яндекс Маркета будут подключены следующим этапом.' : 'Товары проверены. Завершите сборку для подтверждения готовности Ozon.');
       else if (lastIssue) notice(lastIssue, true);
-      else if (session.message) notice(session.message, session.status === 'stale');
       else if (session.data?.message) notice(session.data.message, ['rejected', 'uncertain', 'blocked'].includes(session.data.status));
+      else if (session.message) notice(session.message, session.status === 'stale');
       else if (session.data?.status === 'accepted') notice('');
     }
-    input().placeholder = session.status === 'scanning' ? session.data?.pending_unit_id ? 'Сканируйте код «Честный знак» этого товара…' : session.scanned === session.need && session.data?.can_verify ? session.shipping_supported === false ? 'Нажмите «Проверить товары»…' : 'Сканируйте стикер отправления или завершите сборку…' : 'Сканируйте товар…' : stages[session.status];
-    if (['prepared', 'checking'].includes(session.data?.status)) { scanner.textContent = 'Проверяем данные…'; scanner.className = 'badge accent is-loading'; }
+    input().placeholder = session.status === 'scanning' ? session.data?.pending_unit_id ? 'Сканируйте код «Честный знак» этого товара…' : session.scanned === session.need && session.data?.can_verify ? session.shipping_supported === false ? 'Нажмите «Проверить товары»…' : 'Сканируйте стикер отправления или завершите сборку…' : 'Сканируйте товар…' : session.status === 'preparing' ? `${session.market_title} обрабатывает сборку` : stages[session.status];
+    find('assembly-message').classList.toggle('is-loading', !paused && (['opening', 'preparing'].includes(session.status) || ['prepared', 'checking'].includes(session.data?.status)));
+    if (session.status === 'blocked' && !paused) notice((session.message || 'Не удалось проверить отправление.') + ' Повторите скан, чтобы запросить проверку заново.', true);
   }
   function labelReceipt(label) { return `pack-v2:label:${root.dataset.user}:${label.key}`; }
   function wasDownloaded(label) {
@@ -256,13 +251,16 @@
     if (next && session?.id === next.id && next.revision < session.revision) return;
     if (session?.id !== next?.id) { drafts.clear(); omissionDrafts.clear(); queuedValues.clear(); }
     if (session?.id !== next?.id || next?.status !== 'scanning') { layoutDraft = null; draggingUnit = null; }
+    const previous = session;
     session = next;
+    if (previous?.id !== next?.id || previous?.status !== next?.status) root.dispatchEvent(new Event('assembly-board-change'));
     render();
     window.PackPrinting?.sync(session, printNotice);
   }
   function printNotice(text, state) {
     let note = root.querySelector('[data-print-status]');
-    if (!note) { note = make('p', 'muted small printing-status'); note.dataset.printStatus = ''; note.setAttribute('role','status'); root.querySelector('.assembly-header-actions').append(note); }
+    if (!note) { note = make('p', 'muted small printing-status'); note.dataset.printStatus = ''; note.setAttribute('role','status'); root.querySelector('.assembly-scan-body').append(note); }
+    note.hidden = !text;
     note.textContent = text; note.className = `muted small printing-status ${state || ''}`;
   }
   async function decode(response) {
@@ -280,6 +278,7 @@
   }
   async function send(request) {
     busy = true; pending = request; persist(request); render();
+    if (!session) notice('Проверяем отправление…');
     try {
       const response = await fetch(request.url, { method: 'POST', signal: AbortSignal.timeout(20000), headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify(request.payload) });
       const result = await decode(response);
@@ -402,6 +401,7 @@
       const request = { ...recovery, payload: { ...recovery.payload, code } };
       paused = false; queue.unshift({ request }); drain(); return;
     }
+    if (session?.status === 'blocked') { queue.push({ action: 'retry' }); drain(); return; }
     if (hasUnsavedGtd()) { notice('Укажите ГТД или выберите «Не указывать»', true); return; }
     queue.push({ action: session ? 'scan' : 'open', code }); drain();
   }));
@@ -449,8 +449,15 @@
     if (event.relatedTarget?.dataset.gtdAbsent === event.target.dataset.gtdUnit) return;
     if (event.target.dataset.gtdUnit && drafts.has(event.target.dataset.gtdUnit)) saveGtd(event.target);
   });
-  root.querySelectorAll('[data-clear-code]').forEach(button => button.addEventListener('click', () => { input().value = ''; focus(); }));
-  root.querySelectorAll('[data-open-shipment]').forEach(button => button.addEventListener('click', () => { if (!busy && !paused) { queue.push({ action: 'open', target: button.dataset.openShipment }); drain(); } }));
+  function openRow(row) {
+    if (!row || row.getAttribute('aria-disabled') === 'true' || busy || paused || session) return;
+    queue.push({ action: 'open', target: row.dataset.openShipment }); drain();
+  }
+  root.addEventListener('click', event => openRow(event.target.closest('[data-open-shipment]')));
+  root.addEventListener('keydown', event => {
+    const row = event.target.closest('[data-open-shipment]');
+    if (row && ['Enter', ' '].includes(event.key)) { event.preventDefault(); openRow(row); }
+  });
   root.querySelectorAll('[data-assembly-action]').forEach(button => button.addEventListener('click', () => { if (!busy && !paused && session) { if (button.dataset.assemblyAction === 'complete' && hasUnsavedGtd()) { notice('Укажите ГТД или выберите «Не указывать»', true); return; } queue.push({ action: button.dataset.assemblyAction }); drain(); } }));
   root.querySelectorAll('[data-network-retry]').forEach(button => button.addEventListener('click', () => {
     if (busy) return;

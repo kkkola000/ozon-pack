@@ -72,7 +72,7 @@ def test_automatic_download_once_does_not_interrupt_chz_gtd_or_final_scan(
     gtd = page.locator("[data-gtd-unit]")
     gtd.fill(GTD)
     gtd.press("Enter")
-    expect(page.locator("[data-scanner-state]")).to_have_text("Проверяем данные…")
+    expect(page.locator("[data-assembly-message]")).to_have_text("Проверяем данные экземпляров на площадке")
     finish_data(ready_pipeline, owner, view)
     expect(page.locator(".assembly-mark.accepted")).to_have_count(1, timeout=12000)
     for count in (2, 3):
@@ -81,9 +81,9 @@ def test_automatic_download_once_does_not_interrupt_chz_gtd_or_final_scan(
         expect(page.locator("[data-assembly-count]")).to_have_text(f"{count} из 3")
     scanner.fill("ii50082908916")
     scanner.press("Enter")
-    expect(page.locator("[data-assembly-stage]")).to_have_text("Ozon обрабатывает сборку")
+    expect(page.locator("[data-assembly-message]")).to_contain_text("Ozon обрабатывает сборку")
     run_ready(ready_pipeline)
-    expect(page.locator("[data-assembly-stage]")).to_have_text("Готов к отгрузке", timeout=12000)
+    expect(page.locator("[data-assembly-message]")).to_contain_text("подтвердил готовность отправления к отгрузке", timeout=12000)
     with page.expect_download() as manual:
         page.get_by_role("button", name="Скачать стикер", exact=True).click()
     assert Path(manual.value.path()).read_bytes() == labels.file
@@ -110,12 +110,12 @@ def test_deferred_label_appears_and_downloads_after_confirmed_readiness(
         "Стикер будет получен после подтверждения готовности Ozon"
     )
     page.get_by_role("button", name="Завершить сборку", exact=True).click()
-    expect(page.locator("[data-assembly-stage]")).to_have_text("Ozon обрабатывает сборку")
+    expect(page.locator("[data-assembly-message]")).to_contain_text("Ozon обрабатывает сборку")
     run_ready(ready_pipeline)
     run_ready(ready_pipeline)
     finish_labels(ready_pipeline, owner, view)
     with page.expect_download(timeout=12000) as result:
-        expect(page.locator("[data-assembly-stage]")).to_have_text("Готов к отгрузке", timeout=12000)
+        expect(page.locator("[data-assembly-message]")).to_contain_text("подтвердил готовность отправления к отгрузке", timeout=12000)
     assert Path(result.value.path()).read_bytes() == labels.file
     expect(page.get_by_role("link", name="Открыть PDF", exact=True)).to_be_visible()
     assert len(ready_pipeline[2].ship_calls) == 1

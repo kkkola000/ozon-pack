@@ -26,6 +26,81 @@ STATES = {
 
 
 class Orders:
+    def packing_board(self, tx, account_ids):
+        """Complete assembly queue; the assembly module owns completion/lease policy."""
+        from .models import Shipment
+
+        rows = tx.scalars(
+            select(Shipment)
+            .where(
+                Shipment.account_id.in_(account_ids),
+                Shipment.state.in_(packing.ELIGIBLE),
+                Shipment.needs_review.is_(False),
+                Shipment.transition_failed.is_(False),
+            )
+            .order_by(Shipment.deadline.asc().nulls_last(), Shipment.processing_started_at, Shipment.id)
+        ).all()
+        return queries.views(tx, rows, self.catalog)
+
+    @staticmethod
+    def packing_unsplit_ids(tx, shipment_ids):
+        from .models import Shipment
+
+        return set(
+            tx.scalars(select(Shipment.id).where(Shipment.id.in_(shipment_ids), Shipment.state != "split"))
+        )
+
+    @staticmethod
+    def packing_revisions(tx, shipment_ids):
+        from .models import Shipment
+
+        return dict(
+            tx.execute(
+                select(Shipment.id, Shipment.assembly_revision).where(Shipment.id.in_(shipment_ids))
+            ).all()
+        )
+
+    def packing_request_sync(self, actor, account_ids):
+        """Assembly operators may request order reads, never change connection settings."""
+        actor.require("pack")
+        ids, errors = [], []
+        for account_id in account_ids:
+            try:
+                ids.append(str(self.sync._enqueue(account_id, actor.id)))
+            except DomainError as error:
+                errors.append(str(error))
+        return {"run_ids": ids, "errors": errors}
+
+    @staticmethod
+    def packing_syncs(tx, accounts):
+        from pack_v2.infrastructure.models import Job
+
+        runs = list(
+            tx.scalars(
+                select(OrderSync)
+                .where(OrderSync.account_id.in_(accounts), OrderSync.mode != "point")
+                .distinct(OrderSync.account_id)
+                .order_by(OrderSync.account_id, OrderSync.created_at.desc(), OrderSync.id.desc())
+            )
+        )
+        jobs = {j.id: j for j in tx.scalars(select(Job).where(Job.id.in_([r.job_id for r in runs])))}
+        result, now = [], datetime.now(UTC)
+        for run in runs:
+            status, error, job = run.status, run.error, jobs[run.job_id]
+            if run.credential_revision != accounts[run.account_id].credential_revision:
+                status, error = "stale", "Ключи изменились. Обновите заказы"
+            elif status in ("queued", "running", "retrying") and (
+                job.status in ("failed", "succeeded")
+                or job.status == "running"
+                and job.lease_until <= now
+                and job.attempts >= job.max_attempts
+            ):
+                status, error = "failed", "Загрузка прервана. Обновите заказы повторно"
+            result.append(
+                {"id": str(run.id), "account_id": str(run.account_id), "status": status, "error": error}
+            )
+        return result
+
     def print_codes(self, tx, shipment_id, prefix="OZN"):
         from .models import ShipmentItem
 

@@ -40,6 +40,17 @@ def _scan_code(value):
 
 
 class Assembly:
+    def board(self, actor, account_id=None):
+        from .board import board
+
+        return board(self, actor, account_id)
+
+    def refresh(self, actor, account_id=None):
+        from .board import accounts
+
+        labels = accounts(self, actor, account_id)
+        return self.orders.packing_request_sync(actor, [account_id] if account_id else list(labels))
+
     def __init__(
         self,
         db,

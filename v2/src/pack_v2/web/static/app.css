@@ -594,3 +594,47 @@ body.assembly-is-open { overflow: hidden; }
 .stickers-full-code summary { cursor: pointer; color: var(--accent); }
 .stickers-full-code code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 8px; }
 @media(max-width:700px) { .stickers-filters > label, .stickers-period { width: 100%; } .stickers-date { flex: 1; min-width: 0; } .stickers-date input { min-width: 0; width: 100%; } .stickers-mark-modal { padding: 16px; border-radius: 18px; } }
+
+/* Assembly board: same palette, one scanner and a shared queue/count scope. */
+.assembly-accounts { display: flex; flex-wrap: wrap; gap: 10px; margin: 2px 0 22px; }
+.assembly-account { display: inline-flex; align-items: center; gap: 9px; padding: 10px 16px; border: 1px solid var(--line-strong); border-radius: 24px; font-weight: 600; color: var(--text); }
+.assembly-account:hover { text-decoration: none; background: var(--surface); }
+.assembly-account.active { border: 2px solid var(--accent); padding: 9px 15px; background: var(--accent-soft); }
+.assembly-account b { min-width: 26px; padding: 2px 8px; border-radius: 14px; background: var(--surface-2); text-align: center; }
+.market-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+.market-dot.ozon { background: var(--accent); }
+.market-dot.yandex { background: #f24b23; }
+.assembly-home-scanner { display: block; border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
+.assembly-home-scanner form, .assembly-modal-scanner form { width: 100%; padding: 10px 14px; }
+.assembly-home-scanner input, .assembly-modal-scanner input { min-height: 48px; }
+.assembly-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); }
+.assembly-counters, .assembly-summary-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.assembly-counter { display: inline-flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--surface-2); border-radius: 12px; color: var(--muted); }
+.assembly-counter b { font-size: 24px; color: var(--text); }
+.assembly-counter b.access-ok { color: var(--ok); }
+.assembly-queue { padding: 0; overflow: hidden; }
+.assembly-queue-table th { white-space: nowrap; }
+.assembly-queue-table td { vertical-align: middle; }
+.assembly-queue-table tr[data-open-shipment] { cursor: pointer; }
+.assembly-queue-table tr[data-open-shipment]:hover, .assembly-queue-table tr[data-open-shipment]:focus-visible { background: var(--accent-soft); }
+.assembly-queue-table tr[aria-disabled=true] { cursor: default; }
+.assembly-queue-table td:first-child { width: 98px; }
+.assembly-photos { display: flex; flex-wrap: wrap; gap: 5px; max-width: 130px; }
+.assembly-photos img { width: 60px; height: 60px; object-fit: contain; border-radius: 10px; }
+.assembly-photo-placeholder { display: grid; place-items: center; width: 60px; height: 60px; border-radius: 10px; background: var(--surface); color: var(--muted); }
+.assembly-queue-product + .assembly-queue-product { margin-top: 8px; }
+.assembly-modal-scanner { display: block; border: 0; padding: 0; }
+.assembly-scan-body .assembly-label-status, .assembly-scan-body .printing-status { text-align: left; margin: 10px 0 0; }
+.assembly-modal-header h1 { margin-bottom: 0; }
+.assembly-retry-row:has(> :not([hidden])) { margin-top: 10px; }
+@media (max-width:700px) {
+  .assembly-home-scanner { padding: 16px; }
+  .assembly-summary { gap: 12px; }
+  .assembly-summary-actions { width: 100%; }
+  .assembly-queue-table { min-width: 850px; }
+  .assembly-account { font-size: 13px; padding: 8px 12px; }
+  .assembly-account.active { padding: 7px 11px; }
+  .assembly-home-scanner input, .assembly-modal-scanner input { min-height: 40px; }
+}
+.notice.is-loading::before { content: ''; display: inline-block; width: 14px; height: 14px; margin-right: 9px; vertical-align: -2px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: pending-spin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .notice.is-loading::before { animation: none; } }

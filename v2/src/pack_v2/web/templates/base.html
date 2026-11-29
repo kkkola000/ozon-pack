@@ -9,7 +9,7 @@
   {% if user and (active_tab in ('pack','stickers') or selected|default('') == 'printing') %}<script src="/static-v2/printing.js?v={{ version }}" defer></script>{% endif %}
   {% if selected|default('') == 'printing' %}<script src="/static-v2/printing-settings.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab=='stickers' %}<script src="/static-v2/stickers.js?v={{ version }}" defer></script>{% endif %}
-  {% if active_tab=='pack' %}<script src="/static-v2/assembly.js?v={{ version }}" defer></script>{% endif %}
+  {% if active_tab=='pack' %}<script src="/static-v2/assembly-board.js?v={{ version }}" defer></script><script src="/static-v2/assembly.js?v={{ version }}" defer></script>{% endif %}
 </head>
 <body>
 {% if user %}

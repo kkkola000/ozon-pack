@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Лист заказов · {{ scope }}</title><link rel="stylesheet" href="/static-v2/assembly-sheet.css?v={{ version }}"><script src="/static-v2/assembly-sheet.js?v={{ version }}" defer></script></head>
+<body>
+<div class="sheet-actions"><button type="button" data-print-sheet>Печать А4</button><span>Лист по текущей очереди к сборке</span></div>
+<header><h1>Лист заказов · {{ scope }}</h1><p>К сборке: {{ count }} отправлений · {{ generated_at }} МСК · {{ user.login }}</p></header>
+{% if rows %}<table><thead><tr><th>Фото</th><th>Товар / Отправления</th><th>Кабинет / Склад</th><th>Кол-во</th></tr></thead><tbody>
+{% for row in rows %}<tr><td>{% if row.image_url and row.image_url.startswith('https://') %}<img src="{{ row.image_url }}" width="58" height="58" alt="" referrerpolicy="no-referrer">{% else %}—{% endif %}</td><td><b>{{ row.name }}</b><div>Артикул {{ row.article or '—' }}</div><div class="postings">{{ row.postings|join(', ') }}</div></td><td>{{ 'Яндекс Маркет' if row.marketplace == 'yandex' else 'Ozon' }} · {{ row.account_title }}<div>{{ row.warehouses|join(', ') or '—' }}</div></td><td class="quantity">{{ row.quantity }}</td></tr>{% endfor %}
+</tbody></table>{% else %}<p>Заказов к сборке нет. Обновите заказы в панели.</p>{% endif %}
+</body></html>

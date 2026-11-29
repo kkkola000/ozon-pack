@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from pack_v2.web.deps import check_csrf, current
-from pack_v2.web.query import AccountFilter, msk
+from pack_v2.web.query import AccountFilter, SyncRequest, msk
 from pack_v2.web.views import render
 
 
@@ -93,13 +93,42 @@ def build_router():
             saved=saved,
             title="Сборка",
             active_tab="pack",
-            queue=service.queue(saved.user, account_id),
+            board=service.board(saved.user, account_id),
             session=service.current(saved.user),
             accounts=request.app.state.connections.account_labels(saved.user, section="pack"),
             selected_account=account_id,
             open_shipment=str(shipment_id) if shipment_id else None,
             msk=msk,
         )
+
+    @router.get("/api/v2/assembly/board")
+    def board(request: Request, account_id: AccountFilter = None):
+        return request.app.state.assembly.board(_actor(request).user, account_id)
+
+    @router.post("/api/v2/assembly/refresh", status_code=202)
+    def refresh(request: Request, payload: SyncRequest):
+        return request.app.state.assembly.refresh(_actor(request, write=True).user, payload.account_id)
+
+    @router.get("/pack/orders-sheet")
+    def sheet(request: Request, account_id: AccountFilter = None):
+        from datetime import UTC, datetime
+
+        from .board import sheet_rows
+
+        saved = _actor(request)
+        board = request.app.state.assembly.board(saved.user, account_id)
+        scope = next((a["title"] for a in board["accounts"] if a["id"] == str(account_id)), "Все заказы")
+        response = render(
+            request,
+            "assembly_sheet.html",
+            saved=saved,
+            rows=sheet_rows(board["queue"]),
+            count=board["count"],
+            scope=scope,
+            generated_at=msk(datetime.now(UTC)),
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @router.get("/api/v2/assembly/current")
     def active(request: Request):

@@ -62,15 +62,15 @@ def test_yandex_scanner_gtd_status_ready_and_archive(flow, owner, browser_page):
     expect(page.locator("[data-assembly-message]")).to_have_text("ГТД сохранена")
     scanner.fill(mark())
     scanner.press("Enter")
-    expect(page.locator("[data-scanner-state]")).to_have_text("Проверяем данные…")
+    expect(page.locator("[data-assembly-message]")).to_have_text("Проверяем данные экземпляров на площадке")
     session = until(flow, owner, session, lambda s: s["data"]["can_verify"])
     expect(page.locator(".assembly-mark.accepted")).to_have_text("М", timeout=12000)
     expect(page.get_by_text("Проверка успешно пройдена.", exact=True)).to_be_visible()
     expect(page.locator(".assembly-gtd .access-ok")).to_have_text("ГТД принята Яндекс Маркетом")
     page.get_by_role("button", name="Завершить сборку", exact=True).click()
-    expect(page.locator("[data-assembly-stage]")).to_have_text("Яндекс Маркет обрабатывает сборку")
+    expect(page.locator("[data-assembly-message]")).to_contain_text("Яндекс Маркет обрабатывает сборку")
     session = until(flow, owner, session, lambda s: s["status"] == "ready")
-    expect(page.locator("[data-assembly-stage]")).to_have_text("Готов к отгрузке", timeout=12000)
+    expect(page.locator("[data-assembly-message]")).to_contain_text("подтвердил готовность отправления к отгрузке", timeout=12000)
     assert not errors
     page.screenshot(path="/tmp/ozon-pack-v2-yandex-fulfillment.png", full_page=True)
     page.goto("http://testserver/reports/stickers")
@@ -90,7 +90,7 @@ def test_add_box_save_and_single_product_scan(flow, owner, browser_page):
     expect(page.locator(".assembly-layout-group")).to_have_count(2)
     expect(page.get_by_role("button", name="Сохранить", exact=True)).to_be_visible()
     page.get_by_role("button", name="Сохранить", exact=True).click()
-    expect(page.locator("[data-scanner-state]")).to_have_text("Проверяем данные…")
+    expect(page.locator("[data-assembly-message]")).to_have_text("Проверяем данные экземпляров на площадке")
     session = until(
         flow,
         owner,

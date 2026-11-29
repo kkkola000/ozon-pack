@@ -4,6 +4,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -242,10 +243,10 @@ def check_assembly(page, context, url: str, output: Path) -> None:
     home = page.locator("#assembly-home-code")
     home.fill("OZN634662543")
     home.press("Enter")
-    expect(page.locator("[data-assembly-stage]")).to_have_text("Проверяем отправление")
-    expect(page.locator("[data-scanner-state]")).to_have_class("badge accent is-loading")
+    expect(page.locator("[data-assembly-message]")).to_contain_text("Получаем актуальный состав и состояние отправления")
+    expect(page.locator("[data-assembly-message]")).to_have_class(re.compile("is-loading"))
     page.screenshot(path=str(output / "assembly-opening.png"), full_page=True)
-    expect(page.locator("[data-assembly-stage]")).to_have_text("Проверка товаров", timeout=20000)
+    expect(page.locator("[data-assembly-message]")).to_contain_text("Товар", timeout=20000)
     expect(page.locator("[data-assembly-count]")).to_have_text("1 из 3")
     page.screenshot(path=str(output / "assembly-desktop.png"), full_page=True)
     assert page.locator(".assembly-mark").count() == 1
@@ -299,11 +300,11 @@ def check_assembly(page, context, url: str, output: Path) -> None:
     retry.click()
     expect(retry).to_be_hidden()
     page.unroute(complete_pattern, lose_response)
-    expect(page.locator("[data-assembly-stage]")).to_have_text("Ozon обрабатывает сборку")
+    expect(page.locator("[data-assembly-message]")).to_contain_text("Ozon обрабатывает сборку")
     assert "error" not in page.locator("[data-assembly-message]").get_attribute("class")
     page.screenshot(path=str(output / "assembly-waiting-mobile.png"), full_page=True)
     page.reload()
-    expect(page.locator("[data-assembly-stage]")).to_have_text("Готов к отгрузке", timeout=45000)
+    expect(page.locator("[data-assembly-message]")).to_contain_text("подтвердил готовность отправления к отгрузке", timeout=45000)
     page.screenshot(path=str(output / "assembly-ready-mobile.png"), full_page=True)
     after = context.request.get(url + "/api/v2/orders/" + shipment["id"]).json()["shipment"]
     assert after["state"] == "awaiting_dispatch" and not after["requirements_complete"]
@@ -315,7 +316,7 @@ def check_assembly(page, context, url: str, output: Path) -> None:
     shipments = context.request.get(url + "/api/v2/orders?account_id=" + account).json()["items"]
     other = next(s for s in shipments if s["id"] != shipment["id"])
     page.goto(url + "/pack?account_id=" + account + "&shipment_id=" + other["id"])
-    expect(page.locator("[data-assembly-stage]")).to_have_text("Проверка товаров", timeout=20000)
+    expect(page.locator("[data-assembly-message]")).to_contain_text("Товар", timeout=20000)
     scanner.evaluate(
         "el => { for (let i = 0; i < 2; i++) { el.value = 'OZN6225436164'; el.form.requestSubmit(); } }"
     )
@@ -334,7 +335,7 @@ def check_assembly(page, context, url: str, output: Path) -> None:
     )
     complete_instance_data(page, context, url)
     page.locator("[data-assembly-action=complete]").click()
-    expect(page.locator("[data-assembly-stage]")).to_have_text("Готов к отгрузке", timeout=45000)
+    expect(page.locator("[data-assembly-message]")).to_contain_text("подтвердил готовность отправления к отгрузке", timeout=45000)
     page.locator("[data-assembly-queue]").click()
 
 
