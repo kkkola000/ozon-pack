@@ -7,20 +7,10 @@ from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import RedirectResponse
 
 from pack_v2.web.deps import current, manager
+from pack_v2.web.query import SHIPMENT_STATES as STATES
 from pack_v2.web.query import SYNC_STATUSES, AccountFilter, SyncRequest, money, msk
 from pack_v2.web.views import render
 
-STATES = {
-    "all": ("Все отправления", ""),
-    "awaiting_assembly": ("Ожидает сборки", "warn"),
-    "awaiting_dispatch": ("Ожидает отгрузки", "accent"),
-    "in_delivery": ("В доставке", ""),
-    "delivered": ("Доставлен", "ok"),
-    "cancelled": ("Отменён", ""),
-    "split": ("Разделён", ""),
-    "unknown": ("Уточняется", "warn"),
-    "review": ("Нужна проверка", "warn"),
-}
 FIELDS = {
     "cis": "Честный знак",
     "gtd": "ГТД",

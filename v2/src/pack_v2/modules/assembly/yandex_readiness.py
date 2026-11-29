@@ -25,6 +25,8 @@ def run(service, job, source, manifest, evidence, started, cancelled):
             if session.status != "cancelled":
                 session.status, session.finished_at, session.message = "ready", datetime.now(UTC), None
                 session.revision += 1
+                if service.on_complete:
+                    service.on_complete(tx, session)
             Queue.finish_in(tx, job)
             tx.add(
                 AuditEvent(

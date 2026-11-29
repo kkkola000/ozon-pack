@@ -78,6 +78,10 @@ class YandexReadAdapter:
         self.source = source
         self.http = YandexTransport(credentials, transport=transport)
 
+    def iter_returns(self, since, until):
+        from .returns import iterate
+        yield from iterate(self, since, until)
+
     def __enter__(self):
         return self
 

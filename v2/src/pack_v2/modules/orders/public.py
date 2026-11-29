@@ -26,6 +26,95 @@ STATES = {
 
 
 class Orders:
+    @staticmethod
+    def report_labels(tx, ids):
+        from .models import ShipmentRef
+
+        return dict(
+            tx.execute(
+                select(ShipmentRef.shipment_id, ShipmentRef.value).where(
+                    ShipmentRef.shipment_id.in_(ids),
+                    ShipmentRef.kind == "posting_number",
+                    ShipmentRef.authoritative.is_(True),
+                )
+            ).all()
+        )
+
+    @staticmethod
+    def report_matching_shipments(tx, query=None, account_id=None):
+        from .models import Shipment, ShipmentRef
+
+        statement = select(Shipment.id).join(ShipmentRef, ShipmentRef.shipment_id == Shipment.id)
+        if account_id:
+            statement = statement.where(Shipment.account_id == account_id)
+        if query:
+            statement = statement.where(
+                ShipmentRef.value == query, ShipmentRef.kind.not_in(("campaign_id", "layout_digest"))
+            )
+        return set(tx.scalars(statement))
+
+    @staticmethod
+    def report_states(tx, ids):
+        from .models import Shipment
+
+        return dict(tx.execute(select(Shipment.id, Shipment.state).where(Shipment.id.in_(ids))).all())
+
+    @staticmethod
+    def return_link(tx, account_id, posting_number=None, external_order_id=None, order_number=None):
+        from .models import OrderRef, Shipment, ShipmentRef
+
+        found = []
+        shipment = None
+        if posting_number:
+            rows = list(
+                tx.scalars(
+                    select(Shipment)
+                    .join(ShipmentRef, ShipmentRef.shipment_id == Shipment.id)
+                    .where(
+                        Shipment.account_id == account_id,
+                        ShipmentRef.kind == "posting_number",
+                        ShipmentRef.value == posting_number,
+                        ShipmentRef.authoritative.is_(True),
+                    )
+                )
+            )
+            if len(rows) == 1:
+                shipment = rows[0].id
+                native = list(tx.scalars(select(OrderRef).where(OrderRef.order_id == rows[0].order_id)))
+                for kind, value in (("order_id", external_order_id), ("order_number", order_number)):
+                    known = {ref.value for ref in native if ref.kind == kind}
+                    if value and known and value not in known:
+                        return None, None
+                found.append({rows[0].order_id})
+            elif rows:
+                return None, None
+        for kind, value in (("order_id", external_order_id), ("order_number", order_number)):
+            if value:
+                ids = set(
+                    tx.scalars(
+                        select(OrderRef.order_id).where(
+                            OrderRef.account_id == account_id, OrderRef.kind == kind, OrderRef.value == value
+                        )
+                    )
+                )
+                if ids:
+                    found.append(ids)
+        matches = set.intersection(*found) if found else set()
+        return (next(iter(matches)), shipment) if len(matches) == 1 else (None, None)
+
+    @staticmethod
+    def return_order_lock(tx, account_id, order_id):
+        from pack_v2.shared.errors import NotFound
+
+        from .models import Order, Shipment
+
+        row = tx.scalar(
+            select(Order).where(Order.id == order_id, Order.account_id == account_id).with_for_update()
+        )
+        if not row:
+            raise NotFound("Заказ возврата не найден")
+        return list(tx.scalars(select(Shipment.id).where(Shipment.order_id == order_id)))
+
     def packing_board(self, tx, account_ids):
         """Complete assembly queue; the assembly module owns completion/lease policy."""
         from .models import Shipment

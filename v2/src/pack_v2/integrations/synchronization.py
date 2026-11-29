@@ -284,6 +284,13 @@ class AccountSync:
                     return
                 status = Queue.finish_in(tx, job, retry=retry, failed=not retry, retry_at=retry_at)
                 run.status = "stale" if stale else "retrying" if status == "pending" else "failed"
+                tx.add(
+                    AuditEvent(
+                        kind=self.kind.replace(".", "_") + "_" + run.status,
+                        subject_id=run.id,
+                        details={"account_id": str(run.account_id), "message": message},
+                    )
+                )
                 run.finished_at = None if status == "pending" else now
                 run.error, run.retry_at = message, retry_at
         except LeaseLost:

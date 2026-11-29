@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     login_window_seconds: int = Field(default=300, ge=10, le=3600)
     catalog_sync_minutes: int = Field(default=15, ge=0, le=1440)
     orders_sync_minutes: int = Field(default=5, ge=0, le=1440)
+    returns_sync_minutes: int = Field(default=5,ge=0,le=1440)
     orders_lookback_days: int = Field(default=30, ge=1, le=90)
     split_orders_on_pack: bool = True
     ozon_label_size: Literal["small", "big"] = "small"

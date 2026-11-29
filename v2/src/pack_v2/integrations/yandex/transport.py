@@ -90,6 +90,7 @@ class YandexTransport:
             ("POST", self.catalog_path),
             ("GET", "/v2/campaigns"),
         }
+        read = read or (method == "GET" and re.fullmatch(r"/v2/campaigns/[1-9][0-9]*/returns",path) is not None)
         check = method == "POST" and re.fullmatch(
             r"/v2/campaigns/[1-9][0-9]*/orders/[1-9][0-9]*/identifiers/status", path
         )

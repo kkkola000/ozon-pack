@@ -36,6 +36,48 @@ class MarkValue:
 
 
 class Marking:
+    @staticmethod
+    def capture_return(tx, account_id, order_id):
+        return [
+            {"id": str(row.id), "revision": row.revision, "shipment_id": str(row.shipment_id)}
+            for row in tx.scalars(
+                select(MarkingAssignment)
+                .where(
+                    MarkingAssignment.account_id == account_id,
+                    MarkingAssignment.order_id == order_id,
+                    MarkingAssignment.released_at.is_(None),
+                )
+                .order_by(MarkingAssignment.mark_id)
+            )
+        ]
+
+    @staticmethod
+    def release_return(tx, account_id, order_id, snapshot, act_id, actor_id):
+        row = tx.get(MarkingAssignment, UUID(snapshot["id"]))
+        if not row or row.account_id != account_id or row.order_id != order_id:
+            return None
+        tx.get(MarkingUnit, row.mark_id, with_for_update=True)
+        tx.refresh(row, with_for_update=True)
+        if row.released_at is not None or row.revision != snapshot["revision"]:
+            return None
+        row.released_at, row.release_reason = datetime.now(UTC), "return_act"
+        row.revision += 1
+        tx.add(
+            AuditEvent(
+                kind="marking_released_return",
+                actor_id=actor_id,
+                subject_id=row.id,
+                details={
+                    "account_id": str(account_id),
+                    "order_id": str(order_id),
+                    "act_id": str(act_id),
+                    "shipment_id": str(row.shipment_id),
+                    "revision": row.revision,
+                },
+            )
+        )
+        return row.unit_id if row.retired_at is None else None
+
     def __init__(self, box, secret):
         self.box, self.secret = box, secret.encode()
 
@@ -482,15 +524,19 @@ class Marking:
             select(MarkingUnit.id).where(MarkingUnit.identity == self._digest([parsed.gtin, parsed.serial]))
         )
         blocked = tx.scalar(
-            select(MarkingAssignment.id)
+            select(MarkingAssignment.release_reason)
             .where(
                 MarkingAssignment.shipment_id == shipment_id,
                 MarkingAssignment.unit_id == unit_id,
                 MarkingAssignment.mark_id == mark_id,
-                MarkingAssignment.release_reason == "manual_admin",
+                MarkingAssignment.release_reason.in_(("manual_admin", "return_act")),
             )
             .limit(1)
         )
+        if blocked == "return_act":
+            raise Conflict(
+                "Честный знак был отвязан по акту возврата. Сверьте прежний код в кабинете площадки перед новой сборкой"
+            )
         if blocked:
             raise Conflict(
                 "Честный знак был отвязан администратором. Сверьте и удалите прежний код в кабинете Ozon перед новой сборкой"

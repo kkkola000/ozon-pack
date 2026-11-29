@@ -10,6 +10,10 @@ from .database import Base, Record
 
 class AuditEvent(Record, Base):
     __tablename__ = "audit_events"
+    __table_args__ = (
+        Index("ix_audit_events_timeline", "created_at", "id"),
+        Index("ix_audit_events_kind", "kind", "created_at"),
+    )
     actor_id: Mapped[UUID | None]
     kind: Mapped[str] = mapped_column(String(80))
     subject_id: Mapped[UUID | None]

@@ -238,9 +238,13 @@
       if (!file.size || file.size > 8388608 || await file.slice(0, 5).text() !== '%PDF-') throw new Error('Invalid label');
       // An old result can arrive after a different assembly has opened.
       if (!(session?.labels || []).some(l => l.key === label.key && l.status === 'ready')) return;
-      const url = URL.createObjectURL(file), anchor = document.createElement('a');
-      anchor.href = url; anchor.download = `${session.marketplace || 'ozon'}-${label.posting_number.replace(/[^a-zA-Z0-9_-]/g, '')}.pdf`;
-      document.body.append(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const filename = `${session.marketplace || 'ozon'}-${session.account_id || root.dataset.account || 'panel'}-${label.posting_number.replace(/[^a-zA-Z0-9_-]/g, '')}.pdf`;
+      const savedToFolder = await window.PackDownloads?.save(file, filename);
+      if (!savedToFolder) {
+        const url = URL.createObjectURL(file), anchor = document.createElement('a');
+        anchor.href = url; anchor.download = filename;
+        document.body.append(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
       downloadedLabels.add(label.key);
       try { sessionStorage.setItem(labelReceipt(label), 'done'); } catch (_) { /* The manual button remains available. */ }
       labelErrors.delete(label.key);

@@ -40,6 +40,67 @@ def _scan_code(value):
 
 
 class Assembly:
+    def completion_snapshot(self, tx, row):
+        if row.status != "ready" or row.finished_at is None:
+            return None
+        label = self.connections.account_label(tx, row.account_id)
+        manifest = self.orders.packing_manifest(tx, row.shipment_id)
+        lines = list(tx.scalars(select(AssemblyLine).where(AssemblyLine.session_id == row.id)))
+        return {
+            "session_id": row.id,
+            "account_id": row.account_id,
+            "order_id": row.order_id,
+            "shipment_id": row.shipment_id,
+            "actor_id": row.user_id,
+            "finished_at": row.finished_at,
+            "posting_number": row.posting_number,
+            "account_title": label.title,
+            "marketplace": label.marketplace,
+            "warehouse": manifest.warehouse_name,
+            "items": [
+                {"name": line.name, "article": line.article, "quantity": line.quantity} for line in lines
+            ],
+        }
+
+    def completed_history(self, tx, known, limit=100):
+        from .models import AssemblyDispatch
+
+        cancelled = list(
+            tx.scalars(
+                select(AssemblyDispatch)
+                .join(AssemblySession, AssemblySession.id == AssemblyDispatch.proof_session_id)
+                .where(AssemblySession.status == "cancelled")
+            )
+        )
+        excluded = {UUID(child["session_id"]) for row in cancelled for child in row.split_result}
+        rows = list(
+            tx.scalars(
+                select(AssemblySession)
+                .where(
+                    AssemblySession.status == "ready",
+                    AssemblySession.finished_at.is_not(None),
+                    AssemblySession.id.not_in(set(known) | excluded),
+                )
+                .order_by(AssemblySession.finished_at, AssemblySession.id)
+            )
+        )
+        eligible = self.orders.packing_unsplit_ids(tx, [row.shipment_id for row in rows])
+        return [self.completion_snapshot(tx, row) for row in rows if row.shipment_id in eligible][:limit]
+
+    @staticmethod
+    def guard_return(tx, order_id):
+        row = tx.scalar(
+            select(AssemblySession.id)
+            .where(
+                AssemblySession.order_id == order_id,
+                AssemblySession.status.in_(ACTIVE),
+                or_(AssemblySession.status == "preparing", AssemblySession.lease_until > datetime.now(UTC)),
+            )
+            .limit(1)
+        )
+        if row:
+            raise Conflict("Заказ ещё собирается. Отвязка по акту будет повторена после завершения")
+
     def board(self, actor, account_id=None):
         from .board import board
 
@@ -70,6 +131,7 @@ class Assembly:
         self.instances = instance_data
         self.readiness = readiness
         self.documents = documents
+        self.on_complete = None
 
     def _until(self):
         return datetime.now(UTC) + timedelta(seconds=self.lease_seconds)
@@ -385,6 +447,22 @@ class Assembly:
                     outcome=outcome,
                 )
                 tx.add(saved)
+                if outcome.get("ok") is False:
+                    tx.add(
+                        AuditEvent(
+                            kind="assembly_error",
+                            actor_id=actor.id,
+                            subject_id=row.id if row else None,
+                            details={
+                                "message": outcome.get("message") or "Ошибка сборки",
+                                **(
+                                    {"account_id": str(row.account_id), "shipment_id": str(row.shipment_id)}
+                                    if row
+                                    else {}
+                                ),
+                            },
+                        )
+                    )
                 tx.flush()
                 return self._reply(tx, actor, saved)
         except IntegrityError:
@@ -916,8 +994,10 @@ class Assembly:
         row.status, row.verified_at, row.finished_at = (
             ("ready" if dispatch.status == "accepted" else "preparing"),
             datetime.now(UTC),
-            None,
+            datetime.now(UTC) if dispatch.status == "accepted" else None,
         )
+        if row.status == "ready" and self.on_complete:
+            self.on_complete(tx, row)
         row.revision += 1
         return row, _result(
             True,

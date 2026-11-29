@@ -23,6 +23,7 @@ class Readiness:
         self.db, self.connections, self.orders, self.instances = db, connections, orders, instance_data
         self.auto_split = auto_split
         self.documents = documents
+        self.on_complete = None
         self.instances.edit_guard = self.guard_marking_release
 
     def guard_marking_release(self, tx, shipment_id):
@@ -404,6 +405,8 @@ class Readiness:
                 if session.status != "cancelled":
                     session.status, session.finished_at, session.message = "ready", datetime.now(UTC), None
                     session.revision += 1
+                    if self.on_complete:
+                        self.on_complete(tx, session)
                 Queue.finish_in(tx, job)
                 tx.add(
                     AuditEvent(

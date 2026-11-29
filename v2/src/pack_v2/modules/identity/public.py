@@ -28,6 +28,24 @@ def _password(value: str) -> str:
 
 
 class Identity:
+    @staticmethod
+    def actor_labels(tx, ids):
+        from sqlalchemy import select
+
+        from .models import User
+
+        return dict(tx.execute(select(User.id, User.login).where(User.id.in_(ids))).all())
+
+    def list_users(self, actor):
+        from .staff import listing
+
+        return listing(self, actor)
+
+    def update_user(self, actor, user_id, revision, **values):
+        from .staff import edit
+
+        return edit(self, actor, user_id, revision, **values)
+
     def __init__(self, db: Database, settings: Settings):
         self.db, self.settings = db, settings
 

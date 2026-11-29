@@ -167,6 +167,9 @@ class SplitExecution:
                             scanned_at=original_checks[uid],
                         )
                     )
+                if session.status != "cancelled" and self.r.on_complete:
+                    tx.flush()
+                    self.r.on_complete(tx, proof_session)
                 result.append(
                     {
                         "shipment_id": str(child.id),

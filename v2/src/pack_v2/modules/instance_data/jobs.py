@@ -394,7 +394,11 @@ class InstanceJobs:
                 AuditEvent(
                     kind="instance_submission_rejected",
                     subject_id=batch.id,
-                    details={"shipment_id": str(row.shipment_id)},
+                    details={
+                        "shipment_id": str(row.shipment_id),
+                        "account_id": str(row.account_id),
+                        "message": batch.error or "Площадка отклонила дополнительные данные",
+                    },
                 )
             )
 

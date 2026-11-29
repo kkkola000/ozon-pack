@@ -38,6 +38,7 @@ from pack_v2.modules.documents.api import build_router as documents_router
 from pack_v2.modules.documents.archive import StickerArchive
 from pack_v2.modules.documents.archive_api import build_router as archive_router
 from pack_v2.modules.documents.public import Documents
+from pack_v2.modules.identity.api import build_router as staff_router
 from pack_v2.modules.identity.public import Identity
 from pack_v2.modules.instance_data.public import InstanceData
 from pack_v2.modules.marking.public import Marking
@@ -45,6 +46,10 @@ from pack_v2.modules.orders.api import build_router as orders_router
 from pack_v2.modules.orders.public import Orders
 from pack_v2.modules.printing.api import build_router as printing_router
 from pack_v2.modules.printing.public import Printing
+from pack_v2.modules.reports.api import build_router as reports_router
+from pack_v2.modules.reports.public import Reports
+from pack_v2.modules.returns.api import build_router as returns_router
+from pack_v2.modules.returns.public import Returns
 from pack_v2.shared.errors import Conflict, DomainError, Forbidden, NotFound, RateLimited
 from pack_v2.web.body_limit import AuthBodyLimit
 from pack_v2.web.routes import build_router
@@ -52,7 +57,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0014_yandex_fulfillment"
+SCHEMA_REVISION = "0015_returns_reports"
 
 
 def create_app(
@@ -150,6 +155,21 @@ def create_app(
         app.state.orders,
         box,
     )
+    app.state.reports = Reports(
+        db, app.state.connections, app.state.assembly, app.state.orders, app.state.identity
+    )
+    app.state.readiness.on_complete = app.state.reports.capture
+    app.state.assembly.on_complete = app.state.reports.capture
+    app.state.returns = Returns(
+        db,
+        app.state.connections,
+        app.state.orders,
+        app.state.catalog,
+        app.state.marking,
+        app.state.instance_data,
+        app.state.readiness,
+        app.state.assembly,
+    )
     web = Path(__file__).resolve().parents[1] / "web"
     app.state.templates = Jinja2Templates(directory=web / "templates")
     app.state.templates.env.globals["version"] = __version__
@@ -236,6 +256,9 @@ def create_app(
         )
 
     app.include_router(build_router())
+    app.include_router(staff_router())
+    app.include_router(returns_router())
+    app.include_router(reports_router())
     app.include_router(connections_router())
     app.include_router(catalog_router())
     app.include_router(orders_router())

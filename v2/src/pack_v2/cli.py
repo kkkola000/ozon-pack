@@ -33,6 +33,7 @@ from pack_v2.integrations.yandex.documents import YandexLabelAdapter
 from pack_v2.integrations.yandex.instances import YandexInstanceAdapter
 from pack_v2.integrations.yandex.reader import YandexReadAdapter
 from pack_v2.integrations.yandex.shipping import YandexShippingAdapter
+from pack_v2.modules.assembly.public import Assembly
 from pack_v2.modules.assembly.readiness import Readiness
 from pack_v2.modules.catalog.public import Catalog
 from pack_v2.modules.documents.archive import StickerArchive
@@ -41,6 +42,8 @@ from pack_v2.modules.identity.public import Identity
 from pack_v2.modules.instance_data.public import InstanceData
 from pack_v2.modules.marking.public import Marking
 from pack_v2.modules.orders.public import Orders
+from pack_v2.modules.reports.public import Reports
+from pack_v2.modules.returns.public import Returns
 from pack_v2.shared.errors import DomainError
 
 
@@ -68,6 +71,7 @@ def generate_env(path: Path, *, native_postgres: bool = False, database_port: in
         "PACK_V2_SECURE_COOKIES=false\n"
         "PACK_V2_CATALOG_SYNC_MINUTES=15\n"
         "PACK_V2_ORDERS_SYNC_MINUTES=5\n"
+        "PACK_V2_RETURNS_SYNC_MINUTES=5\n"
         "PACK_V2_ORDERS_LOOKBACK_DAYS=30\n"
         "PACK_V2_SPLIT_ORDERS_ON_PACK=true\n"
     )
@@ -89,6 +93,9 @@ def worker(
     readiness: Readiness | None = None,
     documents: Documents | None = None,
     archive: StickerArchive | None = None,
+    returns: Returns | None = None,
+    returns_minutes: int = 5,
+    reports: Reports | None = None,
 ) -> None:
     # Instance writes use durable dispatch intents and reconcile ambiguous outcomes.
     queue, stopped = Queue(db), threading.Event()
@@ -104,10 +111,13 @@ def worker(
                 enqueue(tx, "identity.cleanup", "identity.cleanup:" + today)
             if archive:
                 archive.schedule()
+            if reports:
+                reports.schedule()
             scheduled_date = today
         for service, minutes, kind in (
             (catalog, catalog_minutes, "catalog.sync"),
             (orders, orders_minutes, "orders.sync"),
+            (returns, returns_minutes, "returns.sync"),
         ):
             if service and (kind not in scheduled_at or time.monotonic() - scheduled_at[kind] >= 60):
                 try:
@@ -119,6 +129,9 @@ def worker(
         job = queue.claim(lease_seconds=120)
         if job:
             service = {
+                "returns.sync": returns,
+                "returns.release": returns,
+                "reports.backfill": reports,
                 "catalog.sync": catalog,
                 "orders.sync": orders,
                 "instances.discover": instance_data,
@@ -227,6 +240,30 @@ def main(argv: list[str] | None = None) -> int:
                     readiness,
                     settings.secret_key.get_secret_value(),
                 )
+                identity = Identity(db, settings)
+                assembly = Assembly(
+                    db,
+                    connections,
+                    orders,
+                    box,
+                    settings.secret_key.get_secret_value(),
+                    instance_data=instance_data,
+                    readiness=readiness,
+                    documents=documents,
+                )
+                reports = Reports(db, connections, assembly, orders, identity)
+                readiness.on_complete = reports.capture
+                assembly.on_complete = reports.capture
+                returns = Returns(
+                    db,
+                    connections,
+                    orders,
+                    catalog,
+                    instance_data.marking,
+                    instance_data,
+                    readiness,
+                    assembly,
+                )
                 worker(
                     db,
                     Identity(db, settings),
@@ -239,6 +276,9 @@ def main(argv: list[str] | None = None) -> int:
                     readiness,
                     documents,
                     archive,
+                    returns=returns,
+                    returns_minutes=settings.returns_sync_minutes,
+                    reports=reports,
                 )
         finally:
             db.close()

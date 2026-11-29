@@ -6,12 +6,17 @@
   <title>{{ title or 'Pack' }}</title>
   <link rel="stylesheet" href="/static-v2/app.css?v={{ version }}">
   <script src="/static-v2/app.js?v={{ version }}" defer></script>
+  {% if user and (active_tab=='pack' or selected|default('') == 'printing') %}<script src="/static-v2/downloads.js?v={{ version }}" defer></script>{% endif %}
+  {% if active_tab in ('returns','reports') %}<script src="/static-v2/returns.js?v={{ version }}" defer></script>{% endif %}
+  {% if printing|default(false) == true %}<script src="/static-v2/document-print.js?v={{ version }}" defer></script>{% endif %}
+  {% if selected|default('') == 'staff' %}<script src="/static-v2/staff.js?v={{ version }}" defer></script>{% endif %}
   {% if user and (active_tab in ('pack','stickers') or selected|default('') == 'printing') %}<script src="/static-v2/printing.js?v={{ version }}" defer></script>{% endif %}
+  {% if selected|default('') == 'printing' %}<script src="/static-v2/report-settings.js?v={{ version }}" defer></script>{% endif %}
   {% if selected|default('') == 'printing' %}<script src="/static-v2/printing-settings.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab=='stickers' %}<script src="/static-v2/stickers.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab=='pack' %}<script src="/static-v2/assembly-board.js?v={{ version }}" defer></script><script src="/static-v2/assembly.js?v={{ version }}" defer></script>{% endif %}
 </head>
-<body>
+<body{% if user %} data-download-user="{{ user.id }}"{% endif %}>
 {% if user %}
 <header class="topbar">
   <nav aria-label="Основные разделы">

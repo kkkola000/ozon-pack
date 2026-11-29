@@ -1,0 +1,41 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+from pack_v2.web.deps import check_csrf, current
+
+
+class EditUser(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    revision: int = Field(ge=0, strict=True)
+    login: str = Field(min_length=1, max_length=64)
+    role: str
+    sections: list[str] = Field(max_length=7)
+    active: bool = Field(strict=True)
+    password: SecretStr | None = None
+
+
+def build_router():
+    router = APIRouter()
+
+    @router.get("/api/v2/users")
+    def users(request: Request):
+        return request.app.state.identity.list_users(current(request).user)
+
+    @router.patch("/api/v2/users/{user_id}")
+    def edit(request: Request, user_id: UUID, payload: EditUser):
+        saved = current(request)
+        check_csrf(saved, request.headers.get("x-csrf-token", ""))
+        return request.app.state.identity.update_user(
+            saved.user,
+            user_id,
+            payload.revision,
+            login=payload.login,
+            role=payload.role,
+            sections=frozenset(payload.sections),
+            active=payload.active,
+            password=payload.password.get_secret_value() if payload.password else None,
+        )
+
+    return router

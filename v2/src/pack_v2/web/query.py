@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
@@ -5,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict
 
+DayFilter = Annotated[date | None, BeforeValidator(lambda value: None if value == "" else value)]
 AccountFilter = Annotated[UUID | None, BeforeValidator(lambda value: None if value == "" else value)]
 SYNC_STATUSES = {
     "queued": ("В очереди", ""),
@@ -31,3 +33,16 @@ def money(value):
     number = Decimal(value)
     places = max(2, -number.normalize().as_tuple().exponent)
     return format(number, f",.{places}f").replace(",", " ").replace(".", ",")
+
+
+SHIPMENT_STATES = {
+    "all": ("Все отправления", ""),
+    "awaiting_assembly": ("Ожидает сборки", "warn"),
+    "awaiting_dispatch": ("Ожидает отгрузки", "accent"),
+    "in_delivery": ("В доставке", ""),
+    "delivered": ("Доставлен", "ok"),
+    "cancelled": ("Отменён", ""),
+    "split": ("Разделён", ""),
+    "unknown": ("Уточняется", "warn"),
+    "review": ("Нужна проверка", "warn"),
+}

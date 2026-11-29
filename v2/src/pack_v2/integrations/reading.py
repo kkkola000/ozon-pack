@@ -120,7 +120,7 @@ class ShipmentSnapshot:
 @dataclass(frozen=True)
 class ReadPage[T]:
     source: AccountSource
-    dataset: Literal["catalog", "shipments"]
+    dataset: Literal["catalog", "shipments", "returns"]
     items: tuple[T, ...]
     next_cursor: str | None
     is_last: bool

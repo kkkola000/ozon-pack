@@ -21,8 +21,8 @@ TABS = {
         "",
     ),
     "accounts": ("Кабинеты", ""),
-    "returns": ("Возвраты", "Параметры возвратов будут перенесены вместе с приёмкой и актами."),
-    "staff": ("Сотрудники", "Форма управления сотрудниками будет добавлена на следующем этапе."),
+    "returns": ("Возвраты", "Синхронизация и приёмка доступны в разделе «Возвраты»."),
+    "staff": ("Сотрудники", ""),
 }
 ACCOUNT_STATUSES = {
     "unverified": ("Не проверен", ""),
@@ -76,7 +76,20 @@ def settings_page(
         saved=saved,
         tabs={"printing": TABS["printing"]} if printing_only else TABS,
         printing=request.app.state.printing.settings(saved.user) if selected == "printing" else None,
+        report_settings=request.app.state.reports.settings(saved.user)
+        if selected == "printing" and saved.user.can("settings")
+        else None,
         selected=selected,
+        staff=request.app.state.identity.list_users(saved.user) if selected == "staff" else [],
+        sections={
+            "pack": "Сборка",
+            "orders": "Заказы",
+            "returns": "Возвраты",
+            "products": "Товары",
+            "reports": "Отчёты",
+            "logs": "Журнал",
+            "stickers": "Стикеры",
+        },
         title="Настройки",
         active_tab="settings",
         accounts=accounts,
