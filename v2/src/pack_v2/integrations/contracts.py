@@ -21,6 +21,19 @@ class YandexCredentials:
 
 
 @dataclass(frozen=True)
+class AvitoCredentials:
+    client_id: str
+    client_secret: SecretStr
+
+
+MARKET_TITLES = {"ozon": "Ozon", "yandex": "Яндекс Маркет", "avito": "Авито"}
+
+
+def market_title(marketplace):
+    return MARKET_TITLES.get(marketplace, marketplace)
+
+
+@dataclass(frozen=True)
 class CapabilityCheck:
     code: str
     title: str

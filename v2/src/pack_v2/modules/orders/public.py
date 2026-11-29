@@ -26,6 +26,38 @@ STATES = {
 
 
 class Orders:
+    def avito_identity(self, account_id, posting_number):
+        """Read port for the adapter; no ORM objects, buyer data or transactions escape."""
+        from sqlalchemy.orm import aliased
+
+        from .models import ShipmentRef
+
+        posting, internal = aliased(ShipmentRef), aliased(ShipmentRef)
+        with self.db.transaction() as tx:
+            values = list(
+                tx.scalars(
+                    select(internal.value)
+                    .join(
+                        posting,
+                        posting.shipment_id == internal.shipment_id,
+                    )
+                    .where(
+                        posting.account_id == account_id,
+                        internal.account_id == account_id,
+                        posting.kind == "posting_number",
+                        posting.value == posting_number,
+                        posting.authoritative.is_(True),
+                        internal.kind == "avito_order_id",
+                        internal.authoritative.is_(True),
+                    )
+                )
+            )
+        if len(values) > 1:
+            from pack_v2.shared.errors import Conflict
+
+            raise Conflict("Не удалось однозначно определить заказ Авито")
+        return values[0] if values else None
+
     @staticmethod
     def report_labels(tx, ids):
         from .models import ShipmentRef
@@ -245,6 +277,7 @@ class Orders:
 
     def __init__(self, db, connections, catalog: Catalog, *, lookback_days=30):
         self.db, self.connections, self.catalog = db, connections, catalog
+        connections.avito_resolver = self.avito_identity
         self.lookback_days = lookback_days
         self.sync = AccountSync(
             db,

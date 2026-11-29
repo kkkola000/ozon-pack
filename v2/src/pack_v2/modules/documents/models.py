@@ -31,7 +31,7 @@ class ShipmentLabel(Record, Base):
     generation: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     status: Mapped[str] = mapped_column(String(20))
     job_id: Mapped[UUID | None] = mapped_column(ForeignKey("pack_v2.jobs.id"), unique=True)
-    task_id: Mapped[str | None] = mapped_column(String(32))
+    task_id: Mapped[str | None] = mapped_column(String(128))
     encrypted_pdf: Mapped[bytes | None] = mapped_column(LargeBinary)
     checksum: Mapped[str | None] = mapped_column(String(64))
     byte_count: Mapped[int | None] = mapped_column(Integer)

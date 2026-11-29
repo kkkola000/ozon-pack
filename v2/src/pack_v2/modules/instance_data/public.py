@@ -735,6 +735,38 @@ class InstanceData:
             raise Conflict("Раскладка Яндекс Маркета изменилась во время проверки")
         return fresh, observed
 
+    def check_avito_dispatch(self, client, manifest, evidence):
+        fresh = client.discover(manifest.posting_number)
+        old = evidence["baseline"].get("native", {})
+        native = fresh.posting["avito"]
+        if (
+            fresh.source.account_id != manifest.account_id
+            or fresh.source.marketplace != "avito"
+            or fresh.posting_number != manifest.posting_number
+            or native["internal_id"] != old.get("internal_id")
+            or not policy.compatible(
+                fresh, evidence["baseline"], evidence["requirements"], policy.requirements(manifest, fresh)
+            )
+            or evidence["has_fields"]
+        ):
+            raise Conflict("Авито изменил состав или требования заказа. Повторите сверку")
+        # Explicitly forbid any external CIS/GTD claim for this adapter.
+        if any(p.get("is_mandatory_mark_needed") or p.get("is_gtd_needed") for p in fresh.products):
+            raise Conflict("Дополнительные данные Авито нужно передать в кабинете площадки")
+        from .jobs import InstanceJobs
+
+        InstanceJobs._posting_matches(fresh.posting, manifest)
+        observed = client.get_shipment(manifest.posting_number)
+        if (
+            observed is None
+            or observed.source != fresh.source
+            or observed.source_status != native["status"]
+            or {i.source_line_id: i.quantity for i in observed.items}
+            != {p["product_id"]: p["quantity"] for p in fresh.products}
+        ):
+            raise Conflict("Авито изменил заказ во время сверки. Повторите проверку")
+        return fresh, observed
+
     def dispatch_evidence(self, tx, context_id, manifest):
         """Trusted backend port: current, confirmed full data; never an API projection."""
         row = self._context(tx, context_id)

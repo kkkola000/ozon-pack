@@ -11,6 +11,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from pack_v2.infrastructure.models import AuditEvent
+from pack_v2.integrations.contracts import market_title
 from pack_v2.shared.errors import Conflict, DomainError, NotFound
 
 from . import composition
@@ -262,8 +263,8 @@ class Assembly:
             "account_id": str(row.account_id),
             "account_title": label.title,
             "marketplace": label.marketplace,
-            "market_title": "Яндекс Маркет" if label.marketplace == "yandex" else "Ozon",
-            "shipping_supported": label.marketplace in ("ozon", "yandex"),
+            "market_title": market_title(label.marketplace),
+            "shipping_supported": label.marketplace in ("ozon", "yandex", "avito"),
             "posting_number": row.posting_number,
             "status": status,
             "revision": row.revision,
@@ -290,6 +291,7 @@ class Assembly:
                 "marketplace": label.marketplace,
                 "editable": status == "scanning"
                 and manifest.state == "awaiting_assembly"
+                and label.marketplace in ("ozon", "yandex")
                 and (label.marketplace == "yandex" or len(physical) > 1),
                 "groups": self.instances.yandex_layout(tx, row.instance_context_id, manifest, physical)
                 if label.marketplace == "yandex" and row.instance_context_id and physical
@@ -353,7 +355,7 @@ class Assembly:
         labels = {
             a.id: a
             for a in self.connections.account_labels(actor, section="pack")
-            if a.active and a.marketplace in ("ozon", "yandex")
+            if a.active and a.marketplace in ("ozon", "yandex", "avito")
         }
         with self.db.transaction() as tx:
             _, rows = self.orders.packing_candidates(tx, account_id=account_id, account_ids=labels, limit=50)
@@ -484,7 +486,9 @@ class Assembly:
         labels = {
             a.id: a.credential_revision
             for a in self.connections.account_labels(actor, section="pack")
-            if a.active and a.marketplace in ("ozon", "yandex") and (account_id is None or a.id == account_id)
+            if a.active
+            and a.marketplace in ("ozon", "yandex", "avito")
+            and (account_id is None or a.id == account_id)
         }
 
         def operation(tx):
@@ -1000,9 +1004,8 @@ class Assembly:
         row.revision += 1
         return row, _result(
             True,
-            "Яндекс Маркет обрабатывает сборку. Ожидаем подтверждения готовности к отгрузке"
-            if self.connections.account_label(tx, row.account_id).marketplace == "yandex"
-            else "Ozon обрабатывает сборку. Ожидаем подтверждения готовности к отгрузке",
+            market_title(self.connections.account_label(tx, row.account_id).marketplace)
+            + " обрабатывает сборку. Ожидаем подтверждения готовности к отгрузке",
             "readiness_queued",
         )
 
@@ -1037,6 +1040,10 @@ class Assembly:
             row, manifest, error = self._locked(tx, actor, session_id, token, revision)
             if error:
                 return row, error
+            if self.connections.account_label(tx, row.account_id).marketplace == "avito":
+                return row, _result(
+                    False, "Разделение заказа Авито через API не поддерживается", "layout_unsupported"
+                )
             if row.status != "scanning":
                 return row, _result(
                     False, "Распределение меняется только до отправки сборки Ozon", "not_scanning"

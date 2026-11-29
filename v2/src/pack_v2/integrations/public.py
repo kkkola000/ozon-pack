@@ -16,7 +16,15 @@ from pack_v2.modules.identity.public import Principal
 from pack_v2.shared.errors import Conflict, DomainError, Forbidden
 
 from . import repository as store
-from .contracts import AccessChecker, AccountLabel, AccountView, OzonCredentials, SyncView, YandexCredentials
+from .contracts import (
+    AccessChecker,
+    AccountLabel,
+    AccountView,
+    AvitoCredentials,
+    OzonCredentials,
+    SyncView,
+    YandexCredentials,
+)
 from .documents import LabelFactory
 from .instances import InstanceFactory, InstanceSnapshot, OutcomeUnknown
 from .models import AccountCheck, MarketplaceAccount
@@ -50,6 +58,14 @@ def _title(value: str) -> str:
 
 def _client_id(value: str, marketplace="ozon") -> str:
     value = value.strip()
+    if marketplace == "avito":
+        if (
+            not 1 <= len(value) <= 128
+            or not value.isascii()
+            or any(not (c.isalnum() or c in "-_") for c in value)
+        ):
+            raise DomainError("Укажите Client ID Авито из кабинета разработчика")
+        return value
     if (
         not value.isascii()
         or not value.isdigit()
@@ -94,6 +110,11 @@ class Connections:
         yandex_instance_factory=None,
         yandex_shipping_factory=None,
         yandex_label_factory=None,
+        avito_checker=None,
+        avito_reader_factory=None,
+        avito_instance_factory=None,
+        avito_shipping_factory=None,
+        avito_label_factory=None,
     ):
         self.db, self.box, self.checker = db, box, checker
         self.reader_factory = reader_factory
@@ -105,6 +126,21 @@ class Connections:
         self.yandex_instance_factory = yandex_instance_factory
         self.yandex_shipping_factory = yandex_shipping_factory
         self.yandex_label_factory = yandex_label_factory
+        self.avito_checker = avito_checker
+        self.avito_reader_factory = avito_reader_factory
+        self.avito_instance_factory = avito_instance_factory
+        self.avito_shipping_factory = avito_shipping_factory
+        self.avito_label_factory = avito_label_factory
+        self.avito_resolver = None
+
+    def _factory(self, kind, source):
+        prefix = source.marketplace + "_" if source.marketplace in ("yandex", "avito") else ""
+        return getattr(self, prefix + kind + "_factory")
+
+    def _client(self, factory, source, credentials):
+        if source.marketplace == "avito":
+            return factory(source, credentials, resolver=self.avito_resolver)
+        return factory(source, credentials)
 
     def account_labels(self, actor: Principal, section: str = "products") -> list[AccountLabel]:
         if not actor.can(section):
@@ -131,7 +167,7 @@ class Connections:
                 for a in tx.scalars(
                     select(MarketplaceAccount).where(
                         MarketplaceAccount.active.is_(True),
-                        MarketplaceAccount.marketplace.in_(("ozon", "yandex")),
+                        MarketplaceAccount.marketplace.in_(("ozon", "yandex", "avito")),
                     )
                 )
             ]
@@ -146,7 +182,7 @@ class Connections:
         saved = store.account(tx, account_id, lock=True)
         if not saved.active:
             raise SourceChanged("Кабинет отключён")
-        if saved.marketplace not in ("ozon", "yandex"):
+        if saved.marketplace not in ("ozon", "yandex", "avito"):
             raise DomainError("Адаптер этой площадки ещё не подключён")
         return AccountSource(saved.id, saved.marketplace, saved.credential_revision)
 
@@ -164,52 +200,52 @@ class Connections:
     @contextmanager
     def reader_for_sync(self, source: AccountSource):
         """Trusted backend entry point: source comes from a persisted, authorized job."""
-        factory = self.yandex_reader_factory if source.marketplace == "yandex" else self.reader_factory
+        factory = self._factory("reader", source)
         if factory is None:
             raise DomainError("Адаптер чтения не настроен")
         with self.db.transaction() as tx:
             self.lock_source(tx, source)
             credentials = self._credentials(tx, source.account_id)
-        with factory(source, credentials) as reader:
+        with self._client(factory, source, credentials) as reader:
             yield reader
         with self.db.transaction() as tx:
             self.lock_source(tx, source)
 
     @contextmanager
     def instance_client(self, source: AccountSource):
-        factory = self.yandex_instance_factory if source.marketplace == "yandex" else self.instance_factory
+        factory = self._factory("instance", source)
         if factory is None:
             raise DomainError("Адаптер данных экземпляров не настроен")
         with self.db.transaction() as tx:
             self.lock_source(tx, source)
             credentials = self._credentials(tx, source.account_id)
-        with factory(source, credentials) as client:
+        with self._client(factory, source, credentials) as client:
             yield client
         with self.db.transaction() as tx:
             self.lock_source(tx, source)
 
     @contextmanager
     def shipping_client(self, source: AccountSource):
-        factory = self.yandex_shipping_factory if source.marketplace == "yandex" else self.shipping_factory
+        factory = self._factory("shipping", source)
         if factory is None:
             raise DomainError("Адаптер сборки не настроен")
         with self.db.transaction() as tx:
             self.lock_source(tx, source)
             credentials = self._credentials(tx, source.account_id)
-        with factory(source, credentials) as client:
+        with self._client(factory, source, credentials) as client:
             yield client
         with self.db.transaction() as tx:
             self.lock_source(tx, source)
 
     @contextmanager
     def label_client(self, source: AccountSource):
-        factory = self.yandex_label_factory if source.marketplace == "yandex" else self.label_factory
+        factory = self._factory("label", source)
         if factory is None:
             raise DomainError("Адаптер стикеров не настроен")
         with self.db.transaction() as tx:
             self.lock_source(tx, source)
             credentials = self._credentials(tx, source.account_id)
-        with factory(source, credentials) as client:
+        with self._client(factory, source, credentials) as client:
             yield client
         with self.db.transaction() as tx:
             self.lock_source(tx, source)
@@ -228,11 +264,14 @@ class Connections:
         with self.db.transaction() as tx:
             self.lock_source(tx, source)
 
-    def _credentials(self, tx, account_id: UUID) -> OzonCredentials | YandexCredentials:
+    def _credentials(self, tx, account_id: UUID) -> OzonCredentials | YandexCredentials | AvitoCredentials:
         values = store.secrets_for(tx, account_id)
-        yandex = store.account(tx, account_id).marketplace == "yandex"
+        market = store.account(tx, account_id).marketplace
+        yandex = market == "yandex"
         try:
-            return (YandexCredentials if yandex else OzonCredentials)(
+            return (
+                YandexCredentials if yandex else AvitoCredentials if market == "avito" else OzonCredentials
+            )(
                 self.box.open(values["business_id" if yandex else "client_id"]).decode("ascii"),
                 SecretStr(self.box.open(values["api_key"]).decode("ascii")),
             )
@@ -245,10 +284,14 @@ class Connections:
         self, actor: Principal, title: str, client_id: str, api_key: SecretStr, *, marketplace="ozon"
     ) -> UUID:
         _manager(actor)
-        if marketplace not in ("ozon", "yandex"):
+        if marketplace not in ("ozon", "yandex", "avito"):
             raise DomainError("Площадка не поддерживается")
         title, client_id, api_key_bytes = _title(title), _client_id(client_id, marketplace), _key(api_key)
-        fingerprint = hashlib.sha256((marketplace + "\0" + client_id.lstrip("0")).encode("ascii")).hexdigest()
+        fingerprint = hashlib.sha256(
+            (marketplace + "\0" + (client_id if marketplace == "avito" else client_id.lstrip("0"))).encode(
+                "ascii"
+            )
+        ).hexdigest()
         try:
             with self.db.transaction() as tx:
                 saved = MarketplaceAccount(
@@ -274,14 +317,26 @@ class Connections:
             raise Conflict(f"Кабинет с этим {name} уже добавлен. Найдите его в списке кабинетов") from exc
 
     def update(
-        self, actor: Principal, account_id: UUID, revision: int, title: str, api_key: SecretStr | None = None
+        self,
+        actor: Principal,
+        account_id: UUID,
+        revision: int,
+        title: str,
+        api_key: SecretStr | None = None,
+        *,
+        client_secret: SecretStr | None = None,
     ) -> None:
         _manager(actor)
         title = _title(title)
-        raw = _key(api_key) if api_key and api_key.get_secret_value().strip() else None
+        if api_key is not None and client_secret is not None:
+            raise DomainError("Укажите один ключ выбранной площадки")
+        key = client_secret if client_secret is not None else api_key
+        raw = _key(key) if key and key.get_secret_value().strip() else None
         with self.db.transaction() as tx:
             saved = store.account(tx, account_id, lock=True)
             self._revision(saved, revision)
+            if client_secret is not None and saved.marketplace != "avito":
+                raise DomainError("Client secret используется только для Авито")
             saved.title, saved.revision = title, saved.revision + 1
             if raw is not None:
                 try:
@@ -363,8 +418,12 @@ class Connections:
         with self.db.transaction() as tx:
             saved = store.account(tx, account_id, lock=True)
             self._revision(saved, revision)
-            checker = self.yandex_checker if saved.marketplace == "yandex" else self.checker
-            if saved.marketplace not in ("ozon", "yandex") or checker is None:
+            checker = (
+                getattr(self, saved.marketplace + "_checker")
+                if saved.marketplace in ("yandex", "avito")
+                else self.checker
+            )
+            if saved.marketplace not in ("ozon", "yandex", "avito") or checker is None:
                 raise DomainError("Проверка этой площадки ещё не подключена")
             pending = store.running(tx, account_id)
             if pending and pending.lease_until > now:

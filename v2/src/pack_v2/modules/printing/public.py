@@ -149,7 +149,9 @@ class Printing:
         market = source.get("marketplace", "ozon")
         kind = market + ":label"
         codes = (
-            self.orders.print_codes(tx, source["shipment_id"], prefix="MRKT" if market == "yandex" else "OZN")
+            self.orders.print_codes(
+                tx, source["shipment_id"], prefix={"ozon": "OZN", "yandex": "MRKT", "avito": ""}[market]
+            )
             if setup.product_barcodes
             else []
         )
@@ -332,7 +334,7 @@ class Printing:
         if row.session_id:
             self.assembly.printing_context(tx, actor, row.session_id)
         source = None
-        if row.label_id and row.kind in ("ozon:label", "yandex:label"):
+        if row.label_id and row.kind in ("ozon:label", "yandex:label", "avito:label"):
             source = self.documents.print_source(
                 tx, row.label_id, row.generation, archived=row.section == "stickers", content=content
             )
@@ -370,7 +372,7 @@ class Printing:
             pdf.sample(profile)
             if section == "test"
             else pdf.prepend(source["data"], products)
-            if kind in ("ozon:label", "yandex:label")
+            if kind in ("ozon:label", "yandex:label", "avito:label")
             else pdf.labels(codes, profile["width"], profile["height"], marking=True)
         )
         return pdf.fit(data, profile)

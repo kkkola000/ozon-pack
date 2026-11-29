@@ -39,6 +39,8 @@ class ReadError(DomainError):
             message = message.replace("Ozon", "Яндекс Маркет").replace(
                 "Client-Id или Api-Key", "Business ID или Api-Key"
             )
+        if marketplace == "avito":
+            message = message.replace("Ozon", "Авито").replace("Client-Id или Api-Key", "Client ID или Client secret")
         super().__init__(message)
         self.kind, self.status, self.retry_after = kind, status, retry_after
         self.retryable = kind in {"rate_limited", "unavailable", "incomplete", "pagination"}

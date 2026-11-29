@@ -18,24 +18,36 @@ class Revision(BaseModel):
 
 class CreateAccount(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-    marketplace: Literal["ozon", "yandex"] = "ozon"
+    marketplace: Literal["ozon", "yandex", "avito"] = "ozon"
     title: str = Field(min_length=1, max_length=200)
-    client_id: str | None = Field(default=None, min_length=1, max_length=32)
+    client_id: str | None = Field(default=None, min_length=1, max_length=128)
     business_id: str | None = Field(default=None, min_length=1, max_length=32)
-    api_key: SecretStr
+    api_key: SecretStr | None = None
+    client_secret: SecretStr | None = None
 
     @model_validator(mode="after")
     def identity(self):
-        if (self.marketplace == "ozon" and (not self.client_id or self.business_id is not None)) or (
-            self.marketplace == "yandex" and (not self.business_id or self.client_id is not None)
-        ):
-            raise ValueError("Укажите Client-Id для Ozon или Business ID для Яндекс Маркета")
+        if self.marketplace == "avito":
+            valid = self.client_id and not self.business_id and self.client_secret and self.api_key is None
+        else:
+            valid = (
+                self.api_key is not None
+                and self.client_secret is None
+                and (
+                    self.client_id and self.business_id is None
+                    if self.marketplace == "ozon"
+                    else self.business_id and self.client_id is None
+                )
+            )
+        if not valid:
+            raise ValueError("Укажите идентификатор и ключ выбранной площадки")
         return self
 
 
 class UpdateAccount(Revision):
     title: str = Field(min_length=1, max_length=200)
     api_key: SecretStr | None = None
+    client_secret: SecretStr | None = None
 
 
 class ActiveAccount(Revision):
@@ -61,7 +73,7 @@ def build_router() -> APIRouter:
             saved.user,
             payload.title,
             payload.business_id if payload.marketplace == "yandex" else payload.client_id,
-            payload.api_key,
+            payload.client_secret if payload.marketplace == "avito" else payload.api_key,
             marketplace=payload.marketplace,
         )
         return {"id": str(account_id)}
@@ -70,7 +82,12 @@ def build_router() -> APIRouter:
     def update(request: Request, account_id: UUID, payload: UpdateAccount):
         saved = manager(request, request.headers.get("x-csrf-token", ""))
         request.app.state.connections.update(
-            saved.user, account_id, payload.revision, payload.title, payload.api_key
+            saved.user,
+            account_id,
+            payload.revision,
+            payload.title,
+            payload.api_key,
+            client_secret=payload.client_secret,
         )
         return {"status": "saved"}
 
@@ -91,9 +108,9 @@ def build_router() -> APIRouter:
         request: Request,
         csrf: Annotated[str, Form()],
         title: Annotated[str, Form(max_length=200)],
-        client_id: Annotated[str, Form(max_length=32)],
+        client_id: Annotated[str, Form(max_length=128)],
         api_key: Annotated[str, Form()],
-        marketplace: Annotated[Literal["ozon", "yandex"], Form()] = "ozon",
+        marketplace: Annotated[Literal["ozon", "yandex", "avito"], Form()] = "ozon",
     ):
         saved = manager(request, csrf)
         try:

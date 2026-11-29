@@ -16,7 +16,12 @@ from pack_v2.infrastructure.config import Settings, load_settings
 from pack_v2.infrastructure.crypto import SecretBox
 from pack_v2.infrastructure.database import Database
 from pack_v2.integrations.api import build_router as connections_router
-from pack_v2.integrations.contracts import AccessChecker
+from pack_v2.integrations.avito.access import AvitoAccessChecker
+from pack_v2.integrations.avito.documents import AvitoLabelAdapter
+from pack_v2.integrations.avito.instances import AvitoInstanceAdapter
+from pack_v2.integrations.avito.reader import AvitoReadAdapter
+from pack_v2.integrations.avito.shipping import AvitoShippingAdapter
+from pack_v2.integrations.contracts import AccessChecker, market_title
 from pack_v2.integrations.ozon.access import OzonAccessChecker
 from pack_v2.integrations.ozon.documents import OzonLabelAdapter
 from pack_v2.integrations.ozon.instances import OzonInstanceAdapter
@@ -57,7 +62,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0016_catalog_workspace"
+SCHEMA_REVISION = "0017_avito"
 
 
 def create_app(
@@ -100,6 +105,11 @@ def create_app(
         yandex_instance_factory=YandexInstanceAdapter,
         yandex_shipping_factory=YandexShippingAdapter,
         yandex_label_factory=YandexLabelAdapter,
+        avito_checker=AvitoAccessChecker(),
+        avito_reader_factory=AvitoReadAdapter,
+        avito_instance_factory=AvitoInstanceAdapter,
+        avito_shipping_factory=AvitoShippingAdapter,
+        avito_label_factory=AvitoLabelAdapter,
     )
     app.state.catalog = Catalog(db, app.state.connections)
     app.state.orders = Orders(
@@ -173,6 +183,7 @@ def create_app(
     web = Path(__file__).resolve().parents[1] / "web"
     app.state.templates = Jinja2Templates(directory=web / "templates")
     app.state.templates.env.globals["version"] = __version__
+    app.state.templates.env.globals["market_title"] = market_title
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     app.add_middleware(AuthBodyLimit)
     app.mount("/static-v2", StaticFiles(directory=web / "static"), name="static-v2")

@@ -15,6 +15,7 @@ from sqlalchemy.orm import defer
 
 from pack_v2.infrastructure.jobs import LeaseLost, Queue, enqueue
 from pack_v2.infrastructure.models import AuditEvent, Job
+from pack_v2.integrations.contracts import market_title
 from pack_v2.integrations.documents import MAX_LABEL_BYTES
 from pack_v2.integrations.public import ReadError, SourceChanged
 from pack_v2.shared.errors import Conflict, DomainError, NotFound
@@ -63,7 +64,7 @@ class Documents:
             same
             and row.status == "waiting_ready"
             and target.state == "awaiting_assembly"
-            and source.marketplace == "ozon"
+            and source.marketplace in ("ozon", "avito")
         ):
             return row.id
         if (
@@ -142,7 +143,11 @@ class Documents:
                 or source.credential_revision != row.credential_revision
             ):
                 status = "stale"
-            elif status == "ready" and target.state != "awaiting_dispatch" and source.marketplace == "ozon":
+            elif (
+                status == "ready"
+                and target.state != "awaiting_dispatch"
+                and source.marketplace in ("ozon", "avito")
+            ):
                 status = "waiting_ready"
             elif status in ("queued", "processing"):
                 pending = tx.get(Job, row.job_id)
@@ -161,8 +166,10 @@ class Documents:
                 "stale": "Данные стикера изменились. Откройте отправление заново",
                 "expired": "Срок хранения стикера истёк",
             }
-            if source.marketplace == "yandex":
-                messages = {k: v.replace("Ozon", "Яндекс Маркета") for k, v in messages.items()}
+            if source.marketplace != "ozon":
+                messages = {
+                    k: v.replace("Ozon", market_title(source.marketplace)) for k, v in messages.items()
+                }
             result.append(
                 {
                     "id": str(row.id),
@@ -282,7 +289,7 @@ class Documents:
         except (ReadError, httpx.HTTPError) as error:
             self.fail(
                 job,
-                str(error) if isinstance(error, ReadError) else "Ozon временно недоступен",
+                str(error) if isinstance(error, ReadError) else "Площадка временно недоступна",
                 retry=not isinstance(error, ReadError) or error.retryable,
                 delay=error.retry_after if isinstance(error, ReadError) else None,
             )
@@ -302,7 +309,7 @@ class Documents:
             pending = tx.get(Job, job.id)
             if datetime.now(UTC) - pending.created_at > timedelta(minutes=3):
                 raise DomainError(
-                    ("Яндекс Маркет" if source.marketplace == "yandex" else "Ozon")
+                    (market_title(source.marketplace))
                     + " не подготовил стикер за отведённое время. Повторите загрузку"
                 )
             row.status = "processing"
@@ -312,12 +319,12 @@ class Documents:
         if saved is None:
             return
         source, target, task_id, size = saved
-        market = "Яндекс Маркет" if source.marketplace == "yandex" else "Ozon"
+        market = market_title(source.marketplace)
         with self.connections.reader_for_sync(source) as reader:
             before = reader.get_shipment(target.posting_number)
         if before is None or before.source != source or not target.matches(before):
             raise SourceChanged(f"{market} изменил отправление. Стикер нужно получить после сверки заказа")
-        if before.state == "awaiting_assembly" and source.marketplace == "ozon":
+        if before.state == "awaiting_assembly" and source.marketplace in ("ozon", "avito"):
             self._write(
                 job, lambda tx, row, *_: (setattr(row, "status", "waiting_ready"), Queue.finish_in(tx, job))
             )
@@ -402,7 +409,7 @@ class Documents:
         def save(tx, row, *_):
             state = Queue.finish_in(tx, job, retry=True, retry_at=datetime.now(UTC) + timedelta(seconds=2))
             if state == "failed":
-                row.status, row.error = "failed", "Ozon не подготовил стикер. Повторите загрузку"
+                row.status, row.error = "failed", "Площадка не подготовила стикер. Повторите загрузку"
 
         self._write(job, save)
 

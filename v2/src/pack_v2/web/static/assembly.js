@@ -36,7 +36,7 @@
   };
   const input = () => session ? root.querySelector('#assembly-code') : root.querySelector('#assembly-home-code');
   const stages = { opening: 'Проверяем отправление', scanning: 'Проверка товаров', blocked: 'Проверка приостановлена',
-    verified: 'Товары проверены', preparing: 'Ozon обрабатывает сборку', ready: 'Готов к отгрузке', stale: 'Нужна повторная проверка', expired: 'Время истекло', cancelled: 'Отменено' };
+    verified: 'Товары проверены', preparing: 'Площадка обрабатывает сборку', ready: 'Готов к отгрузке', stale: 'Нужна повторная проверка', expired: 'Время истекло', cancelled: 'Отменено' };
   const make = (tag, cls, text) => {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -192,7 +192,7 @@
       if (session.status === 'opening') notice(session.refresh_status === 'retrying' ? 'Площадка временно недоступна. Повторяем проверку…' : 'Получаем актуальный состав и состояние отправления…');
       else if (session.status === 'ready' || session.readiness?.status === 'accepted') notice(`${session.market_title} подтвердил готовность отправления к отгрузке.`);
       else if (session.readiness?.message) notice(session.readiness.message, ['rejected', 'stale'].includes(session.readiness.status));
-      else if (session.status === 'verified') notice(session.shipping_supported === false ? 'Товары и дополнительные данные проверены. Готовность и ярлыки Яндекс Маркета будут подключены следующим этапом.' : 'Товары проверены. Завершите сборку для подтверждения готовности Ozon.');
+      else if (session.status === 'verified') notice(session.shipping_supported === false ? 'Товары и дополнительные данные проверены. Готовность и ярлыки Яндекс Маркета будут подключены следующим этапом.' : `Товары проверены. Завершите сборку для подтверждения готовности ${session.market_title}.`);
       else if (lastIssue) notice(lastIssue, true);
       else if (session.data?.message) notice(session.data.message, ['rejected', 'uncertain', 'blocked'].includes(session.data.status));
       else if (session.message) notice(session.message, session.status === 'stale');

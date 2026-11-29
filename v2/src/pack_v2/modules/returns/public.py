@@ -52,7 +52,7 @@ class Returns:
         values = {
             a.id: a
             for a in self.connections.account_labels(actor, section=section)
-            if (not active or a.active) and a.marketplace in ("ozon", "yandex")
+            if (not active or a.active) and a.marketplace in ("ozon", "yandex", "avito")
         }
         if account_id and account_id not in values:
             raise NotFound("Кабинет не найден")

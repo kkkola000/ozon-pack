@@ -11,7 +11,8 @@ from .reading import AccountSource
 
 class OutcomeUnknown(DomainError):
     def __init__(self, marketplace="ozon"):
-        title = "Яндекс Маркет" if marketplace == "yandex" else "Ozon"
+        from .contracts import market_title
+        title = market_title(marketplace)
         super().__init__(f"Результат передачи {title} не подтверждён. Проверяем сохранённые данные")
 
 

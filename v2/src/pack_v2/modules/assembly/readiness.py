@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from pack_v2.infrastructure.jobs import LeaseLost, Queue, enqueue
 from pack_v2.infrastructure.models import AuditEvent, Job
+from pack_v2.integrations.contracts import market_title
 from pack_v2.integrations.public import OutcomeUnknown, ReadError, SourceChanged
 from pack_v2.shared.errors import Conflict, DomainError
 
@@ -38,11 +39,7 @@ class Readiness:
         )
         if pending:
             raise Conflict(
-                (
-                    "Яндекс Маркет"
-                    if self.connections.account_label(tx, manifest.account_id).marketplace == "yandex"
-                    else "Ozon"
-                )
+                market_title(self.connections.account_label(tx, manifest.account_id).marketplace)
                 + " ещё обрабатывает сборку. Дождитесь подтверждения перед изменением данных"
             )
 
@@ -98,8 +95,9 @@ class Readiness:
             else row.error
             or (
                 (
-                    "Яндекс Маркет обрабатывает сборку. Ожидаем подтверждения готовности к отгрузке"
-                    if self.connections.account_label(tx, row.account_id).marketplace == "yandex"
+                    market_title(self.connections.account_label(tx, row.account_id).marketplace)
+                    + " обрабатывает сборку. Ожидаем подтверждения готовности к отгрузке"
+                    if self.connections.account_label(tx, row.account_id).marketplace in ("yandex", "avito")
                     else WAITING
                 )
                 if status in PENDING
@@ -354,8 +352,11 @@ class Readiness:
     def waiting(self, job):
         with self.db.transaction() as tx:
             row = tx.get(AssemblyDispatch, UUID(job.payload["dispatch_id"]))
-            if row and self.connections.account_label(tx, row.account_id).marketplace == "yandex":
-                return "Яндекс Маркет обрабатывает сборку. Ожидаем подтверждения готовности к отгрузке"
+            if row and self.connections.account_label(tx, row.account_id).marketplace in ("yandex", "avito"):
+                return (
+                    market_title(self.connections.account_label(tx, row.account_id).marketplace)
+                    + " обрабатывает сборку. Ожидаем подтверждения готовности к отгрузке"
+                )
         return WAITING
 
     def run(self, job):
@@ -381,6 +382,10 @@ class Readiness:
         source, manifest, evidence, started, count, cancelled, layout, targets = saved
         if source.marketplace == "yandex":
             from .yandex_readiness import run
+
+            return run(self, job, source, manifest, evidence, started, cancelled)
+        if source.marketplace == "avito":
+            from .avito_readiness import run
 
             return run(self, job, source, manifest, evidence, started, cancelled)
         if len(layout) > 1:

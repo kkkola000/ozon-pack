@@ -20,7 +20,7 @@
     body.replaceChildren(); const labelNumbers = {};
     rows.forEach((row, index) => {
       const line = make('tr'), doc = make('td');
-      doc.append(make('b','',row.kind === 'ozon:label' ? 'Ozon: стикеры' : row.kind === 'yandex:label' ? 'Яндекс Маркет: ярлыки' : 'Дубликаты «Честный знак»'));
+      doc.append(make('b','',row.kind === 'ozon:label' ? 'Ozon: стикеры' : row.kind === 'yandex:label' ? 'Яндекс Маркет: ярлыки' : row.kind === 'avito:label' ? 'Авито: этикетки' : 'Дубликаты «Честный знак»'));
       if (row.kind === 'marking:duplicate') doc.append(make('div','muted small','Один общий принтер для всех площадок.'));
       const paper = make('td'); paper.append(select(Object.entries(sizes),row.size,value => {
         row.size = value; if (papers[value]) [row.width,row.height] = papers[value]; render();

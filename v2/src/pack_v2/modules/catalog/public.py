@@ -182,6 +182,8 @@ class Catalog:
         result = {}
         for offer in offers:
             codes = own.get(offer.id, [])
+            if not prefix:
+                codes = [c for c in codes if not c.upper().startswith(("OZN", "MRKT"))]
             selected = next((c for c in codes if c.upper().startswith(prefix)), None)
             result[offer.id] = selected or next(iter(codes or fallback.get(offer.product_id, [])), None)
         return result

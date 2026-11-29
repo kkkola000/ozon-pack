@@ -6,6 +6,7 @@ from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from pack_v2.integrations.contracts import market_title
 from pack_v2.web.deps import check_csrf, current
 from pack_v2.web.query import msk
 from pack_v2.web.views import render
@@ -50,7 +51,7 @@ def build_router():
             accounts=accounts,
             account_names={a.id: a.title for a in accounts},
             account_markets={
-                a.id: "Яндекс Маркет" if a.marketplace == "yandex" else "Ozon" for a in accounts
+                a.id: market_title(a.marketplace) for a in accounts
             },
             next_url=next_url,
             msk=msk,

@@ -3,12 +3,11 @@
 import json
 import re
 import time
-from datetime import UTC, datetime
 from decimal import Decimal
-from email.utils import parsedate_to_datetime
 
 import httpx
 
+from pack_v2.integrations.http import retry_after as retry_after
 from pack_v2.integrations.instances import OutcomeUnknown
 from pack_v2.integrations.reading import ReadError
 
@@ -29,19 +28,6 @@ def positive(value):
     ):
         raise error("invalid_response")
     return str(int(value))
-
-
-def retry_after(value):
-    if not value:
-        return None
-    try:
-        return (
-            max(0, int(value))
-            if value.isascii() and value.isdigit()
-            else max(0.0, (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds())
-        )
-    except (ValueError, TypeError, OverflowError):
-        return None
 
 
 def body(data):
@@ -90,7 +76,9 @@ class YandexTransport:
             ("POST", self.catalog_path),
             ("GET", "/v2/campaigns"),
         }
-        read = read or (method == "GET" and re.fullmatch(r"/v2/campaigns/[1-9][0-9]*/returns",path) is not None)
+        read = read or (
+            method == "GET" and re.fullmatch(r"/v2/campaigns/[1-9][0-9]*/returns", path) is not None
+        )
         check = method == "POST" and re.fullmatch(
             r"/v2/campaigns/[1-9][0-9]*/orders/[1-9][0-9]*/identifiers/status", path
         )

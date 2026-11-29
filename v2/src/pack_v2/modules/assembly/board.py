@@ -16,7 +16,7 @@ def accounts(service, actor, account_id=None):
     labels = {
         a.id: a
         for a in service.connections.account_labels(actor, section="pack")
-        if a.active and a.marketplace in ("ozon", "yandex")
+        if a.active and a.marketplace in ("ozon", "yandex", "avito")
     }
     if account_id and account_id not in labels:
         raise NotFound("Кабинет недоступен для сборки")

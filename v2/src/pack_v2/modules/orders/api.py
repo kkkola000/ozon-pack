@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import RedirectResponse
 
+from pack_v2.integrations.contracts import market_title
 from pack_v2.web.deps import current, manager
 from pack_v2.web.query import SHIPMENT_STATES as STATES
 from pack_v2.web.query import SYNC_STATUSES, AccountFilter, SyncRequest, money, msk
@@ -55,7 +56,7 @@ def build_router():
             accounts=accounts,
             account_names={a.id: a.title for a in accounts},
             account_markets={
-                a.id: "Яндекс Маркет" if a.marketplace == "yandex" else "Ozon" for a in accounts
+                a.id: market_title(a.marketplace) for a in accounts
             },
             selected_account=account_id,
             q=q,
@@ -90,7 +91,7 @@ def build_router():
             msk=msk,
             account_names={a.id: a.title for a in accounts},
             account_markets={
-                a.id: "Яндекс Маркет" if a.marketplace == "yandex" else "Ozon" for a in accounts
+                a.id: market_title(a.marketplace) for a in accounts
             },
         )
 

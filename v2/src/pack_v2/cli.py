@@ -22,6 +22,11 @@ from pack_v2.infrastructure.config import Settings, load_settings
 from pack_v2.infrastructure.crypto import SecretBox
 from pack_v2.infrastructure.database import Database
 from pack_v2.infrastructure.jobs import Queue, enqueue
+from pack_v2.integrations.avito.access import AvitoAccessChecker
+from pack_v2.integrations.avito.documents import AvitoLabelAdapter
+from pack_v2.integrations.avito.instances import AvitoInstanceAdapter
+from pack_v2.integrations.avito.reader import AvitoReadAdapter
+from pack_v2.integrations.avito.shipping import AvitoShippingAdapter
 from pack_v2.integrations.ozon.access import OzonAccessChecker
 from pack_v2.integrations.ozon.documents import OzonLabelAdapter
 from pack_v2.integrations.ozon.instances import OzonInstanceAdapter
@@ -212,6 +217,11 @@ def main(argv: list[str] | None = None) -> int:
                     yandex_instance_factory=YandexInstanceAdapter,
                     yandex_shipping_factory=YandexShippingAdapter,
                     yandex_label_factory=YandexLabelAdapter,
+                    avito_checker=AvitoAccessChecker(),
+                    avito_reader_factory=AvitoReadAdapter,
+                    avito_instance_factory=AvitoInstanceAdapter,
+                    avito_shipping_factory=AvitoShippingAdapter,
+                    avito_label_factory=AvitoLabelAdapter,
                 )
                 catalog = Catalog(db, connections)
                 orders = Orders(db, connections, catalog, lookback_days=settings.orders_lookback_days)

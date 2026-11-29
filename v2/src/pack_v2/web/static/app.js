@@ -91,3 +91,19 @@ document.querySelectorAll('[data-sync-status]').forEach((catalogStatus) => {
   };
   window.setTimeout(poll, active() ? 1500 : 30000);
 });
+
+// Avito client identifiers are opaque strings, unlike Ozon/Yandex numeric IDs.
+document.querySelectorAll('[data-marketplace]').forEach((select) => {
+  const form = select.closest('form');
+  const update = () => {
+    const avito = select.value === 'avito';
+    form.querySelector('[data-account-identifier]').textContent = avito ? 'Client ID' : select.value === 'yandex' ? 'Business ID' : 'Client-Id';
+    form.querySelector('[data-account-secret]').textContent = avito ? 'Client secret' : 'Api-Key';
+    const field = form.querySelector('[data-account-id-field]');
+    field.maxLength = avito ? 128 : 32;
+    if (avito) { field.removeAttribute('pattern'); field.removeAttribute('inputmode'); }
+    else { field.pattern = '[0-9]+'; field.inputMode = 'numeric'; }
+  };
+  select.addEventListener('change', update);
+  update();
+});

@@ -916,3 +916,5 @@ body.assembly-is-open { overflow: hidden; }
                                                                                                                                       color:var(--text);
                                                                                                                                       font:inherit;
                                                                                                                                       line-height:1.5}
+
+.market-dot.avito, .catalog-dot.avito { background: #965eeb; }

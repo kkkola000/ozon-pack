@@ -50,7 +50,7 @@
         const number = element('td', shipment.posting_number, 'shipment-number');
         if (shipment.busy) number.append(element('div', shipment.mine ? 'Идёт ваша сборка' : 'Собирает другой сотрудник', 'muted small'));
         row.append(number);
-        const account = element('td', `${shipment.marketplace === 'yandex' ? 'Яндекс Маркет' : 'Ozon'} · ${shipment.account_title}`);
+        const account = element('td', `${({ozon: 'Ozon', yandex: 'Яндекс Маркет', avito: 'Авито'})[shipment.marketplace] || shipment.marketplace} · ${shipment.account_title}`);
         account.append(element('div', shipment.warehouse || '—', 'muted small')); row.append(account);
         const statusCell = element('td'), waiting = shipment.state === 'awaiting_assembly';
         const badge = element('span', waiting ? 'Ожидает сборки' : 'Ожидает отгрузки', 'badge ' + (waiting ? 'warn' : 'accent'));

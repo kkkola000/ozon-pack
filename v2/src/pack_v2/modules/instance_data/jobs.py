@@ -113,8 +113,8 @@ class InstanceJobs:
                 "multi_box_qty": snapshot.multi_box_qty,
             }
 
-        if source.marketplace == "yandex":
-            payload.update(marketplace="yandex", native=snapshot.posting["yandex"])
+        if source.marketplace in ("yandex", "avito"):
+            payload.update(marketplace=source.marketplace, native=snapshot.posting[source.marketplace])
 
         def save(tx, row, batch, source, manifest):
             if row.status != "reading":

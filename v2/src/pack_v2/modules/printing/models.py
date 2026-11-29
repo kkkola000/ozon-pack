@@ -58,7 +58,7 @@ class PrintJob(Record, Base):
     __table_args__ = (
         UniqueConstraint("user_id", "request_id"),
         CheckConstraint("section IN ('pack','stickers','test')", name="section"),
-        CheckConstraint("kind IN ('ozon:label','yandex:label','marking:duplicate')", name="kind"),
+        CheckConstraint("kind IN ('ozon:label','yandex:label','avito:label','marking:duplicate')", name="kind"),
         CheckConstraint(
             "state IN ('prepared','dispatching','submitted','browser','uncertain','failed')", name="state"
         ),
