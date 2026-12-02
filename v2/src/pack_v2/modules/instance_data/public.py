@@ -1,7 +1,8 @@
 """Requirements and immutable submissions; assembly owns scanner sessions only."""
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -26,15 +27,110 @@ class Detail:
     exemplar_id: str
     revision: int
     allocation_id: object
-    values: dict = field(repr=False)
+    values: dict = dataclass_field(repr=False)
     input_errors: tuple[str, ...] = ()
 
 
 class InstanceData:
+    def diagnostics(self, tx, shipment_id):
+        row = tx.scalar(
+            select(InstanceContext)
+            .where(InstanceContext.shipment_id == shipment_id)
+            .order_by(InstanceContext.created_at.desc())
+            .limit(1)
+        )
+        if row is None:
+            return {"context_present": False}
+        batch = tx.scalar(
+            select(Submission)
+            .where(Submission.context_id == row.id)
+            .order_by(Submission.created_at.desc(), Submission.id.desc())
+            .limit(1)
+        )
+        job = tx.get(Job, batch.job_id if batch else row.job_id)
+        return {
+            "context_present": True,
+            "context_status": row.status,
+            "status": batch.status if batch else None,
+            "attempts": job.attempts,
+            "write_started": bool(batch and batch.set_started_at),
+            "write_acknowledged": bool(batch and batch.set_acknowledged_at),
+            "requirements": row.requirements,
+            "checks": batch.field_results if batch else {},
+            "message": batch.error if batch else row.error,
+        }
+
     def __init__(self, db, connections, orders, marking, box):
         self.db, self.connections, self.orders, self.marking, self.box = db, connections, orders, marking, box
         self.documents = None
         self.edit_guard = None
+        orders.on_observed = self.observe_cancellation
+
+    def observe_cancellation(self, tx, shipment_id, snapshot):
+        if (
+            snapshot.source.marketplace != "ozon"
+            or snapshot.state != "cancelled"
+            or not snapshot.cancelled_before_delivery
+        ):
+            return
+        manifest = self.orders.packing_manifest(tx, shipment_id)
+        if (
+            manifest.account_id != snapshot.source.account_id
+            or manifest.state != "cancelled"
+            or manifest.posting_number != snapshot.source_id
+        ):
+            return
+        # Terminal provider evidence fences all queued writes through their normal manifest guards.
+        self.marking.release_cancelled(tx, manifest.account_id, shipment_id, snapshot.observed_at)
+
+    def bulk_preflight(self, client, manifest):
+        """Read-only proof for native bulk readiness; never invent absent supplemental data."""
+        fresh = client.discover(manifest.posting_number)
+        req = policy.requirements(manifest, fresh)
+        if any(r["unknown"] or r["unsupported_missing"] for r in req.values()):
+            raise Conflict("Откройте сборку и заполните дополнительные данные заказа")
+        packet = {"posting_number": manifest.posting_number, "products": fresh.products}
+        if fresh.multi_box_qty is not None:
+            packet["multi_box_qty"] = fresh.multi_box_qty
+        unit_ids = {}
+        for product in fresh.products:
+            key = str(product["product_id"])
+            for unit in product["exemplars"]:
+                unit_ids[key, str(unit["exemplar_id"])] = key + ":" + str(unit["exemplar_id"])
+                if (
+                    req[key]["cis"]
+                    and not yandex_policy.mark_of(unit)
+                    or req[key]["gtd"]
+                    and not unit.get("gtd")
+                    and not (fresh.source.marketplace == "ozon" and unit.get("is_gtd_absent") is True)
+                    or any(
+                        not (
+                            next((m["mark"] for m in unit.get("marks", []) if m["mark_type"] == "imei"), None)
+                            if f == "imei"
+                            else unit.get(f)
+                        )
+                        for f in req[key].get("extra", ())
+                    )
+                ):
+                    raise Conflict(
+                        "Откройте сборку и заполните Честный знак, ГТД и другие обязательные данные"
+                    )
+        has_fields = any(r["cis"] or r["gtd"] or r.get("extra") for r in req.values())
+        if has_fields:
+            if fresh.source.marketplace == "yandex":
+                packet["boxes"] = fresh.posting["yandex"]["boxes"]
+                passed, errors, _ = yandex_policy.checked(
+                    fresh, packet, req, unit_ids, client.status(manifest.posting_number)
+                )
+            elif fresh.source.marketplace == "ozon":
+                passed, errors, _ = policy.checked_status(
+                    client.status(manifest.posting_number), packet, req, unit_ids
+                )
+            else:
+                raise Conflict("Дополнительные данные нужно передать в кабинете площадки")
+            if not passed or errors:
+                raise Conflict("Площадка не подтвердила обязательные данные. Откройте сборку")
+        return fresh
 
     def _seal(self, value):
         return self.box.seal(json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode())
@@ -223,8 +319,29 @@ class InstanceData:
                     if remote_gtd != values.get("base_gtd"):
                         if values.get("gtd") not in (values.get("base_gtd"), remote_gtd):
                             raise Conflict("ГТД изменена и в панели, и на площадке. Сверьте данные")
-                        values = {"base_gtd": remote_gtd, **({"gtd": remote_gtd} if remote_gtd else {})}
+                        values.update({"base_gtd": remote_gtd})
+                        values.pop("gtd", None)
+                        if remote_gtd:
+                            values["gtd"] = remote_gtd
                         detail.encrypted_values, detail.revision = self._seal(values), detail.revision + 1
+                for field in ("rnpt", "weight", "imei"):
+                    native = (
+                        next((m["mark"] for m in slot.get("marks", []) if m["mark_type"] == "imei"), None)
+                        if field == "imei"
+                        else slot.get(field)
+                    )
+                    before = values.get("base_" + field)
+                    if native != before:
+                        if values.get(field) not in (None, before, native):
+                            raise Conflict(
+                                "Дополнительные данные изменены и в панели, и на площадке. Сверьте экземпляры"
+                            )
+                        values.pop(field, None)
+                        if native:
+                            values[field] = native
+                        detail.revision = (detail.revision or 0) + 1
+                    values["base_" + field] = native
+                detail.encrypted_values = self._seal(values)
                 remote_mark = next(
                     (m["mark"] for m in slot.get("marks", []) if m["mark_type"] == "mandatory_mark"), None
                 )
@@ -298,7 +415,7 @@ class InstanceData:
         return policy.digest(value), details, marks
 
     def _has_fields(self, row):
-        return any(r["cis"] or r["gtd"] for r in row.requirements.values()) or bool(
+        return any(r["cis"] or r["gtd"] or r.get("extra") for r in row.requirements.values()) or bool(
             self._open(row.encrypted_snapshot).get("layout_requested")
         )
 
@@ -306,6 +423,7 @@ class InstanceData:
         return len(details) == sum(r["quantity"] for r in row.requirements.values()) and all(
             (not row.requirements[d.product_id]["cis"] or d.unit_id in marks)
             and (not row.requirements[d.product_id]["gtd"] or "gtd" in d.values)
+            and all(d.values.get(f) for f in row.requirements[d.product_id].get("extra", ()))
             for d in details
         )
 
@@ -344,7 +462,7 @@ class InstanceData:
         }
         rejected = tx.scalar(
             select(Submission)
-            .where(Submission.context_id == row.id, Submission.status == "rejected")
+            .where(Submission.context_id == row.id, Submission.status.in_(("rejected", "retryable")))
             .order_by(Submission.created_at.desc(), Submission.id.desc())
             .limit(1)
         )
@@ -387,8 +505,11 @@ class InstanceData:
         )
         may_replace = bool(
             previous
-            and previous.status == "rejected"
-            and "cis" in previous.field_errors.get(str(unit_id), [])
+            and (
+                previous.status == "rejected"
+                and "cis" in previous.field_errors.get(str(unit_id), [])
+                or previous.status == "retryable"
+            )
         )
         assignment_id, changed = self.marking.capture(
             tx,
@@ -458,6 +579,64 @@ class InstanceData:
             tx.flush()
             self.prepare(tx, row)
 
+    def save_extra(self, tx, actor, context_id, manifest, unit_id, field, value):
+        row = self._context(tx, context_id)
+        self._guard_context(row, manifest)
+        self._editable(tx, row)
+        detail = tx.get(UnitDetail, unit_id)
+        if (
+            detail is None
+            or detail.shipment_id != row.shipment_id
+            or field not in row.requirements[detail.product_id].get("extra", ())
+        ):
+            raise Conflict("Для этой единицы не требуется указанное поле")
+        value = value.strip()
+        if field == "weight":
+            if not value.isascii() or not value.isdigit() or not 1 <= int(value) <= 100000000:
+                raise DomainError("Укажите вес целым числом в граммах")
+            value = int(value)
+            req = row.requirements[detail.product_id]
+            if (
+                req.get("weight_min")
+                and value < req["weight_min"]
+                or req.get("weight_max")
+                and value > req["weight_max"]
+            ):
+                raise DomainError("Вес не соответствует диапазону, указанному площадкой")
+        elif field == "imei":
+            if len(value) != 15 or not value.isascii() or not value.isdigit():
+                raise DomainError("IMEI должен содержать 15 цифр")
+        elif (
+            field != "rnpt"
+            or not 1 <= len(value) <= 100
+            or not value.isprintable()
+            or self.marking.looks_like(value)
+        ):
+            raise DomainError("Укажите РНПТ без управляющих символов, до 100 знаков")
+        values = self._open(detail.encrypted_values)
+        if values.get(field) == value:
+            fingerprint, _, _ = self._fingerprint(tx, row)
+            previous = tx.scalar(
+                select(Submission).where(
+                    Submission.context_id == row.id, Submission.fingerprint == fingerprint
+                )
+            )
+            if not previous or previous.status != "rejected":
+                return previous.id if previous else self.prepare(tx, row)
+        values[field] = value
+        detail.encrypted_values, detail.revision = self._seal(values), detail.revision + 1
+        detail.input_errors = [v for v in detail.input_errors if v != field]
+        tx.add(
+            AuditEvent(
+                kind="instance_extra_saved",
+                actor_id=actor.id,
+                subject_id=unit_id,
+                details={"shipment_id": str(row.shipment_id), "field": field, "revision": detail.revision},
+            )
+        )
+        tx.flush()
+        return self.prepare(tx, row)
+
     def view(self, tx, context_id, manifest, scanned=(), last_unit_id=None):
         if context_id is None:
             return {
@@ -510,6 +689,20 @@ class InstanceData:
                         "id": str(d.unit_id),
                         "scanned": d.unit_id in scanned,
                         "gtd_required": bool(req.get("gtd")),
+                        "extra": [
+                            {
+                                "field": field,
+                                "value": d.values.get(field, ""),
+                                "status": "rejected"
+                                if field in failures or "data" in failures
+                                else "accepted"
+                                if current and (status == "accepted" or proof.get(field) == "accepted")
+                                else "saved"
+                                if d.values.get(field)
+                                else "empty",
+                            }
+                            for field in req.get("extra", ())
+                        ],
                         "gtd_omission_allowed": self._open(row.encrypted_snapshot).get("marketplace")
                         != "yandex",
                         "market_cis_status": proof.get("cis_status"),
@@ -559,7 +752,15 @@ class InstanceData:
             for d in details
             if d.unit_id in scanned and batch and "cis" in batch.field_errors.get(str(d.unit_id), [])
         ]
-        waiting = missing or rejected
+        retryable = [
+            d.unit_id
+            for d in details
+            if batch
+            and batch.status == "retryable"
+            and row.requirements[d.product_id]["cis"]
+            and batch.field_results.get(str(d.unit_id), {}).get("cis") != "accepted"
+        ]
+        waiting = missing or rejected or retryable
         pending = last_unit_id if last_unit_id in waiting else waiting[0] if len(waiting) == 1 else None
         current = (
             row.source_revision == manifest.assembly_revision
@@ -574,6 +775,9 @@ class InstanceData:
             if status in ("prepared", "checking")
             else "",
             "can_verify": status == "accepted" and current and self._complete(row, details, marks),
+            "can_complete_sticker": status == "not_recorded"
+            and current
+            and self._complete(row, details, marks),
             "items": items,
             "pending_unit_id": str(pending) if pending else None,
             "batch_id": str(batch.id) if batch else None,
@@ -693,7 +897,10 @@ class InstanceData:
         if (
             snapshot.get("marketplace") != "yandex"
             or snapshot["native"].get("layout_digest") != layout_digest
-            or not self.view(tx, row.id, manifest)["can_verify"]
+            or not (
+                self.view(tx, row.id, manifest)["can_verify"]
+                or self.view(tx, row.id, manifest).get("can_complete_sticker")
+            )
         ):
             raise Conflict("Данные грузомест изменились. Повторите сверку перед получением ярлыков")
         return self.yandex_layout(tx, row.id, manifest, self.orders.packing_plan(tx, manifest))
@@ -723,6 +930,10 @@ class InstanceData:
         passed, errors, _ = yandex_policy.checked(
             fresh, payload, evidence["requirements"], evidence["unit_ids"], status
         )
+        if evidence.get("local_only"):
+            passed, _ = yandex_policy.local_completion(
+                fresh, payload, evidence["requirements"], evidence["unit_ids"], status
+            )
         if not passed or errors:
             raise Conflict("Дождитесь подтверждения Честного знака, ГТД и грузомест Яндекс Маркета")
         observed = client.get_shipment(manifest.posting_number)
@@ -767,11 +978,13 @@ class InstanceData:
             raise Conflict("Авито изменил заказ во время сверки. Повторите проверку")
         return fresh, observed
 
-    def dispatch_evidence(self, tx, context_id, manifest):
+    def dispatch_evidence(self, tx, context_id, manifest, *, allow_local=False):
         """Trusted backend port: current, confirmed full data; never an API projection."""
         row = self._context(tx, context_id)
         self._guard_context(row, manifest)
-        if not self.view(tx, context_id, manifest)["can_verify"]:
+        view = self.view(tx, context_id, manifest)
+        local_only = allow_local and view.get("can_complete_sticker", False)
+        if not view["can_verify"] and not local_only:
             raise Conflict("Сначала дождитесь подтверждения Честного знака и ГТД")
         fingerprint, details, marks = self._fingerprint(tx, row)
         return fingerprint, {
@@ -780,6 +993,7 @@ class InstanceData:
             "request": self._request(row, details, marks),
             "unit_ids": {(d.product_id, d.exemplar_id): str(d.unit_id) for d in details},
             "has_fields": self._has_fields(row),
+            "local_only": local_only,
         }
 
     def freeze_dispatch(self, tx, context_id, manifest):
@@ -888,7 +1102,13 @@ class InstanceData:
             .where(Submission.context_id == row.id, Submission.fingerprint == fingerprint)
             .with_for_update()
         )
-        if batch is None or batch.status not in ("checking", "uncertain", "rejected"):
+        if batch is None or batch.status not in (
+            "checking",
+            "uncertain",
+            "rejected",
+            "retryable",
+            "not_recorded",
+        ):
             raise Conflict("Нет незавершённой передачи для проверки")
         job = tx.get(Job, batch.job_id)
         if job.status in ("pending", "running") and not (

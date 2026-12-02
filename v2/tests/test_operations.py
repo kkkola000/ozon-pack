@@ -253,6 +253,21 @@ def test_cancelled_window_never_enters_reports(operations, owner):
     assert reports.listing(owner)["total"] == 0
 
 
+def test_cancelling_completed_session_keeps_fact_with_cancelled_status(operations, owner):
+    _, reports, pipeline = operations
+    view = all_scans(pipeline, owner)
+    call(pipeline[0], owner, view, "complete")
+    run_ready(pipeline)
+    run_ready(pipeline)
+    view = pipeline[0].session(owner, UUID(view["id"]))
+    assert view["status"] == "ready"
+    result = call(pipeline[0], owner, view, "cancel")
+    assert result["ok"], result
+    report = reports.listing(owner)
+    assert report["total"] == 1 and report["items"][0]["cancelled"]
+    assert "Отменена" in reports.csv(owner).decode("utf-8-sig")
+
+
 def test_return_act_releases_all_captured_bindings_and_old_act_never_frees_new(operations, owner, db):
     service, _, pipeline = operations
     view = all_scans(pipeline, owner)

@@ -513,7 +513,9 @@ def test_avito_printer_migration_preserves_existing_profiles(flow, owner, settin
         avito = next(row for row in actual if row["kind"] == "avito:label")
         assert (avito["width"], avito["height"]) == (100, 150)
         with db.engine.connect() as conn:
-            assert conn.scalar(text("SELECT version_num FROM pack_v2.alembic_version")) == "0017_avito"
+            from pack_v2.bootstrap.app import SCHEMA_REVISION
+
+            assert conn.scalar(text("SELECT version_num FROM pack_v2.alembic_version")) == SCHEMA_REVISION
     finally:
         command.upgrade(migration_config(settings), "head")
 

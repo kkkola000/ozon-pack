@@ -16,6 +16,38 @@ from .models import PrintJob, PrintSettings
 
 
 class Printing:
+    @staticmethod
+    def import_settings(tx, values):
+        raw = json.loads(values.get("printers") or "[]")
+        if not isinstance(raw, list):
+            raise Conflict("Некорректные настройки принтеров старой панели")
+        rows = []
+        for value in raw:
+            if value.get("kind") not in profiles.KINDS:
+                continue
+            shift = value.get("shift") or {}
+            rows.append(
+                profiles.profile(
+                    value["kind"],
+                    size=value.get("size", "58x40"),
+                    printer=value.get("printer", ""),
+                    orientation=value.get("orientation", ""),
+                    width=value.get("width", 58),
+                    height=value.get("height", 40),
+                    gap=value.get("gap", 0),
+                    x=float(shift.get("right", 0)) - float(shift.get("left", 0)),
+                    y=float(shift.get("top", 0)) - float(shift.get("bottom", 0)),
+                )
+            )
+        for default in profiles.default_profiles():
+            if not any(r["kind"] == default["kind"] for r in rows):
+                rows.append(default)
+        row = Printing._settings(tx, lock=True)
+        row.profiles = profiles.validate(rows)
+        row.product_barcodes = values.get("print_product_barcodes", "0") == "1"
+        row.marking_duplicates = values.get("print_marking_duplicates", "0") == "1"
+        row.revision += 1
+
     def __init__(self, db, assembly, documents, archive, marking, orders, box):
         self.db, self.assembly, self.documents, self.archive = db, assembly, documents, archive
         self.marking, self.orders, self.box = marking, orders, box
@@ -33,15 +65,27 @@ class Printing:
             "revision": row.revision,
             "product_barcodes": row.product_barcodes,
             "marking_duplicates": row.marking_duplicates,
+            "automatic_printing": row.automatic_printing,
             "profiles": row.profiles,
         }
 
     def settings(self, actor):
         actor.require("printing")
         with self.db.transaction() as tx:
-            return self._setup(self._settings(tx))
+            return {**self._setup(self._settings(tx)), **self.documents.configuration(tx)}
 
-    def save(self, actor, revision, product_barcodes, marking_duplicates, rows):
+    def save(
+        self,
+        actor,
+        revision,
+        product_barcodes,
+        marking_duplicates,
+        rows,
+        *,
+        automatic_printing=True,
+        ozon_size=None,
+        yandex_format=None,
+    ):
         actor.require("printing")
         rows = profiles.validate(rows)
         with self.db.transaction() as tx:
@@ -54,12 +98,14 @@ class Printing:
                 marking_duplicates,
             )
             row.revision += 1
+            row.automatic_printing = automatic_printing
+            self.documents.configure(tx, ozon_size=ozon_size, yandex_format=yandex_format)
             tx.add(
                 AuditEvent(
                     actor_id=actor.id, kind="printing_settings_saved", details={"revision": row.revision}
                 )
             )
-            return self._setup(row)
+            return {**self._setup(row), **self.documents.configuration(tx)}
 
     @staticmethod
     def _view(row):
@@ -212,7 +258,7 @@ class Printing:
             jobs = []
             candidates = []
             scanned = {str(uid) for uid in context["unit_ids"]}
-            for item in context["labels"]:
+            for item in context["labels"] if setup.automatic_printing else []:
                 if item["status"] != "ready" or not scanned:
                     continue
                 if item.get("box_units"):
@@ -291,7 +337,7 @@ class Printing:
             if old:
                 return self._view(old)
             for item in assignments:
-                source = self.marking.print_source(tx, UUID(item["id"]), item["revision"])
+                source = self.marking.print_source(tx, UUID(item["id"]), item["revision"], history=True)
                 if source["shipment_id"] != context["shipment_id"]:
                     raise Conflict("Честный знак не относится к выбранному стикеру")
             row = profiles.pick(self._settings(tx).profiles, "marking:duplicate", (58, 40))
@@ -349,7 +395,9 @@ class Printing:
         if context and context["generation"] != row.generation:
             raise Conflict("Стикер изменён. Откройте список Честного знака заново")
         for item in row.assignments:
-            value = self.marking.print_source(tx, UUID(item["id"]), item["revision"])
+            value = self.marking.print_source(
+                tx, UUID(item["id"]), item["revision"], history=row.section == "stickers"
+            )
             if context and value["shipment_id"] != context["shipment_id"]:
                 raise Conflict("Привязка Честного знака изменилась")
             codes.append(value["raw"])

@@ -1,5 +1,6 @@
 import argparse
 import getpass
+import json
 import logging
 import os
 import secrets
@@ -8,6 +9,7 @@ import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 from alembic import command
 from alembic.config import Config
@@ -45,7 +47,9 @@ from pack_v2.modules.documents.archive import StickerArchive
 from pack_v2.modules.documents.public import Documents
 from pack_v2.modules.identity.public import Identity
 from pack_v2.modules.instance_data.public import InstanceData
+from pack_v2.modules.legacy_import.public import LegacyMigration, Source
 from pack_v2.modules.marking.public import Marking
+from pack_v2.modules.operations.public import Operations
 from pack_v2.modules.orders.public import Orders
 from pack_v2.modules.reports.public import Reports
 from pack_v2.modules.returns.public import Returns
@@ -101,6 +105,7 @@ def worker(
     returns: Returns | None = None,
     returns_minutes: int = 5,
     reports: Reports | None = None,
+    operations: Operations | None = None,
 ) -> None:
     # Instance writes use durable dispatch intents and reconcile ambiguous outcomes.
     queue, stopped = Queue(db), threading.Event()
@@ -123,6 +128,7 @@ def worker(
             (catalog, catalog_minutes, "catalog.sync"),
             (orders, orders_minutes, "orders.sync"),
             (returns, returns_minutes, "returns.sync"),
+            (documents, 1, "documents.archive"),
         ):
             if service and (kind not in scheduled_at or time.monotonic() - scheduled_at[kind] >= 60):
                 try:
@@ -139,10 +145,12 @@ def worker(
                 "reports.backfill": reports,
                 "catalog.sync": catalog,
                 "orders.sync": orders,
+                "orders.operation": operations,
                 "instances.discover": instance_data,
                 "instances.submit": instance_data,
                 "assembly.ready": readiness,
                 "documents.label": documents,
+                "documents.archive": documents,
                 "documents.cleanup": archive,
             }.get(job.kind)
             if service:
@@ -178,6 +186,23 @@ def main(argv: list[str] | None = None) -> int:
     owner.add_argument("--login", required=True)
     work = commands.add_parser("worker")
     work.add_argument("--once", action="store_true")
+    legacy = commands.add_parser("legacy-import", help="Проверка/перенос SQLite в отдельную базу v2")
+    legacy.add_argument("--source", type=Path, required=True)
+    legacy.add_argument("--secret-file", type=Path)
+    legacy.add_argument("--owner", required=True)
+    legacy.add_argument("--source-name", default="main-panel")
+    legacy.add_argument(
+        "--apply",
+        action="store_true",
+        help="Сохранить проверенный перенос; без флага транзакция откатывается",
+    )
+    diagnostic = commands.add_parser(
+        "diagnose", help="Прочитать требования и статусы API без вывода ключей и Честного знака"
+    )
+    diagnostic.add_argument("--owner", required=True)
+    diagnostic.add_argument("--market", choices=("ozon", "yandex", "avito"), required=True)
+    diagnostic.add_argument("--order", required=True)
+    diagnostic.add_argument("--account", type=UUID)
     args = parser.parse_args(argv)
     try:
         if args.command == "generate-env":
@@ -203,7 +228,23 @@ def main(argv: list[str] | None = None) -> int:
                     raise DomainError("Пароли не совпадают")
                 result = Identity(db, settings).bootstrap_owner(args.login, password)
                 print(f"Владелец {result.login} создан")
-            elif args.command == "worker":
+            elif args.command == "legacy-import":
+                identity = Identity(db, settings)
+                actor = identity.import_owner(args.owner)
+                box = SecretBox(settings.encryption_key.get_secret_value())
+                connections = Connections(db, box, None)
+                catalog = Catalog(db, connections)
+                orders = Orders(db, connections, catalog)
+                marks = Marking(box, settings.secret_key.get_secret_value())
+                documents = Documents(db, connections, orders, box)
+                source = Source(
+                    args.source, args.secret_file.read_text().strip() if args.secret_file else None
+                )
+                result = LegacyMigration(
+                    db, identity, connections, catalog, orders, marks, documents, box
+                ).run(actor, source, source_name=args.source_name, apply=args.apply)
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            elif args.command in ("worker", "diagnose"):
                 connections = Connections(
                     db,
                     SecretBox(settings.encryption_key.get_secret_value()),
@@ -274,6 +315,17 @@ def main(argv: list[str] | None = None) -> int:
                     readiness,
                     assembly,
                 )
+                operations = Operations(db, connections, orders, instance_data, assembly, documents)
+                if args.command == "diagnose":
+                    actor = identity.import_owner(args.owner)
+                    print(
+                        json.dumps(
+                            operations.diagnose(actor, args.market, args.order, args.account),
+                            ensure_ascii=False,
+                            indent=2,
+                        )
+                    )
+                    return 0
                 worker(
                     db,
                     Identity(db, settings),
@@ -289,6 +341,7 @@ def main(argv: list[str] | None = None) -> int:
                     returns=returns,
                     returns_minutes=settings.returns_sync_minutes,
                     reports=reports,
+                    operations=operations,
                 )
         finally:
             db.close()

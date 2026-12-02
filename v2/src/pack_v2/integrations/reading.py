@@ -40,7 +40,9 @@ class ReadError(DomainError):
                 "Client-Id или Api-Key", "Business ID или Api-Key"
             )
         if marketplace == "avito":
-            message = message.replace("Ozon", "Авито").replace("Client-Id или Api-Key", "Client ID или Client secret")
+            message = message.replace("Ozon", "Авито").replace(
+                "Client-Id или Api-Key", "Client ID или Client secret"
+            )
         super().__init__(message)
         self.kind, self.status, self.retry_after = kind, status, retry_after
         self.retryable = kind in {"rate_limited", "unavailable", "incomplete", "pagination"}
@@ -80,6 +82,7 @@ class OfferSnapshot:
     archived: bool | None
     fields_present: frozenset[str]
     observed_at: datetime = field(compare=False, repr=False)
+
     marking_declared: bool | None = None
 
 
@@ -117,6 +120,7 @@ class ShipmentSnapshot:
     fields_present: frozenset[str]
     requirements_complete: bool
     observed_at: datetime = field(compare=False, repr=False)
+    cancelled_before_delivery: bool = False
 
 
 @dataclass(frozen=True)

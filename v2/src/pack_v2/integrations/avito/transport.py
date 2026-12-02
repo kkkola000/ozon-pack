@@ -172,6 +172,14 @@ class AvitoTransport:
         raise error("unavailable")
 
     def confirm(self, internal_id):
+        return self.transition(internal_id, "confirm")
+
+    def perform(self, internal_id):
+        return self.transition(internal_id, "perform")
+
+    def transition(self, internal_id, transition):
+        if transition not in ("confirm", "perform"):
+            raise ValueError("Undeclared Avito transition")
         # Acquire auth BEFORE recording ambiguity: token failure never sent a transition.
         self._token()
         try:
@@ -180,7 +188,7 @@ class AvitoTransport:
                 TRANSITION,
                 payload={
                     "orderId": identifier(internal_id),
-                    "transition": "confirm",
+                    "transition": transition,
                 },
             )
             if data.get("success") is False:

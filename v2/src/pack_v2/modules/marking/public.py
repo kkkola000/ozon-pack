@@ -37,6 +37,39 @@ class MarkValue:
 
 class Marking:
     @staticmethod
+    def release_cancelled(tx, account_id, shipment_id, observed_at):
+        rows = list(
+            tx.scalars(
+                select(MarkingAssignment)
+                .where(
+                    MarkingAssignment.account_id == account_id,
+                    MarkingAssignment.shipment_id == shipment_id,
+                    MarkingAssignment.released_at.is_(None),
+                )
+                .order_by(MarkingAssignment.mark_id)
+            )
+        )
+        for row in rows:
+            tx.get(MarkingUnit, row.mark_id, with_for_update=True)
+            tx.refresh(row, with_for_update=True)
+            if row.released_at is not None:
+                continue
+            row.released_at, row.release_reason = datetime.now(UTC), "cancelled_before_delivery"
+            row.revision += 1
+            tx.add(
+                AuditEvent(
+                    kind="marking_released_cancelled",
+                    subject_id=row.id,
+                    details={
+                        "account_id": str(account_id),
+                        "shipment_id": str(shipment_id),
+                        "observed_at": observed_at.isoformat(),
+                        "revision": row.revision,
+                    },
+                )
+            )
+
+    @staticmethod
     def capture_return(tx, account_id, order_id):
         return [
             {"id": str(row.id), "revision": row.revision, "shipment_id": str(row.shipment_id)}
@@ -247,6 +280,12 @@ class Marking:
 
     @staticmethod
     def accepted(tx, assignment_id):
+        if tx.scalar(
+            select(AuditEvent.id)
+            .where(AuditEvent.kind == "marking_imported_accepted", AuditEvent.subject_id == assignment_id)
+            .limit(1)
+        ):
+            return True
         return (
             tx.scalar(
                 select(MarkingTransmission.id)
@@ -260,6 +299,26 @@ class Marking:
             )
             is not None
         )
+
+    def import_legacy(self, tx, binding, code, *, accepted=False, released=False, released_at=None):
+        assignment_id, _ = self.capture(tx, None, binding, code)
+        row = tx.get(MarkingAssignment, assignment_id)
+        if accepted:
+            tx.add(
+                AuditEvent(
+                    kind="marking_imported_accepted",
+                    subject_id=assignment_id,
+                    details={
+                        "shipment_id": str(binding.shipment_id),
+                        "message": "Принятие кода перенесено из старой панели; актуальное подтверждение выполняется отдельно",
+                    },
+                )
+            )
+        if released:
+            row.released_at = released_at or datetime.now(UTC)
+            row.release_reason = "legacy_released"
+            row.revision += 1
+        return assignment_id
 
     @staticmethod
     def relocate(tx, binding):
@@ -375,11 +434,16 @@ class Marking:
                 )
         return result
 
-    def print_source(self, tx, assignment_id, revision=None):
+    def print_source(self, tx, assignment_id, revision=None, *, history=False):
         row = tx.get(MarkingAssignment, assignment_id)
         if row is None:
             raise NotFound("Честный знак не найден")
-        if row.released_at or row.retired_at or revision is not None and row.revision != revision:
+        if (
+            (row.released_at or row.retired_at)
+            and not history
+            or revision is not None
+            and row.revision != revision
+        ):
             raise Conflict("Привязка Честного знака изменилась. Обновите список")
         latest = tx.scalar(
             select(MarkingTransmission)
@@ -390,7 +454,7 @@ class Marking:
             .order_by(MarkingTransmission.created_at.desc(), MarkingTransmission.id.desc())
             .limit(1)
         )
-        if latest and latest.status == "rejected":
+        if latest and latest.status == "rejected" and not history:
             raise Conflict("Площадка отклонила Честный знак. Замените код перед печатью")
         mark = tx.get(MarkingUnit, row.mark_id)
         return {

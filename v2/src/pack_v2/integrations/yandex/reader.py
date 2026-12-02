@@ -80,6 +80,7 @@ class YandexReadAdapter:
 
     def iter_returns(self, since, until):
         from .returns import iterate
+
         yield from iterate(self, since, until)
 
     def __enter__(self):
@@ -190,7 +191,7 @@ class YandexReadAdapter:
             raise error("invalid_response")
         number = positive(raw.get("orderId"))
         campaign = positive(raw.get("campaignId"))
-        if raw.get("programType", "FBS") != "FBS":
+        if raw.get("programType", "FBS") not in ("FBS", "EXPRESS"):
             raise error("invalid_response")
         status = text(raw.get("status"), 64)
         substatus = text(raw.get("substatus"), 64)
@@ -306,7 +307,10 @@ class YandexReadAdapter:
     def raw_order(self, number):
         number = positive(number)
         data = self.http.read(
-            "POST", self.http.orders_path, {"orderIds": [int(number)], "programTypes": ["FBS"]}, {"limit": 50}
+            "POST",
+            self.http.orders_path,
+            {"orderIds": [int(number)], "programTypes": ["FBS", "EXPRESS"]},
+            {"limit": 50},
         )
         rows = data.get("orders")
         if not isinstance(rows, list) or len(rows) > 1:
@@ -315,7 +319,7 @@ class YandexReadAdapter:
             return None
         if positive(rows[0].get("orderId")) != number:
             raise error("invalid_response")
-        if rows[0].get("programType", "FBS") != "FBS":
+        if rows[0].get("programType", "FBS") not in ("FBS", "EXPRESS"):
             return None
         return rows[0]
 
@@ -332,7 +336,7 @@ class YandexReadAdapter:
 
     def iter_shipments(self, since, until, *, cursor="", states=WORKING_STATES):
         request = {
-            "programTypes": ["FBS"],
+            "programTypes": ["FBS", "EXPRESS"],
             "dates": {"updateDateFrom": since.isoformat(), "updateDateTo": until.isoformat()},
         }
         if states is not None:

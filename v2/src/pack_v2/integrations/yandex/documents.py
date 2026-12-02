@@ -14,10 +14,11 @@ from .transport import error, positive, retry_after
 
 class YandexLabelAdapter(YandexReadAdapter):
     def create(self, posting_number, size):
-        self._resolve(posting_number)
-        return "yandex-original"
+        label_format = size if size in ("A7", "A9", "A9_HORIZONTALLY", "A4") else "A7"
+        self._resolve(posting_number, label_format)
+        return "yandex-original" if label_format == "A7" else "yandex-original:" + label_format
 
-    def _resolve(self, number):
+    def _resolve(self, number, label_format="A7"):
         raw = self.raw_order(number)
         if raw is None:
             raise error("not_found", status=404)
@@ -26,22 +27,35 @@ class YandexLabelAdapter(YandexReadAdapter):
         delivery = raw.get("delivery") or {}
         boxes = delivery.get("boxesLayout") or []
         shipment = (delivery.get("shipment") or {}).get("id")
-        if not boxes or shipment is None:
+        if not boxes:
             raise error("incomplete")
-        base = f"/v2/campaigns/{positive(raw['campaignId'])}/orders/{positive(number)}/delivery/shipments/{positive(shipment)}/boxes"
+        campaign = positive(raw["campaignId"])
+        shipment = positive(shipment) if shipment is not None else "0"
+        base = f"/v2/campaigns/{campaign}/orders/{positive(number)}/delivery/shipments/{shipment}/boxes"
         paths = [
-            f"{base}/{positive(box['boxId'])}/label?format=A7"
+            f"{base}/{positive(box['boxId'])}/label?format={label_format}"
             for box in sorted(boxes, key=lambda box: int(positive(box["boxId"])))
         ]
         if len(set(paths)) != len(paths):
             raise error("invalid_response")
         self.identity_digest = layout_digest(raw)
+        self.fallback = (
+            f"/v2/campaigns/{campaign}/orders/{positive(number)}/delivery/labels?format={label_format}"
+            if len(boxes) == 1
+            else None
+        )
         return paths
 
     def poll(self, task_id, posting_number):
-        if task_id != "yandex-original":
+        label_format = (
+            task_id.removeprefix("yandex-original:") if task_id.startswith("yandex-original:") else "A7"
+        )
+        if task_id != "yandex-original" and (
+            not task_id.startswith("yandex-original:")
+            or label_format not in ("A7", "A9", "A9_HORIZONTALLY", "A4")
+        ):
             raise error("invalid_request")
-        self.paths = self._resolve(posting_number)
+        self.paths = self._resolve(posting_number, label_format)
         self.token = "yandex-original:" + positive(posting_number)
         return LabelTask("ready", self.token, self.identity_digest)
 
@@ -56,7 +70,18 @@ class YandexLabelAdapter(YandexReadAdapter):
         writer = PdfWriter()
         size = 0
         for path in self.paths:
-            data = self._download(path)
+            try:
+                data = self._download(path)
+            except Exception as error_value:
+                from pack_v2.integrations.reading import ReadError
+
+                if (
+                    not isinstance(error_value, ReadError)
+                    or error_value.status not in (400, 404)
+                    or not self.fallback
+                ):
+                    raise
+                data = self._download(self.fallback)
             size += len(data)
             if size > MAX_LABEL_BYTES:
                 raise error("invalid_response")
@@ -75,7 +100,7 @@ class YandexLabelAdapter(YandexReadAdapter):
 
     def _download(self, path):
         if not re.fullmatch(
-            r"/v2/campaigns/[1-9][0-9]*/orders/[1-9][0-9]*/delivery/shipments/[1-9][0-9]*/boxes/[1-9][0-9]*/label\?format=A7",
+            r"/v2/campaigns/[1-9][0-9]*/orders/[1-9][0-9]*/delivery/(?:shipments/(?:0|[1-9][0-9]*)/boxes/[1-9][0-9]*/label|labels)\?format=(?:A7|A9|A9_HORIZONTALLY|A4)",
             path,
         ):
             raise error("invalid_request")

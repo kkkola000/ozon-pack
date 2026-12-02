@@ -126,6 +126,16 @@ def test_page_has_only_requested_filters_empty_dates_and_thirty_rows(
     assert "Данные в кабинете площадки остаются" in page.text
 
 
+def test_archive_retry_checks_csrf_and_generation(archive, ready_pipeline, owner, db, client):
+    label_id = make_rows(archive, ready_pipeline, owner, db, count=1)[0]
+    url = f"/api/v2/stickers/{label_id}/retry"
+    assert client.post(url, json={"generation": 1}).status_code == 403
+    csrf = client.get("/api/v2/me").json()["csrf"]
+    headers = {"x-csrf-token": csrf}
+    assert client.post(url, json={"generation": 2}, headers=headers).status_code == 409
+    assert client.post(url, json={"generation": 1}, headers=headers).status_code == 202
+
+
 def test_keyset_pagination_is_stable_and_does_not_load_pdf(archive, ready_pipeline, owner, db, client):
     make_rows(archive, ready_pipeline, owner, db)
     statements = []
@@ -299,9 +309,14 @@ def test_replayed_unbind_cannot_release_new_assignment(archive, ready_pipeline, 
     assert result["marks"][1]["check"] == "pending"
     with db.transaction() as tx:
         assert tx.get(MarkingAssignment, new_id).released_at is None
-        assert tx.scalar(select(func.count()).select_from(MarkingAssignment).where(
-            MarkingAssignment.released_at.is_(None)
-        )) == 1
+        assert (
+            tx.scalar(
+                select(func.count())
+                .select_from(MarkingAssignment)
+                .where(MarkingAssignment.released_at.is_(None))
+            )
+            == 1
+        )
 
 
 @pytest.mark.parametrize("phase", ["prepared", "checking", "uncertain", "ship"])

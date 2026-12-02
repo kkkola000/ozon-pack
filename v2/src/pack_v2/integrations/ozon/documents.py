@@ -1,5 +1,7 @@
 """Async label tasks, bounded PDF downloads and no credentials on CDN requests."""
 
+import base64
+import json
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -36,6 +38,42 @@ def label_url(raw):
 
 
 class OzonLabelAdapter:
+    def giveout_pdf(self):
+        try:
+            with self.http.client.stream(
+                "POST",
+                "/v1/return/giveout/get-pdf",
+                json={},
+                headers={"Accept": "application/pdf, application/json"},
+            ) as response:
+                if response.status_code != 200:
+                    raise ReadError(
+                        {401: "unauthorized", 403: "denied", 404: "not_found", 429: "rate_limited"}.get(
+                            response.status_code,
+                            "unavailable" if response.status_code >= 500 else "invalid_request",
+                        ),
+                        status=response.status_code,
+                    )
+                data = bytearray()
+                for chunk in response.iter_bytes(8192):
+                    data.extend(chunk)
+                    if len(data) > MAX_LABEL_BYTES * 2:
+                        raise ReadError("invalid_response")
+            if data.startswith(b"%PDF-"):
+                content = bytes(data)
+            else:
+                value = body_of(json.loads(data))
+                content = base64.b64decode(
+                    value.get("file_content") or value.get("content") or "", validate=True
+                )
+            if not 1 <= len(content) <= MAX_LABEL_BYTES or not content.startswith(b"%PDF-"):
+                raise ValueError("Invalid PDF")
+            return content
+        except httpx.HTTPError:
+            raise ReadError("unavailable") from None
+        except (ValueError, TypeError, AttributeError):
+            raise ReadError("invalid_response") from None
+
     def __init__(self, source, credentials, *, transport=None, file_transport=None):
         if source.marketplace != "ozon":
             raise ValueError("Wrong marketplace")

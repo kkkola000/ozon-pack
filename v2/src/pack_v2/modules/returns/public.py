@@ -3,11 +3,12 @@
 import hashlib
 import json
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import Date, func, or_, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 
 from pack_v2.infrastructure.jobs import LeaseLost, Queue, enqueue
@@ -17,10 +18,103 @@ from pack_v2.integrations.reading import ExternalReference
 from pack_v2.modules.identity.public import Identity
 from pack_v2.shared.errors import Conflict, DomainError, NotFound
 
-from .models import ReturnAct, ReturnActLine, ReturnCommand, ReturnRecord, ReturnRelease, ReturnSync
+from .models import (
+    ReturnAct,
+    ReturnActLine,
+    ReturnCommand,
+    ReturnRecord,
+    ReturnRelease,
+    ReturnSettings,
+    ReturnSync,
+)
 
 
 class Returns:
+    @staticmethod
+    def import_settings(tx, values):
+        pickup = [
+            v.strip()
+            for v in (values.get("returns_ready_statuses") or "ArrivedAtReturnPlace").split(",")
+            if v.strip()
+        ]
+        received = [
+            v.strip()
+            for v in (values.get("returns_received_statuses") or "ReceivedBySeller").split(",")
+            if v.strip()
+        ]
+        days = int(values.get("returns_received_days") or "7")
+        if (
+            not 1 <= days <= 365
+            or set(pickup) & set(received)
+            or any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,99}", v) for v in pickup + received)
+            or not 1 <= len(pickup) <= 10
+            or not 1 <= len(received) <= 10
+        ):
+            raise DomainError("Некорректные настройки возвратов основной панели")
+        row = tx.get(ReturnSettings, 1)
+        if row is None:
+            row = ReturnSettings(id=1, revision=0)
+            tx.add(row)
+        row.pickup_statuses, row.received_statuses, row.received_days = pickup, received, days
+        row.revision += 1
+
+    @staticmethod
+    def _policy(tx):
+        row = tx.get(ReturnSettings, 1)
+        return {
+            "revision": row.revision if row else 0,
+            "received_days": row.received_days if row else 7,
+            "pickup_statuses": row.pickup_statuses if row else ["ArrivedAtReturnPlace"],
+            "received_statuses": row.received_statuses if row else ["ReceivedBySeller"],
+        }
+
+    def settings(self, actor):
+        actor.require("settings")
+        with self.db.transaction() as tx:
+            return self._policy(tx)
+
+    def save_settings(self, actor, revision, received_days, pickup_statuses, received_statuses):
+        actor.require("settings")
+        if type(received_days) is not int or not 1 <= received_days <= 365:
+            raise DomainError("Окно полученных возвратов — от 1 до 365 дней")
+        for values in (pickup_statuses, received_statuses):
+            if (
+                not isinstance(values, list)
+                or not 1 <= len(values) <= 10
+                or len(set(values)) != len(values)
+                or any(
+                    not isinstance(v, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,99}", v)
+                    for v in values
+                )
+            ):
+                raise DomainError("Укажите от одного до десяти разных кодов статусов Ozon")
+        if set(pickup_statuses) & set(received_statuses):
+            raise DomainError("Статусы выдачи и получения не должны пересекаться")
+        with self.db.transaction() as tx:
+            Identity.require_manager(tx, actor)
+            tx.execute(text("SELECT pg_advisory_xact_lock(721047231)"))
+            row = tx.get(ReturnSettings, 1, with_for_update=True)
+            if revision != (row.revision if row else 0):
+                raise Conflict("Настройки изменились. Обновите страницу")
+            if row is None:
+                row = ReturnSettings(id=1, revision=0)
+                tx.add(row)
+            row.received_days, row.pickup_statuses, row.received_statuses = (
+                received_days,
+                pickup_statuses,
+                received_statuses,
+            )
+            row.revision += 1
+            tx.add(
+                AuditEvent(
+                    kind="return_settings_saved",
+                    actor_id=actor.id,
+                    details={"revision": row.revision, "message": "Изменены статусы и окно возвратов Ozon"},
+                )
+            )
+            tx.flush()
+            return self._policy(tx)
+
     def command_result(self, actor, command_id):
         actor.require("returns")
         with self.db.transaction() as tx:
@@ -76,7 +170,19 @@ class Returns:
             return self._release(job)
 
         def process(context, reader):
-            for page in reader.iter_returns(context.values["since"], context.values["until"]):
+            with self.db.transaction() as tx:
+                cfg = self._policy(tx)
+            options = (
+                {"pickup_statuses": cfg["pickup_statuses"], "received_statuses": cfg["received_statuses"]}
+                if context.source.marketplace == "ozon"
+                else {}
+            )
+            since = (
+                context.values["until"] - timedelta(days=cfg["received_days"])
+                if options
+                else context.values["since"]
+            )
+            for page in reader.iter_returns(since, context.values["until"], **options):
                 context.page(page, lambda tx, run, items: self._store(tx, run, items))
 
         self.sync.perform(job, process)
@@ -160,13 +266,13 @@ class Returns:
                 "campaign_id",
                 "source_status",
                 "status_label",
-                "state",
                 "place",
                 "reason",
                 "pickup_until",
                 "observed_at",
             ):
                 setattr(row, key, getattr(snapshot, key))
+            row.state = "received" if row.received_at else snapshot.state
             row.items, row.barcodes, row.last_run_id = items, list(snapshot.barcodes), run.id
             if snapshot.received_at is not None:
                 row.received_at = min(snapshot.received_at, snapshot.observed_at)
@@ -214,6 +320,121 @@ class Returns:
                 "pages": max(1, (total + 49) // 50),
             }
 
+    def trip(self, actor, account_id=None):
+        rows = []
+        for page in range(1, 42):
+            result = self.listing(actor, account_id=account_id, state="pickup", page=page)
+            rows.extend(result["items"])
+            if len(rows) > 2000:
+                raise DomainError("Выберите кабинет: в листе более 2000 возвратов")
+            if page >= result["pages"]:
+                break
+        return rows
+
+    def trip_pdf(self, actor, account_id=None):
+        from pack_v2.shared.pdf_table import document
+
+        rows = self.trip(actor, account_id)
+        return document(
+            "Лист получения возвратов",
+            ["Отправление", "Кабинет / Пункт выдачи", "Товары", "Забрать до"],
+            [
+                [
+                    r["posting_number"],
+                    r["account_title"] + "\n" + (r["place"] or "—"),
+                    "\n".join(i["name"] + " × " + str(i["quantity"]) for i in r["items"]),
+                    r["pickup_until"].astimezone(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y")
+                    if r["pickup_until"]
+                    else "—",
+                ]
+                for r in rows
+            ],
+            (35, 50, 75, 25),
+        )
+
+    def act_pdf(self, actor, act_id, *, section="returns"):
+        from pack_v2.shared.pdf_table import document
+
+        act = self.detail(actor, act_id, section=section)
+        title = f"Акт №{act['sequence']} · {act['day']} · {act['account_title']}"
+        if act["voided_at"]:
+            title += " · Аннулирован"
+        return document(
+            title,
+            ["Отправление", "Товар", "Кол-во / Принято", "Отметка / Комментарий"],
+            [
+                [
+                    r["posting_number"],
+                    r["name"] + "\n" + (r["article"] or ""),
+                    f"{r['quantity']} / {r['scanned']}",
+                    (
+                        "Принят"
+                        if r["decision"] == "accepted"
+                        else "Не принят"
+                        if r["decision"] == "rejected"
+                        else "Не отмечен"
+                    )
+                    + "\n"
+                    + (r["note"] or ""),
+                ]
+                for r in act["lines"]
+            ],
+            (35, 70, 25, 55),
+        )
+
+    def receive(self, actor, record_id, observed_at):
+        accounts = self.accounts(actor)
+        with self.db.transaction() as tx:
+            row = tx.get(ReturnRecord, record_id, with_for_update=True)
+            if row is None or row.account_id not in accounts:
+                raise NotFound("Возврат не найден")
+            if row.state == "received":
+                return {"ok": True, "record": self._record(row, accounts)}
+            if row.act_id or row.observed_at != observed_at or row.state not in ("unknown", "pickup"):
+                raise Conflict("Возврат изменился. Обновите список перед подтверждением получения")
+            row.state, row.received_at = "received", datetime.now(UTC)
+            tx.add(
+                AuditEvent(
+                    kind="return_physically_received",
+                    actor_id=actor.id,
+                    subject_id=row.id,
+                    details={
+                        "account_id": str(row.account_id),
+                        "message": "Получение возврата подтверждено сборщиком",
+                    },
+                )
+            )
+            return {"ok": True, "record": self._record(row, accounts)}
+
+    def scan_return(self, actor, code, account_id=None):
+        code = code.rstrip("\r\n")
+        if not code or len(code) > 4096 or "\x00" in code:
+            raise DomainError("Проверьте сканируемый стикер возврата")
+        accounts = self.accounts(actor, account_id)
+        with self.db.transaction() as tx:
+            rows = list(
+                tx.scalars(
+                    select(ReturnRecord)
+                    .where(
+                        ReturnRecord.account_id.in_([account_id] if account_id else accounts),
+                        ReturnRecord.act_id.is_(None),
+                        or_(
+                            ReturnRecord.barcodes.contains([code]),
+                            ReturnRecord.external_id == code,
+                            ReturnRecord.posting_number == code,
+                            ReturnRecord.external_order_id == code,
+                            ReturnRecord.order_number == code,
+                        ),
+                    )
+                    .limit(2)
+                )
+            )
+            if len(rows) != 1:
+                raise Conflict(
+                    "Возврат не найден либо найдено несколько возвратов. Выберите кабинет и выполните поиск"
+                )
+            return self._record(rows[0], accounts)
+
     @staticmethod
     def _record(row, accounts):
         return {
@@ -232,6 +453,7 @@ class Returns:
             "pickup_until": row.pickup_until,
             "act_id": str(row.act_id) if row.act_id else None,
             "linked": row.order_id is not None,
+            "observed_at": row.observed_at.isoformat(),
         }
 
     def acts(self, actor, *, confirmed=False, account_id=None, section="returns"):
@@ -242,6 +464,7 @@ class Returns:
                 .where(
                     ReturnAct.account_id.in_([account_id] if account_id else accounts),
                     ReturnAct.confirmed_at.is_not(None) if confirmed else ReturnAct.confirmed_at.is_(None),
+                    ReturnAct.voided_at.is_(None),
                 )
                 .order_by(ReturnAct.created_at.desc())
                 .limit(200)
@@ -256,6 +479,7 @@ class Returns:
             conditions = [
                 ReturnAct.account_id.in_([account_id] if account_id else accounts),
                 ReturnAct.confirmed_at.is_not(None),
+                ReturnAct.voided_at.is_(None),
             ]
             if day:
                 conditions.append(ReturnAct.received_day == day)
@@ -318,6 +542,7 @@ class Returns:
             "revision": row.revision,
             "created_at": row.created_at,
             "confirmed_at": row.confirmed_at,
+            "voided_at": row.voided_at,
             "total": len(lines),
             "marked": sum(bool(line.decision) for line in lines),
             "unlinked": tx.scalar(
@@ -373,90 +598,7 @@ class Returns:
             raise DomainError("Выберите от 1 до 500 разных возвратов")
 
         def create(tx):
-            self.connections.archive_account_lock(tx, account_id)
-            rows = list(
-                tx.scalars(
-                    select(ReturnRecord)
-                    .where(ReturnRecord.id.in_(return_ids), ReturnRecord.account_id == account_id)
-                    .order_by(ReturnRecord.id)
-                    .with_for_update()
-                )
-            )
-            if len(rows) != len(return_ids) or any(
-                r.act_id or r.state not in ("received", "pickup") for r in rows
-            ):
-                raise Conflict("Часть возвратов уже в акте или недоступна для приёмки. Обновите список")
-            sequence = (
-                tx.scalar(
-                    select(func.max(ReturnAct.sequence)).where(
-                        ReturnAct.account_id == account_id, ReturnAct.received_day == day
-                    )
-                )
-                or 0
-            ) + 1
-            act = ReturnAct(
-                id=uuid4(), account_id=account_id, received_day=day, sequence=sequence, created_by=actor.id
-            )
-            tx.add(act)
-            tx.flush()
-            order_ids = set()
-            for row in rows:
-                if not row.order_id:
-                    row.order_id, row.shipment_id = self.orders.return_link(
-                        tx, account_id, row.posting_number, row.external_order_id, row.order_number
-                    )
-                row.act_id = act.id
-                if row.order_id:
-                    order_ids.add(row.order_id)
-                for item in row.items:
-                    tx.add(
-                        ReturnActLine(
-                            account_id=account_id,
-                            act_id=act.id,
-                            return_id=row.id,
-                            source_line_id=item["id"],
-                            name=item["name"],
-                            article=item["article"],
-                            quantity=item["quantity"],
-                            references=[["barcode", c] for c in item.get("codes", [])] + item["references"],
-                            posting_number=row.posting_number
-                            or row.external_order_id
-                            or row.order_number
-                            or row.external_id,
-                        )
-                    )
-            for order_id in sorted(order_ids):
-                snapshots = self.marking.capture_return(tx, account_id, order_id)
-                if snapshots:
-                    key = uuid4()
-                    job_id = enqueue(
-                        tx, "returns.release", "returns.release:" + str(key), {"release_id": str(key)}
-                    )
-                    tx.get(Job, job_id).max_attempts = 30
-                    tx.add(
-                        ReturnRelease(
-                            id=key,
-                            account_id=account_id,
-                            act_id=act.id,
-                            order_id=order_id,
-                            actor_id=actor.id,
-                            bindings=snapshots,
-                            job_id=job_id,
-                        )
-                    )
-            tx.add(
-                AuditEvent(
-                    kind="return_act_created",
-                    actor_id=actor.id,
-                    subject_id=act.id,
-                    details={
-                        "account_id": str(account_id),
-                        "message": f"Акт №{sequence} за {day}: возвратов {len(rows)}",
-                    },
-                )
-            )
-            tx.flush()
-            return act.id, {"ok": True, "act_id": str(act.id)}
+            return self._create_act(tx, actor, account_id, day, return_ids)
 
         result = self._execute(
             actor,
@@ -466,6 +608,125 @@ class Returns:
             create,
         )
         return dict(result, act=self.detail(actor, UUID(result["act_id"])))
+
+    def create_daily(self, actor, command_id, day, account_id=None):
+        accounts = self.accounts(actor, account_id, active=True)
+        if day > datetime.now(ZoneInfo("Europe/Moscow")).date():
+            raise DomainError("Дата получения не может быть в будущем")
+
+        def create(tx):
+            ids = []
+            for aid in sorted([account_id] if account_id else accounts):
+                self.connections.archive_account_lock(tx, aid)
+                rows = list(
+                    tx.scalars(
+                        select(ReturnRecord.id)
+                        .where(
+                            ReturnRecord.account_id == aid,
+                            ReturnRecord.act_id.is_(None),
+                            ReturnRecord.state == "received",
+                            func.timezone("Europe/Moscow", ReturnRecord.received_at).cast(Date) == day,
+                        )
+                        .order_by(ReturnRecord.id)
+                        .with_for_update()
+                    )
+                )
+                for start in range(0, len(rows), 500):
+                    act_id, _ = self._create_act(tx, actor, aid, day, rows[start : start + 500])
+                    ids.append(str(act_id))
+            if not ids:
+                raise Conflict("За выбранную дату нет полученных возвратов без акта")
+            return UUID(ids[0]), {"ok": True, "act_id": ids[0], "act_ids": ids}
+
+        return self._execute(
+            actor, command_id, "create_daily", {"day": str(day), "account_id": str(account_id)}, create
+        )
+
+    def _create_act(self, tx, actor, account_id, day, return_ids):
+        self.connections.archive_account_lock(tx, account_id)
+        rows = list(
+            tx.scalars(
+                select(ReturnRecord)
+                .where(ReturnRecord.id.in_(return_ids), ReturnRecord.account_id == account_id)
+                .order_by(ReturnRecord.id)
+                .with_for_update()
+            )
+        )
+        if len(rows) != len(return_ids) or any(
+            r.act_id or r.state not in ("received", "pickup") for r in rows
+        ):
+            raise Conflict("Часть возвратов уже в акте или недоступна для приёмки. Обновите список")
+        sequence = (
+            tx.scalar(
+                select(func.max(ReturnAct.sequence)).where(
+                    ReturnAct.account_id == account_id, ReturnAct.received_day == day
+                )
+            )
+            or 0
+        ) + 1
+        act = ReturnAct(
+            id=uuid4(), account_id=account_id, received_day=day, sequence=sequence, created_by=actor.id
+        )
+        tx.add(act)
+        tx.flush()
+        order_ids = set()
+        for row in rows:
+            if not row.order_id:
+                row.order_id, row.shipment_id = self.orders.return_link(
+                    tx, account_id, row.posting_number, row.external_order_id, row.order_number
+                )
+            row.act_id = act.id
+            if row.order_id:
+                order_ids.add(row.order_id)
+            for item in row.items:
+                tx.add(
+                    ReturnActLine(
+                        account_id=account_id,
+                        act_id=act.id,
+                        return_id=row.id,
+                        source_line_id=item["id"],
+                        name=item["name"],
+                        article=item["article"],
+                        quantity=item["quantity"],
+                        references=[["barcode", c] for c in item.get("codes", [])] + item["references"],
+                        posting_number=row.posting_number
+                        or row.external_order_id
+                        or row.order_number
+                        or row.external_id,
+                    )
+                )
+        for order_id in sorted(order_ids):
+            snapshots = self.marking.capture_return(tx, account_id, order_id)
+            if snapshots:
+                key = uuid4()
+                job_id = enqueue(
+                    tx, "returns.release", "returns.release:" + str(key), {"release_id": str(key)}
+                )
+                tx.get(Job, job_id).max_attempts = 30
+                tx.add(
+                    ReturnRelease(
+                        id=key,
+                        account_id=account_id,
+                        act_id=act.id,
+                        order_id=order_id,
+                        actor_id=actor.id,
+                        bindings=snapshots,
+                        job_id=job_id,
+                    )
+                )
+        tx.add(
+            AuditEvent(
+                kind="return_act_created",
+                actor_id=actor.id,
+                subject_id=act.id,
+                details={
+                    "account_id": str(account_id),
+                    "message": f"Акт №{sequence} за {day}: возвратов {len(rows)}",
+                },
+            )
+        )
+        tx.flush()
+        return act.id, {"ok": True, "act_id": str(act.id)}
 
     def _execute(self, actor, command_id, action, payload, callback):
         actor.require("returns")
@@ -506,14 +767,22 @@ class Returns:
             raise DomainError("Проверьте символы кода и комментария") from None
         if "\x00" in note:
             raise DomainError("В комментарии есть недопустимый символ")
-        if action not in ("mark", "scan", "confirm") or decision not in ("", "accepted", "rejected"):
+        if action not in ("mark", "scan", "confirm", "reopen", "void") or decision not in (
+            "",
+            "accepted",
+            "rejected",
+        ):
             raise DomainError("Проверьте действие и отметку")
+        if action in ("reopen", "void") and actor.role != "owner":
+            raise Conflict("Изменять историю актов может только владелец")
 
         def apply(tx):
             act = tx.get(ReturnAct, act_id, with_for_update=True)
             if not act:
                 raise NotFound("Акт не найден")
-            if act.confirmed_at:
+            if act.voided_at:
+                raise Conflict("Акт аннулирован. История приёмки и отвязки сохранена")
+            if act.confirmed_at and action not in ("reopen", "void"):
                 raise Conflict("Подтверждённый акт изменять нельзя")
             if act.revision != revision:
                 raise Conflict("Акт изменился. Обновите страницу")
@@ -523,7 +792,20 @@ class Returns:
                 )
             )
             message = "Отметка сохранена"
-            if action == "confirm":
+            if action == "reopen":
+                act.confirmed_at, act.confirmed_by = None, None
+                message = "Акт открыт для исправления. История отвязки Честного знака сохранена"
+            elif action == "void":
+                if tx.scalar(
+                    select(ReturnRelease.id)
+                    .where(ReturnRelease.act_id == act.id, ReturnRelease.status != "applied")
+                    .limit(1)
+                ):
+                    raise Conflict("Сначала завершите обработку отвязки Честного знака этого акта")
+                act.voided_at = datetime.now(UTC)
+                tx.execute(update(ReturnRecord).where(ReturnRecord.act_id == act.id).values(act_id=None))
+                message = "Акт аннулирован. Честный знак автоматически обратно не привязывается"
+            elif action == "confirm":
                 if not lines or any(not line.decision for line in lines):
                     raise Conflict("Поставьте отметку по каждой строке")
                 act.confirmed_at, act.confirmed_by = datetime.now(UTC), actor.id

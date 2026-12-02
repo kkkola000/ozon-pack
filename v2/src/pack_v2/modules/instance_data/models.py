@@ -109,6 +109,7 @@ class Submission(Record, Base):
     status: Mapped[str] = mapped_column(String(20), default="prepared", server_default="prepared")
     job_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.jobs.id"), unique=True)
     set_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    set_acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     update_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error: Mapped[str | None] = mapped_column(String(500))
@@ -132,6 +133,7 @@ class Submission(Record, Base):
         ),
         Index("ix_instance_submission_context", "context_id", "created_at"),
         CheckConstraint(
-            "status IN ('prepared','checking','accepted','rejected','uncertain','stale')", name="status"
+            "status IN ('prepared','checking','accepted','rejected','uncertain','stale','retryable','not_recorded')",
+            name="status",
         ),
     )

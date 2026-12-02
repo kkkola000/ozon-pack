@@ -46,7 +46,11 @@ from pack_v2.modules.documents.public import Documents
 from pack_v2.modules.identity.api import build_router as staff_router
 from pack_v2.modules.identity.public import Identity
 from pack_v2.modules.instance_data.public import InstanceData
+from pack_v2.modules.legacy_import.api import build_router as legacy_router
+from pack_v2.modules.legacy_import.public import LegacyMigration
 from pack_v2.modules.marking.public import Marking
+from pack_v2.modules.operations.api import build_router as operations_router
+from pack_v2.modules.operations.public import Operations
 from pack_v2.modules.orders.api import build_router as orders_router
 from pack_v2.modules.orders.public import Orders
 from pack_v2.modules.printing.api import build_router as printing_router
@@ -62,7 +66,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0017_avito"
+SCHEMA_REVISION = "0024_operation_retries"
 
 
 def create_app(
@@ -153,6 +157,26 @@ def create_app(
         readiness=app.state.readiness,
         documents=app.state.documents,
     )
+    app.state.operations = Operations(
+        db,
+        app.state.connections,
+        app.state.orders,
+        app.state.instance_data,
+        app.state.assembly,
+        app.state.documents,
+    )
+    app.include_router(operations_router())
+    app.state.legacy_migration = LegacyMigration(
+        db,
+        app.state.identity,
+        app.state.connections,
+        app.state.catalog,
+        app.state.orders,
+        app.state.marking,
+        app.state.documents,
+        SecretBox(settings.encryption_key.get_secret_value()),
+    )
+    app.include_router(legacy_router())
     app.state.login_signer = URLSafeTimedSerializer(
         settings.secret_key.get_secret_value(), salt="pack-v2-login"
     )

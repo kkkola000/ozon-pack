@@ -11,6 +11,31 @@
   }
   const message = (text,error=false) => { const node = document.querySelector('[data-returns-message], [data-return-message]');node.hidden = !text;node.textContent = text;node.className = 'notice'+(error ? ' error':''); };
   if (list) {
+    list.querySelector('[data-return-policy]')?.addEventListener('submit',async event=>{
+      event.preventDefault();const f=event.currentTarget,b=f.querySelector('button');b.disabled=true;
+      try{const r=await send('/settings',{revision:Number(f.dataset.revision),received_days:Number(f.elements.received_days.value),pickup_statuses:f.elements.pickup_statuses.value.split(',').map(v=>v.trim()).filter(Boolean),received_statuses:f.elements.received_statuses.value.split(',').map(v=>v.trim()).filter(Boolean)});f.dataset.revision=r.revision;message('Настройки сохранены. Применятся при следующем обновлении возвратов');}catch(e){message(e.message,true);}finally{b.disabled=false;}
+    });
+    list.addEventListener('click',async event=>{
+      const button=event.target.closest('[data-return-receive]');if(!button)return;button.disabled=true;
+      try{await send('/'+button.dataset.returnReceive+'/receive',{observed_at:button.dataset.observed});location.reload();}catch(e){message(e.message,true);button.disabled=false;}
+    });
+    list.querySelector('[data-return-sticker]')?.addEventListener('submit',async event=>{
+      event.preventDefault();const input=event.target.elements.code;
+      try{const record=await send('/scan',{code:input.value,account_id:list.dataset.account||null});
+        if(record.act_id){location.assign('/returns/acts/'+record.act_id);return;}
+        const selected=list.querySelector('[data-return-select][value="'+record.id+'"]');
+        if(selected){selected.checked=true;selected.closest('tr').scrollIntoView({block:'center'});message('Возврат выбран. Включите его в акт после получения');}
+        else{message('Найден возврат '+record.posting_number+'. Откройте его через поиск по номеру');}
+        input.value='';input.focus();
+      }catch(e){message(e.message,true);}
+    });
+
+    let dailyCommand=null;
+    list.querySelector('[data-return-daily]')?.addEventListener('click',async event=>{
+      const b=event.currentTarget;b.disabled=true;
+      dailyCommand=dailyCommand||{command_id:uuid(),day:list.querySelector('[data-return-day]').value,account_id:list.dataset.account||null};
+      try{const r=await send('/daily-acts',dailyCommand);location.assign('/returns/acts/'+r.act_id);}catch(e){message(e.message,true);}finally{b.disabled=false;}
+    });
     const createKey='pack-v2:return-create:'+document.body.dataset.downloadUser;
     const forgetCreate=() => { try { sessionStorage.removeItem(createKey); } catch (_) {} };
     let creating=null;
@@ -61,6 +86,9 @@
       finally { button.disabled = false;button.textContent = 'Обновить возвраты'; }
     });return;
   }
+  root.querySelectorAll('[data-act-history-action]').forEach(b=>b.addEventListener('click',async()=>{
+    b.disabled=true;try{await send('/acts/'+root.dataset.id,{command_id:uuid(),revision:Number(root.dataset.revision),action:b.dataset.actHistoryAction});location.reload();}catch(e){message(e.message,true);b.disabled=false;}
+  }));
   if (root.dataset.readonly === 'true') {
     root.querySelector('[data-return-retry]')?.addEventListener('click',async () => { try { await send('/acts/'+root.dataset.id+'/retry-release',{});location.reload(); } catch(error) { message(error.message,true); } });
     return;

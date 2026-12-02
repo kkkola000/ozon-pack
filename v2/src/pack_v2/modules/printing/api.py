@@ -29,6 +29,9 @@ class Setup(Strict):
     product_barcodes: bool = Field(strict=True)
     marking_duplicates: bool = Field(strict=True)
     profiles: list[Profile] = Field(min_length=2, max_length=13)
+    automatic_printing: bool = Field(default=True, strict=True)
+    ozon_size: Literal["small", "big"] | None = None
+    yandex_format: Literal["A7", "A9", "A9_HORIZONTALLY", "A4"] | None = None
 
 
 class Command(Strict):
@@ -86,6 +89,9 @@ def build_router():
             payload.product_barcodes,
             payload.marking_duplicates,
             [r.model_dump() for r in payload.profiles],
+            automatic_printing=payload.automatic_printing,
+            ozon_size=payload.ozon_size,
+            yandex_format=payload.yandex_format,
         )
 
     @router.post("/assembly/{session_id}")

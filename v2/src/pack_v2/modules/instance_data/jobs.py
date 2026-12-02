@@ -209,6 +209,10 @@ class InstanceJobs:
                     job, lambda tx, row, batch, source, manifest: setattr(batch, kind + "_started_at", None)
                 )
             raise
+        if kind == "set":
+            self.write(
+                job, lambda tx, row, batch, *_: setattr(batch, "set_acknowledged_at", datetime.now(UTC))
+            )
 
     def submit(self, job):
         def read(tx, row, batch, source, manifest):

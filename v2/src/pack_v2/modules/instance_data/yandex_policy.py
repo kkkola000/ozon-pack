@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from pack_v2.integrations.public import ReadError
 from pack_v2.modules.marking.public import Marking
+from pack_v2.shared import cis_response
 from pack_v2.shared.errors import Conflict
 
 from . import policy
@@ -34,6 +35,75 @@ SUBSTATUS_MESSAGES = {
     "SALE_BLOCKED_BY_OGB": "Розничная продажа продукции заблокирована по решению ОГВ.",
     "ITEM_SOLD": "Маркированный товар был продан.",
 }
+LOCAL_MESSAGE = (
+    "Честный знак нужно передавать в статусе заказа Ожидает сборки, "
+    "завершите эту сборку отсканировав стикер отправления"
+)
+
+
+def local_completion(fresh, payload, req, unit_ids, status):
+    """Only missing CIS in an already ready order; all other data must be proven."""
+    native = fresh.posting["yandex"]
+    if (
+        native["status"] != "PROCESSING"
+        or native["substatus"] != "READY_TO_SHIP"
+        or shape(native) != shape({"boxes": payload["boxes"]})
+    ):
+        return False, {}
+    masked = deepcopy(payload)
+    missing = []
+    available = {str(p["product_id"]): list(p["exemplars"]) for p in fresh.products}
+    for product in masked["products"]:
+        key = str(product["product_id"])
+        pool = available.get(key, [])
+        for wanted in product["exemplars"]:
+            code = mark_of(wanted)
+            candidates = [
+                e
+                for e in pool
+                if all(
+                    (e.get(f) or None) == (wanted.get(f) or None)
+                    for f in ("gtd", "rnpt", "uin", "weight", "countryCode")
+                )
+                and (
+                    not (mark_of(e) or e.get("native_short_cis"))
+                    or matches(mark_of(e) or e.get("native_short_cis"), code)
+                )
+            ]
+            actual = next((e for e in candidates if mark_of(e) or e.get("native_short_cis")), None) or next(
+                iter(candidates), None
+            )
+            if actual is None:
+                return False, {}
+            pool.remove(actual)
+            if code and not (mark_of(actual) or actual.get("native_short_cis")):
+                missing.append(unit_ids[key, str(wanted["exemplar_id"])])
+                wanted["marks"] = [m for m in wanted.get("marks", []) if m["mark_type"] != "mandatory_mark"]
+        if pool:
+            return False, {}
+    if not missing:
+        return False, {}
+
+    def other_fields(boxes):
+        clean = deepcopy(boxes)
+        for b in clean:
+            for e in b["items"]:
+                for value in e.get("instances", []):
+                    value.pop("cis", None)
+                    value.pop("cisFull", None)
+                if not any(e.get("instances", [])):
+                    e.pop("instances", None)
+        return box_values(clean)
+
+    if other_fields(native["boxes"]) != other_fields(payload["boxes"]):
+        return False, {}
+    masked["boxes"] = native["boxes"]
+    passed, errors, results = checked(fresh, masked, req, unit_ids, status)
+    if not passed or errors:
+        return False, results
+    for uid in missing:
+        results.setdefault(uid, {})["cis"] = "not_recorded"
+    return True, results
 
 
 def mark_of(unit):
@@ -41,15 +111,11 @@ def mark_of(unit):
 
 
 def short(raw):
-    try:
-        value = Marking.validate(raw)
-        return "01" + value.gtin + "21" + value.serial
-    except (ValueError, TypeError, AttributeError):
-        return raw
+    return cis_response.identity(raw)
 
 
 def matches(value, wanted):
-    return bool(value and wanted) and (Marking.equivalent(value, wanted) or value == short(wanted))
+    return cis_response.matches(value, wanted)
 
 
 def unit_key(unit):
@@ -287,6 +353,7 @@ def checked(fresh, payload, req, unit_ids, status):
                 for i, e in enumerate(pool)
                 if (not code or matches(mark_of(e) or e.get("native_short_cis"), code))
                 and (not wanted.get("gtd") or e.get("gtd") == wanted["gtd"])
+                and (not wanted.get("rnpt") or e.get("rnpt") == wanted["rnpt"])
             ]
             actual = matches_native[0][1] if matches_native else None
             if actual is not None:
@@ -298,6 +365,13 @@ def checked(fresh, payload, req, unit_ids, status):
                     else "pending"
                 )
                 ready &= proof["gtd"] == "accepted"
+            for field in req[key].get("extra", ()):
+                proof[field] = (
+                    "accepted"
+                    if actual is not None and wanted.get(field) and actual.get(field) == wanted[field]
+                    else "pending"
+                )
+                ready &= proof[field] == "accepted"
             if code:
                 found = [(i, c) for i, c in enumerate(checks) if matches(c["value"], code)]
                 check = found[0][1] if len(found) == 1 else None
@@ -313,18 +387,18 @@ def checked(fresh, payload, req, unit_ids, status):
                         else STATUS_MESSAGES[state],
                     )
                     full_saved = (
-                        Marking.equivalent(check["value"], code)
+                        cis_response.full_matches(check["value"], code)
                         or actual is not None
-                        and Marking.equivalent(mark_of(actual), code)
+                        and cis_response.full_matches(mark_of(actual), code)
                     )
                     proof["cis"] = (
                         "accepted"
                         if state == "OK" and full_saved
                         else "rejected"
-                        if state in ("INVALID", "FAILED")
+                        if state == "INVALID"
                         else "pending"
                     )
-                    if state in ("INVALID", "FAILED"):
+                    if state == "INVALID":
                         errors.setdefault(uid, []).append("cis")
                 else:
                     proof["cis"] = "pending"

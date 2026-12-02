@@ -105,6 +105,14 @@ class OzonInstanceAdapter:
                 if value is not None and type(value) is not bool:
                     raise ReadError("invalid_response")
                 row[flag] = value
+            for field in ("weight_min", "weight_max"):
+                value = product.get(field)
+                if value is not None:
+                    if type(value) is not int or not 0 <= value < 10**9:
+                        raise ReadError("invalid_response")
+                    row[field] = value
+            if row.get("weight_max") and row.get("weight_min", 0) > row["weight_max"]:
+                raise ReadError("invalid_response")
             row["exemplars"] = []
             for raw in exemplars:
                 if not isinstance(raw, dict):

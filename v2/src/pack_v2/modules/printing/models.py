@@ -25,6 +25,7 @@ class PrintSettings(Base):
     revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     product_barcodes: Mapped[bool] = mapped_column(default=False, server_default="false")
     marking_duplicates: Mapped[bool] = mapped_column(default=False, server_default="false")
+    automatic_printing: Mapped[bool] = mapped_column(default=True, server_default="true")
     profiles: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     encrypted_key: Mapped[bytes | None] = mapped_column(LargeBinary)
     certificate: Mapped[str | None] = mapped_column(Text)
@@ -58,7 +59,9 @@ class PrintJob(Record, Base):
     __table_args__ = (
         UniqueConstraint("user_id", "request_id"),
         CheckConstraint("section IN ('pack','stickers','test')", name="section"),
-        CheckConstraint("kind IN ('ozon:label','yandex:label','avito:label','marking:duplicate')", name="kind"),
+        CheckConstraint(
+            "kind IN ('ozon:label','yandex:label','avito:label','marking:duplicate')", name="kind"
+        ),
         CheckConstraint(
             "state IN ('prepared','dispatching','submitted','browser','uncertain','failed')", name="state"
         ),

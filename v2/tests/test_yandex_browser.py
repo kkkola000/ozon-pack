@@ -67,17 +67,24 @@ def test_yandex_scanner_gtd_status_ready_and_archive(flow, owner, browser_page):
     expect(page.locator(".assembly-mark.accepted")).to_have_text("М", timeout=12000)
     expect(page.get_by_text("Проверка успешно пройдена.", exact=True)).to_be_visible()
     expect(page.locator(".assembly-gtd .access-ok")).to_have_text("ГТД принята Яндекс Маркетом")
-    page.get_by_role("button", name="Завершить сборку", exact=True).click()
     expect(page.locator("[data-assembly-message]")).to_contain_text("Яндекс Маркет обрабатывает сборку")
     session = until(
         flow,
         owner,
         session,
-        lambda s: s["status"] == "ready" and any(label["status"] == "ready" for label in s["labels"]),
+        lambda s: (
+            s["readiness"]
+            and s["readiness"]["status"] == "accepted"
+            and any(label["status"] == "ready" for label in s["labels"])
+        ),
     )
-    expect(page.locator("[data-assembly-message]")).to_contain_text(
-        "подтвердил готовность отправления к отгрузке", timeout=12000
-    )
+    expect(page.locator("[data-assembly-message]")).to_contain_text("Наклейте", timeout=12000)
+    assert flow[0].session(owner, UUID(session["id"]))["status"] == "scanning"
+    scanner.fill(flow[2].raw["delivery"]["boxesLayout"][0]["barcode"])
+    scanner.press("Enter")
+    expect(page.locator("[data-assembly-message]")).to_contain_text("обрабатывает сборку")
+    until(flow, owner, session, lambda s: s["status"] == "ready")
+    expect(page.locator("[data-assembly-message]")).to_have_text("Сборка завершена.", timeout=12000)
     assert not errors
     page.screenshot(path="/tmp/ozon-pack-v2-yandex-fulfillment.png", full_page=True)
     page.goto("http://testserver/reports/stickers")

@@ -17,6 +17,22 @@ class Release(BaseModel):
     revision: int = Field(ge=0, strict=True)
 
 
+class ZipLabel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    generation: int = Field(ge=1, strict=True)
+
+
+class ZipRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    labels: list[ZipLabel] = Field(min_length=1, max_length=100)
+
+
+class Retry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    generation: int = Field(ge=1, strict=True)
+
+
 def build_router():
     router = APIRouter()
 
@@ -50,9 +66,7 @@ def build_router():
             result=result,
             accounts=accounts,
             account_names={a.id: a.title for a in accounts},
-            account_markets={
-                a.id: market_title(a.marketplace) for a in accounts
-            },
+            account_markets={a.id: market_title(a.marketplace) for a in accounts},
             next_url=next_url,
             msk=msk,
         )
@@ -75,6 +89,22 @@ def build_router():
     def marking(request: Request, label_id: UUID):
         return request.app.state.sticker_archive.marking(current(request).user, label_id)
 
+    @router.post("/api/v2/stickers/zip")
+    def zip_files(request: Request, payload: ZipRequest):
+        saved = current(request)
+        check_csrf(saved, request.headers.get("x-csrf-token", ""))
+        data = request.app.state.sticker_archive.zip(
+            saved.user, [(v.id, v.generation) for v in payload.labels]
+        )
+        return Response(
+            data,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": 'attachment; filename="stickers.zip"',
+                "Cache-Control": "no-store",
+            },
+        )
+
     @router.post("/api/v2/stickers/{label_id}/marking/{assignment_id}/unbind")
     def unbind(request: Request, label_id: UUID, assignment_id: UUID, payload: Release):
         saved = current(request)
@@ -82,6 +112,12 @@ def build_router():
         return request.app.state.sticker_archive.release(
             saved.user, label_id, assignment_id, payload.revision
         )
+
+    @router.post("/api/v2/stickers/{label_id}/retry", status_code=202)
+    def retry(request: Request, label_id: UUID, payload: Retry):
+        saved = current(request)
+        check_csrf(saved, request.headers.get("x-csrf-token", ""))
+        return request.app.state.sticker_archive.retry(saved.user, label_id, payload.generation)
 
     @router.get("/api/v2/stickers/{label_id}/pdf")
     def pdf(

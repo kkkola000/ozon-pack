@@ -5,8 +5,8 @@ import json
 from copy import deepcopy
 
 from pack_v2.integrations.instances import InstanceSnapshot
+from pack_v2.shared import cis_response
 from pack_v2.shared.errors import DomainError
-from pack_v2.shared.gs1 import parse
 
 from .reader import YandexReadAdapter, count, layout_digest
 from .transport import body, error, positive
@@ -15,18 +15,12 @@ IDENTIFIERS = {"cis", "cisFull", "gtd", "rnpt", "uin", "countryCode"}
 
 
 def full_code(value):
-    try:
-        return parse(value).raw if isinstance(value, str) else None
-    except ValueError:
-        return None
+    code = cis_response.full(value)
+    return code.raw if code else None
 
 
 def identity(value):
-    full = full_code(value)
-    if full:
-        code = parse(full)
-        return "01" + code.gtin + "21" + code.serial
-    return value
+    return cis_response.identity(value)
 
 
 def instance(raw):
@@ -58,7 +52,7 @@ def merge_parts(rows):
                 identity(old) != identity(new)
                 or full_code(old)
                 and full_code(new)
-                and parse(old).fields != parse(new).fields
+                and not cis_response.full_matches(old, new)
             )
         ):
             raise DomainError(
@@ -248,7 +242,7 @@ def normalized(raw, source):
                         row[field] = found[field]
                 full = full_code(found.get("cisFull") or found.get("cis"))
                 if full:
-                    if full_code(cis) and parse(full).fields != parse(cis).fields:
+                    if full_code(cis) and not cis_response.full_matches(full, cis):
                         raise DomainError(
                             "Честный знак в экземпляре и грузоместе различается. Сверьте заказ в кабинете"
                         )

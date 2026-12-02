@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 import httpx
 from cryptography.fernet import InvalidToken
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import defer
@@ -20,7 +20,7 @@ from pack_v2.integrations.documents import MAX_LABEL_BYTES
 from pack_v2.integrations.public import ReadError, SourceChanged
 from pack_v2.shared.errors import Conflict, DomainError, NotFound
 
-from .models import ShipmentLabel
+from .models import DocumentSettings, ShipmentLabel
 
 
 def validate_pdf(data):
@@ -38,12 +38,77 @@ def validate_pdf(data):
 
 
 class Documents:
+    @staticmethod
+    def archive_start(now):
+        from .archive import cutoff
+
+        return cutoff(now)
+
     def __init__(self, db, connections, orders, box, *, label_size="small"):
         if label_size not in ("small", "big"):
             raise ValueError("Invalid label size")
         self.db, self.connections, self.orders, self.box = db, connections, orders, box
         self.label_size = label_size
         self.instances = None
+
+    def configuration(self, tx):
+        row = tx.get(DocumentSettings, 1)
+        return {
+            "ozon_size": row.ozon_size if row else self.label_size,
+            "yandex_format": row.yandex_format if row else "A7",
+        }
+
+    def configure(self, tx, *, ozon_size=None, yandex_format=None):
+        value = self.configuration(tx)
+        value.update(
+            {
+                k: v
+                for k, v in {"ozon_size": ozon_size, "yandex_format": yandex_format}.items()
+                if v is not None
+            }
+        )
+        if value["ozon_size"] not in ("small", "big") or value["yandex_format"] not in (
+            "A7",
+            "A9",
+            "A9_HORIZONTALLY",
+            "A4",
+        ):
+            raise DomainError("Проверьте формат стикера площадки")
+        row = tx.get(DocumentSettings, 1)
+        if row is None:
+            row = DocumentSettings(id=1)
+            tx.add(row)
+        row.ozon_size, row.yandex_format = value["ozon_size"], value["yandex_format"]
+
+    def _size(self, tx, shipment_id):
+        target = self.orders.label_target(tx, shipment_id)
+        market = self.connections.account_label(tx, target.account_id).marketplace
+        return self.configuration(tx)["ozon_size"] if market == "ozon" else self.label_size
+
+    def capture_archive(self, job):
+        """Capture ready shipments even when nobody opens an assembly window."""
+        after = UUID(job.payload["after"]) if job.payload.get("after") else None
+        with self.db.transaction() as tx:
+            Queue.owned(tx, job)
+            rows = self.orders.archive_candidates(tx, after, limit=50)
+            for shipment_id, account_id in sorted(rows, key=lambda pair: (pair[1], pair[0])):
+                label = self.connections.account_label(tx, account_id)
+                if not label.active:
+                    continue
+                source = self.connections.source_at_revision(tx, account_id, label.credential_revision)
+                self.connections.lock_source(tx, source)
+                self.orders.packing_lock(tx, shipment_id)
+                self.request(tx, source, shipment_id, retry=True)
+            Queue.finish_in(tx, job)
+            if len(rows) == 50:
+                enqueue(
+                    tx, "documents.archive", "documents.archive:" + str(uuid4()), {"after": str(rows[-1][0])}
+                )
+
+    def schedule(self, minutes=1):
+        bucket = int(datetime.now(UTC).timestamp()) // max(60, minutes * 60)
+        with self.db.transaction() as tx:
+            enqueue(tx, "documents.archive", "documents.archive:" + str(bucket))
 
     def request(self, tx, source, shipment_id, *, retry=False, defer=False):
         """Called under the account/order locks, after an authorized assembly refresh."""
@@ -52,12 +117,18 @@ class Documents:
             raise Conflict("Кабинет стикера не совпадает с отправлением")
         if not target.eligible:
             return None
+        size = self._size(tx, shipment_id)
+        native_format = self.configuration(tx)["yandex_format"] if source.marketplace == "yandex" else size
         row = tx.scalar(
             select(ShipmentLabel)
-            .where(ShipmentLabel.shipment_id == shipment_id, ShipmentLabel.size == self.label_size)
+            .where(ShipmentLabel.shipment_id == shipment_id, ShipmentLabel.size == size)
             .with_for_update()
         )
         same = row and row.basis == target.basis and row.credential_revision == source.credential_revision
+        same = (
+            same
+            and (row.native_format or ("A7" if source.marketplace == "yandex" else row.size)) == native_format
+        )
         if same and row.status == "waiting_ready" and defer:
             return row.id
         if (
@@ -72,6 +143,13 @@ class Documents:
             and row.status == "ready"
             and (target.state == "awaiting_dispatch" or source.marketplace == "yandex")
         ):
+            if source.marketplace == "yandex" and self.instances:
+                digest = next((v for k, v in target.references if k == "layout_digest"), None)
+                try:
+                    units = self.instances.label_units(tx, row.shipment_id, digest)
+                    row.archive_snapshot = {**row.archive_snapshot, "box_units": units}
+                except Conflict:
+                    pass
             return row.id
         if same and row.status in ("queued", "processing"):
             pending = tx.get(Job, row.job_id)
@@ -88,7 +166,7 @@ class Documents:
                 id=uuid4(),
                 account_id=source.account_id,
                 shipment_id=shipment_id,
-                size=self.label_size,
+                size=size,
                 basis=target.basis,
                 credential_revision=source.credential_revision,
                 status="waiting_ready",
@@ -98,6 +176,7 @@ class Documents:
         else:
             row.generation += 1
         row.basis, row.credential_revision = target.basis, source.credential_revision
+        row.native_format = native_format
         for field in ("task_id", "encrypted_pdf", "checksum", "byte_count", "received_at", "error", "job_id"):
             setattr(row, field, None)
         row.status = "waiting_ready"
@@ -130,7 +209,10 @@ class Documents:
             row = tx.scalar(
                 select(ShipmentLabel)
                 .options(defer(ShipmentLabel.encrypted_pdf))
-                .where(ShipmentLabel.shipment_id == shipment_id, ShipmentLabel.size == self.label_size)
+                .where(
+                    ShipmentLabel.shipment_id == shipment_id,
+                    ShipmentLabel.size == self._size(tx, shipment_id),
+                )
             )
             if row is None:
                 continue
@@ -215,6 +297,68 @@ class Documents:
             number = "".join(c for c in target.posting_number if c.isascii() and (c.isalnum() or c in "-_"))
             return pdf, f"{source.marketplace}-{number or row.id}.pdf"
 
+    def order_pdf(self, actor, shipment_ids):
+        actor.require("orders")
+        if not 1 <= len(shipment_ids) <= 100 or len(set(shipment_ids)) != len(shipment_ids):
+            raise DomainError("Выберите от одного до ста отправлений")
+        writer, size = PdfWriter(), 0
+        with self.db.transaction() as tx:
+            for shipment_id in shipment_ids:
+                self.orders.packing_lock(tx, shipment_id)
+                rows = self.view(tx, [shipment_id])
+                if len(rows) != 1 or rows[0]["status"] != "ready":
+                    raise Conflict("Дождитесь получения стикеров всех выбранных заказов")
+                row = tx.get(ShipmentLabel, UUID(rows[0]["id"]))
+                data = self.content(row)
+                size += len(data)
+                if size > 64 * 1024 * 1024:
+                    raise DomainError("Выберите меньше стикеров: размер превышает 64 МиБ")
+                for page in PdfReader(io.BytesIO(data)).pages:
+                    writer.add_page(page)
+        output = io.BytesIO()
+        writer.write(output)
+        return output.getvalue()
+
+    def giveout_pdf(self, actor, account_id):
+        actor.require("returns")
+        with self.db.transaction() as tx:
+            account = self.connections.account_label(tx, account_id)
+            if account.marketplace != "ozon":
+                raise DomainError("Документ выдачи доступен только для Ozon")
+            source = self.connections.source_at_revision(tx, account_id, account.credential_revision)
+        with self.connections.label_client(source) as client:
+            data = client.giveout_pdf()
+        validate_pdf(data)
+        return data
+
+    def import_legacy(self, tx, shipment_id, source, pdf, received_at, aliases=()):
+        validate_pdf(pdf)
+        target = self.orders.label_target(tx, shipment_id)
+        if target.account_id != source.account_id:
+            raise Conflict("Архивный стикер относится к другому кабинету")
+        info = self.orders.archive_info(tx, [shipment_id])[shipment_id]
+        info["references"] = list(info.get("references", [])) + [
+            ["label_barcode", value] for value in aliases
+        ]
+        row = ShipmentLabel(
+            id=uuid4(),
+            account_id=source.account_id,
+            shipment_id=shipment_id,
+            size=self.label_size,
+            native_format="A7" if source.marketplace == "yandex" else self.label_size,
+            basis=target.basis,
+            credential_revision=source.credential_revision,
+            generation=1,
+            status="ready",
+            encrypted_pdf=self.box.seal(pdf),
+            checksum=hashlib.sha256(pdf).hexdigest(),
+            byte_count=len(pdf),
+            received_at=received_at,
+            archive_snapshot=info,
+        )
+        tx.add(row)
+        return row.id
+
     def content(self, row):
         try:
             pdf = self.box.open(row.encrypted_pdf)
@@ -281,6 +425,8 @@ class Documents:
 
     def perform(self, job):
         try:
+            if job.kind == "documents.archive":
+                return self.capture_archive(job)
             self._perform(job)
         except LeaseLost:
             return
@@ -313,7 +459,7 @@ class Documents:
                     + " не подготовил стикер за отведённое время. Повторите загрузку"
                 )
             row.status = "processing"
-            return source, target, row.task_id, row.size
+            return source, target, row.task_id, row.native_format or row.size
 
         saved = self._write(job, begin)
         if saved is None:
@@ -391,7 +537,12 @@ class Documents:
             snapshot = self.orders.archive_info(tx, [row.shipment_id])[row.shipment_id]
             if source.marketplace == "yandex" and self.instances:
                 digest = next(r.value for r in after.references if r.kind == "layout_digest")
-                snapshot["box_units"] = self.instances.label_units(tx, row.shipment_id, digest)
+                try:
+                    snapshot["box_units"] = self.instances.label_units(tx, row.shipment_id, digest)
+                except Conflict:
+                    if after.state != "awaiting_dispatch":
+                        raise
+                    snapshot["box_units"] = []
             row.archive_snapshot = snapshot
             row.received_at, row.status, row.error = datetime.now(UTC), "ready", None
             Queue.finish_in(tx, job)
@@ -414,6 +565,9 @@ class Documents:
         self._write(job, save)
 
     def fail(self, job, message, *, retry=False, stale=False, delay=None):
+        if job.kind == "documents.archive":
+            Queue(self.db).finish(job, retry=retry, failed=not retry)
+            return
         try:
             with self.db.transaction() as tx:
                 Queue.owned(tx, job)

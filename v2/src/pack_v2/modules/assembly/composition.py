@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime
 
+from pack_v2.shared.product_codes import matches as code_matches
+
 
 def started(unit):
     return unit.scanned_at is not None or bool(unit.scan_progress.get("main"))
@@ -63,13 +65,14 @@ def count(lines, units, live, code):
         main_codes = recipe.get("codes") if recipe else live.get(u.item_id, ())
         main_codes = main_codes or ()
         progress = u.scan_progress or {}
-        main = code in main_codes
+        main = code_matches(code, main_codes)
         matches = []
         if kind in ("set", "kit"):
             matches = [
                 p
                 for p in recipe["components"]
-                if code in p["codes"] and progress.get("parts", {}).get(p["key"], 0) < p["quantity"]
+                if code_matches(code, p["codes"])
+                and progress.get("parts", {}).get(p["key"], 0) < p["quantity"]
             ]
         seen_product |= main or bool(matches)
         if locked and u.id != locked.id:

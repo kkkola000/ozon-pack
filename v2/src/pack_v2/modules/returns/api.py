@@ -5,6 +5,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from pack_v2.web.deps import check_csrf, current
@@ -20,15 +21,41 @@ class CreateAct(BaseModel):
     return_ids: list[UUID] = Field(min_length=1, max_length=500)
 
 
+class CreateDaily(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    command_id: UUID
+    day: date
+    account_id: UUID | None = None
+
+
 class ActCommand(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     command_id: UUID
     revision: int = Field(ge=0, strict=True)
-    action: Literal["scan", "mark", "confirm"]
+    action: Literal["scan", "mark", "confirm", "reopen", "void"]
     line_id: UUID | None = None
     decision: Literal["", "accepted", "rejected"] = ""
     note: str = Field(default="", max_length=2000)
     code: str = Field(default="", max_length=4096)
+
+
+class Receive(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    observed_at: datetime
+
+
+class ReturnPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=0, strict=True)
+    received_days: int = Field(ge=1, le=365, strict=True)
+    pickup_statuses: list[str] = Field(min_length=1, max_length=10)
+    received_statuses: list[str] = Field(min_length=1, max_length=10)
+
+
+class ScanReturn(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    code: str = Field(min_length=1, max_length=4096)
+    account_id: UUID | None = None
 
 
 def actor(request, write=False):
@@ -68,6 +95,7 @@ def build_router():
             syncs=service.sync.sync_status(saved.user),
             page_url=lambda number: "/returns?" + urlencode(dict(request.query_params, page=number)),
             today=datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat(),
+            return_policy=service.settings(saved.user) if saved.user.can("settings") else None,
         )
 
     @router.get("/api/v2/returns")
@@ -82,9 +110,42 @@ def build_router():
             actor(request).user, account_id=account_id, state=state, query=q, page=page
         )
 
+    @router.get("/returns/ozon/{account_id}/giveout.pdf")
+    def giveout(request: Request, account_id: UUID):
+        data = request.app.state.documents.giveout_pdf(actor(request).user, account_id)
+        return Response(
+            data,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": 'inline; filename="ozon-return-giveout.pdf"',
+                "Cache-Control": "no-store",
+            },
+        )
+
     @router.post("/api/v2/returns/sync", status_code=202)
     def sync(request: Request, payload: SyncRequest):
         return request.app.state.returns.request_sync(actor(request, True).user, payload.account_id)
+
+    @router.post("/api/v2/returns/settings")
+    def settings(request: Request, payload: ReturnPolicy):
+        saved = actor(request, True)
+        return request.app.state.returns.save_settings(
+            saved.user,
+            payload.revision,
+            payload.received_days,
+            payload.pickup_statuses,
+            payload.received_statuses,
+        )
+
+    @router.post("/api/v2/returns/scan")
+    def scan_return(request: Request, payload: ScanReturn):
+        return request.app.state.returns.scan_return(
+            actor(request, True).user, payload.code, payload.account_id
+        )
+
+    @router.post("/api/v2/returns/{record_id}/receive")
+    def receive(request: Request, record_id: UUID, payload: Receive):
+        return request.app.state.returns.receive(actor(request, True).user, record_id, payload.observed_at)
 
     @router.get("/api/v2/returns/sync")
     def status(request: Request):
@@ -100,6 +161,12 @@ def build_router():
     def create(request: Request, payload: CreateAct):
         return request.app.state.returns.create_act(
             actor(request, True).user, payload.command_id, payload.account_id, payload.day, payload.return_ids
+        )
+
+    @router.post("/api/v2/returns/daily-acts", status_code=201)
+    def daily(request: Request, payload: CreateDaily):
+        return request.app.state.returns.create_daily(
+            actor(request, True).user, payload.command_id, payload.day, payload.account_id
         )
 
     @router.get("/returns/acts/{act_id}")
@@ -130,6 +197,43 @@ def build_router():
             msk=msk,
             readonly=True,
             printing=True,
+        )
+
+    @router.get("/returns/acts/{act_id}/document.pdf")
+    def act_pdf(request: Request, act_id: UUID):
+        content = request.app.state.returns.act_pdf(actor(request).user, act_id)
+        return Response(
+            content,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": 'attachment; filename="return-act.pdf"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @router.get("/returns/trip.pdf")
+    def trip_pdf(request: Request, account_id: AccountFilter = None):
+        content = request.app.state.returns.trip_pdf(actor(request).user, account_id)
+        return Response(
+            content,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": 'attachment; filename="return-pickup.pdf"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @router.get("/returns/trip/print")
+    def trip_print(request: Request, account_id: AccountFilter = None):
+        saved = actor(request)
+        return render(
+            request,
+            "return_trip.html",
+            saved=saved,
+            title="Лист получения возвратов",
+            active_tab="returns",
+            rows=request.app.state.returns.trip(saved.user, account_id),
+            msk=msk,
         )
 
     @router.post("/api/v2/returns/acts/{act_id}")

@@ -6,7 +6,9 @@ from pack_v2.integrations.returns import ReturnSnapshot, moment, quantity, text
 from .transport import body_of
 
 
-def normalize(source, raw):
+def normalize(
+    source, raw, *, pickup_statuses=("ArrivedAtReturnPlace",), received_statuses=("ReceivedBySeller",)
+):
     try:
         number = text(raw["id"])
         if not number:
@@ -18,11 +20,7 @@ def normalize(source, raw):
         storage = raw.get("storage") or {}
         code = text(status.get("sys_name")) or "unknown"
         state = (
-            "pickup"
-            if code == "ArrivedAtReturnPlace"
-            else "received"
-            if code == "ReceivedBySeller"
-            else "transit"
+            "pickup" if code in pickup_statuses else "received" if code in received_statuses else "transit"
         )
         sku, offer = text(product.get("sku")), text(product.get("offer_id"))
         refs = [[kind, value] for kind, value in (("sku", sku), ("offer_id", offer)) if value]
@@ -59,10 +57,17 @@ def normalize(source, raw):
         raise ReadError("invalid_response") from None
 
 
-def iterate(client, since, until):
+def iterate(
+    client,
+    since,
+    until,
+    *,
+    pickup_statuses=("ArrivedAtReturnPlace",),
+    received_statuses=("ReceivedBySeller",),
+):
     # One documented filter field per request: all pickups and recent status changes.
     filters = [
-        {"visual_status_name": "ArrivedAtReturnPlace"},
+        *({"visual_status_name": value} for value in pickup_statuses),
         {
             "visual_status_change_moment": {
                 "time_from": since.astimezone(UTC).isoformat(),
@@ -79,7 +84,12 @@ def iterate(client, since, until):
             values, more = data.get("returns"), data.get("has_next")
             if not isinstance(values, list) or type(more) is not bool:
                 raise ReadError("invalid_response")
-            snapshots = tuple(normalize(client.source, value) for value in values)
+            snapshots = tuple(
+                normalize(
+                    client.source, value, pickup_statuses=pickup_statuses, received_statuses=received_statuses
+                )
+                for value in values
+            )
             keys = [s.source_id for s in snapshots]
             if any(key in seen for key in keys) or len(set(keys)) != len(keys) or more and not keys:
                 raise ReadError("pagination")

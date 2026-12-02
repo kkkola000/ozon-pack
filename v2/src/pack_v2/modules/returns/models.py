@@ -20,6 +20,22 @@ from sqlalchemy.orm import Mapped, mapped_column
 from pack_v2.infrastructure.database import Base, Record
 
 
+class ReturnSettings(Base):
+    __tablename__ = "return_settings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    received_days: Mapped[int] = mapped_column(Integer, default=7, server_default="7")
+    pickup_statuses: Mapped[list] = mapped_column(
+        JSONB, default=lambda: ["ArrivedAtReturnPlace"], server_default='["ArrivedAtReturnPlace"]'
+    )
+    received_statuses: Mapped[list] = mapped_column(
+        JSONB, default=lambda: ["ReceivedBySeller"], server_default='["ReceivedBySeller"]'
+    )
+    __table_args__ = (
+        CheckConstraint("id = 1 AND revision >= 0 AND received_days BETWEEN 1 AND 365", name="configuration"),
+    )
+
+
 class ReturnSync(Record, Base):
     __tablename__ = "return_syncs"
     account_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.marketplace_accounts.id"))
@@ -56,6 +72,7 @@ class ReturnAct(Record, Base):
     created_by: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.users.id"))
     confirmed_by: Mapped[UUID | None] = mapped_column(ForeignKey("pack_v2.users.id"))
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     __table_args__ = (
         UniqueConstraint("account_id", "id"),

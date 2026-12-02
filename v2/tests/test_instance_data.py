@@ -125,7 +125,7 @@ def test_open_requires_real_discovery_before_scans_and_flags_are_separate(pipeli
         row = tx.scalar(select(InstanceContext))
         assert row.requirements["634662543"]["cis_market"] == "optional"
         assert row.requirements["634662543"]["cis"] and row.requirements["634662543"]["gtd"]
-        assert row.policy_version == 2 and row.checked_at
+        assert row.policy_version == 3 and row.checked_at
         assert b"mandatory_mark" not in row.encrypted_snapshot
 
 
@@ -337,7 +337,9 @@ def test_discovery_failure_does_not_mean_no_data_required(pipeline, owner, db, f
     elif fault == "wrong_quantity":
         context["products"][0]["quantity"] += 1
     else:
-        context["products"][0]["is_rnpt_needed"] = True
+        remote.details_by_number[remote.postings[0]["posting_number"]].setdefault("requirements", {})[
+            "products_requiring_country"
+        ] = [context["products"][0]["product_id"]]
     opened = assembly.open(owner, uuid4(), code=MUFT)["session"]
     job(pipeline)
     waiting = call(assembly, owner, opened, "activate")["session"]

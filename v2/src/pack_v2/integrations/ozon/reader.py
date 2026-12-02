@@ -82,9 +82,10 @@ class OzonReadAdapter:
         self.posting_page_size, self.info_chunk_size = posting_page_size, info_chunk_size
         self.http = OzonTransport(credentials, transport=transport, attempts=attempts, wait=wait, clock=clock)
 
-    def iter_returns(self, since, until):
+    def iter_returns(self, since, until, **policy):
         from .returns import iterate
-        yield from iterate(self, since, until)
+
+        yield from iterate(self, since, until, **policy)
 
     def __enter__(self):
         return self

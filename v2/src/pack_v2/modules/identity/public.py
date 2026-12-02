@@ -10,6 +10,7 @@ from pack_v2.infrastructure.config import Settings
 from pack_v2.infrastructure.database import Database
 from pack_v2.shared.errors import Conflict, DomainError, Forbidden, RateLimited
 
+from . import legacy
 from . import repository as store
 from .domain import ROLES, SECTIONS, Authenticated, Principal, normalize_login
 
@@ -28,6 +29,51 @@ def _password(value: str) -> str:
 
 
 class Identity:
+    def import_owner(self, login):
+        with self.db.transaction() as tx:
+            user = store.find_user(tx, normalize_login(login))
+            if not user or not user.active or user.role != "owner":
+                raise Forbidden("Для переноса нужен действующий владелец базы v2")
+            return store.principal(tx, user)
+
+    @staticmethod
+    def import_legacy(tx, actor, rows):
+        if actor.role != "owner":
+            raise Forbidden("Перенос сотрудников доступен только владельцу")
+        result = {}
+        for row in rows:
+            normalized = normalize_login(row["login"])
+            old = store.find_user(tx, normalized)
+            if old:
+                if old.id != actor.id or row["role"] != "owner":
+                    raise Conflict("Логин сотрудника уже существует в v2: " + row["login"])
+                result[row["id"]] = old.id
+                continue
+            if row["role"] not in ROLES or not legacy.valid_hash(row["password_hash"]):
+                raise DomainError("Не поддерживается роль или хеш пароля сотрудника старой панели")
+            defaults = {"pack", "orders", "returns"} if row["role"] == "packer" else SECTIONS
+            sections = frozenset(defaults if row.get("sections") is None else row["sections"])
+            sections = sections & SECTIONS
+            imported = store.add_user(
+                tx, row["login"], normalized, row["password_hash"], row["role"], sections
+            )
+            from .models import User
+
+            tx.get(User, imported.id).active = bool(row["active"])
+            result[row["id"]] = imported.id
+        return result
+
+    @staticmethod
+    def job_actor(tx, user_id, section):
+        from .models import User
+
+        user = tx.get(User, user_id)
+        if not user or not user.active:
+            raise Forbidden("Сотрудник отключён")
+        actor = store.principal(tx, user)
+        actor.require(section)
+        return actor
+
     @staticmethod
     def require_manager(tx, actor):
         from .models import User
@@ -112,13 +158,17 @@ class Identity:
             user = store.find_user(tx, normalized) if normalized is not None else None
             stored = user.password_hash if user else _dummy_hash
             try:
-                valid = len(password) <= 128 and _hasher.verify(stored, password)
+                valid = len(password) <= 128 and (
+                    legacy.verify(stored, password)
+                    if stored.startswith("pbkdf2_sha256$")
+                    else _hasher.verify(stored, password)
+                )
             except (VerifyMismatchError, VerificationError, InvalidHashError):
                 valid = False
             if not valid or not user or not user.active:
                 store.audit(tx, "login_failed")
                 return None
-            if _hasher.check_needs_rehash(user.password_hash):
+            if legacy.valid_hash(user.password_hash) or _hasher.check_needs_rehash(user.password_hash):
                 user.password_hash = _hasher.hash(password)
             if previous and len(previous) <= 128 and previous.isascii():
                 store.revoke(tx, _digest(previous))

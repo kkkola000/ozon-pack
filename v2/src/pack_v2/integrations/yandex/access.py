@@ -18,7 +18,7 @@ class YandexAccessChecker:
                     "Заказы FBS",
                     "POST",
                     client.orders_path,
-                    {"programTypes": ["FBS"]},
+                    {"programTypes": ["FBS", "EXPRESS"]},
                     {"limit": 1},
                     "orders",
                     False,

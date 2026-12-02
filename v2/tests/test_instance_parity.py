@@ -43,6 +43,40 @@ def omit(pipeline, owner, view, *, command_id=None):
     )
 
 
+@pytest.mark.parametrize(
+    "field,value,flag",
+    [
+        ("rnpt", "12345678901234", "is_rnpt_needed"),
+        ("weight", "1500", "is_weight_needed"),
+        ("imei", "490154203237518", "has_imei"),
+    ],
+)
+def test_additional_instance_fields_are_sent_and_proven_independently(pipeline, owner, field, value, flag):
+    remote = pipeline[2]
+    product = next(
+        p
+        for p in remote.contexts[remote.postings[0]["posting_number"]]["products"]
+        if p["product_id"] == 634662543
+    )
+    product[flag] = True
+    if field == "weight":
+        product.update(weight_min=1000, weight_max=2000)
+    view = input_data(pipeline, owner)
+    assert not view["data"]["can_verify"]
+    result = call(pipeline[0], owner, view, "extra", UUID(target(view)), field, value)
+    assert result["ok"], result
+    view = finish_data(pipeline, owner, result["session"])
+    assert view["data"]["can_verify"], view
+    request = next(payload for path, payload, _ in remote.instance_calls if path == SET)
+    unit = next(p for p in request["products"] if p["product_id"] == 634662543)["exemplars"][0]
+    assert any(m == {"mark_type": "mandatory_mark", "mark": mark()} for m in unit["marks"])
+    assert (
+        next(m["mark"] for m in unit["marks"] if m["mark_type"] == "imei")
+        if field == "imei"
+        else str(unit[field])
+    ) == value
+
+
 def gtd_only(remote):
     remote.postings[0]["optional"] = {}
     remote.make_context(remote.postings[0], cis=False)

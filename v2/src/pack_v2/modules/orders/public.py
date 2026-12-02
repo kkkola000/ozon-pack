@@ -7,7 +7,7 @@ from pack_v2.infrastructure.jobs import ClaimedJob
 from pack_v2.integrations.public import AccountSync, ReadError, ReadPage
 from pack_v2.modules.catalog.public import Catalog
 from pack_v2.modules.identity.public import Principal
-from pack_v2.shared.errors import DomainError
+from pack_v2.shared.errors import Conflict, DomainError
 
 from . import packing, queries
 from . import repository as store
@@ -26,6 +26,30 @@ STATES = {
 
 
 class Orders:
+    @staticmethod
+    def import_guard(tx):
+        from .models import Shipment
+
+        if tx.scalar(select(Shipment.id).limit(1)):
+            raise Conflict("Перенос выполняется в отдельную базу v2 без существующих заказов")
+
+    @staticmethod
+    def diagnostic_target(tx, code, account_ids):
+        from .models import ShipmentRef
+
+        ids = set(
+            tx.scalars(
+                select(ShipmentRef.shipment_id).where(
+                    ShipmentRef.value == code,
+                    ShipmentRef.account_id.in_(account_ids),
+                    ShipmentRef.kind.not_in(("campaign_id", "layout_digest")),
+                )
+            )
+        )
+        if len(ids) != 1:
+            raise Conflict("Отправление не найдено либо найдено в нескольких кабинетах. Укажите --account")
+        return next(iter(ids))
+
     def avito_identity(self, account_id, posting_number):
         """Read port for the adapter; no ORM objects, buyer data or transactions escape."""
         from sqlalchemy.orm import aliased
@@ -279,6 +303,7 @@ class Orders:
         self.db, self.connections, self.catalog = db, connections, catalog
         connections.avito_resolver = self.avito_identity
         self.lookback_days = lookback_days
+        self.on_observed = None
         self.sync = AccountSync(
             db,
             connections,
@@ -359,6 +384,17 @@ class Orders:
         return documents.archive_info(tx, shipment_ids)
 
     @staticmethod
+    def archive_candidates(tx, after=None, limit=50):
+        from .models import Shipment
+
+        query = select(Shipment.id, Shipment.account_id).where(
+            Shipment.state == "awaiting_dispatch", Shipment.needs_review.is_(False)
+        )
+        if after:
+            query = query.where(Shipment.id > after)
+        return tx.execute(query.order_by(Shipment.id).limit(limit)).all()
+
+    @staticmethod
     def archive_search(query):
         from . import documents
 
@@ -377,6 +413,10 @@ class Orders:
     @staticmethod
     def packing_plan(tx, manifest):
         return packing.plan_units(tx, manifest)
+
+    @staticmethod
+    def import_units(tx, manifest):
+        return packing.plan_units(tx, manifest, historical=True)
 
     @staticmethod
     def packing_layout(tx, manifest, units, *, automatic=False):
@@ -478,8 +518,25 @@ class Orders:
         tx.get(Job, run.job_id).status = "succeeded"
         tx.add(run)
         tx.flush()
-        store.apply_page(tx, run, (snapshot,), self.catalog)
+        self._apply_page(tx, run, (snapshot,))
         tx.flush()
+
+    def _apply_page(self, tx, run, snapshots):
+        store.apply_page(tx, run, snapshots, self.catalog)
+        tx.flush()
+        if self.on_observed:
+            for snapshot in snapshots:
+                ids = self.packing_ids(tx, run.account_id, {snapshot.source_id})
+                if len(ids) == 1:
+                    from .models import Shipment
+
+                    shipment_id = next(iter(ids))
+                    current = tx.get(Shipment, shipment_id)
+                    if (
+                        current.observed_at == snapshot.observed_at
+                        and current.source_status == snapshot.source_status
+                    ):
+                        self.on_observed(tx, shipment_id, snapshot)
 
     @staticmethod
     def packing_confirm_ready(tx, manifest, observed_at, substatus):
@@ -546,7 +603,7 @@ class Orders:
         return self.sync.sync_status(actor)
 
     def request_sync(self, actor, account_id=None):
-        return self.sync.request_sync(actor, account_id)
+        return self.sync.request_sync(actor, account_id, section_access=True)
 
     def schedule(self, minutes):
         self.sync.schedule(minutes)
@@ -570,7 +627,7 @@ class Orders:
                 else:
                     if snapshot.source != context.source or snapshot.source_id != target.posting_number:
                         raise ReadError("invalid_response")
-                    store.apply_page(tx, run, (snapshot,), self.catalog)
+                    self._apply_page(tx, run, (snapshot,))
                     run.items = 1
                 run.pages = 1
 
@@ -582,7 +639,7 @@ class Orders:
         for page in reader.iter_shipments(config["since"], config["until"], states=states):
             if final:
                 raise ReadError("invalid_response")
-            context.page(page, lambda tx, run, items: store.apply_page(tx, run, items, self.catalog))
+            context.page(page, self._apply_page)
             final = page.is_last
         if not final:
             raise ReadError("incomplete")
@@ -604,7 +661,7 @@ class Orders:
                         raise ReadError("invalid_response")
                     context.page(
                         ReadPage(context.source, "shipments", (snapshot,), None, True),
-                        lambda tx, run, items: store.apply_page(tx, run, items, self.catalog),
+                        self._apply_page,
                     )
             after = pending[-1][0]
         after = None

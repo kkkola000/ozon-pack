@@ -31,6 +31,17 @@ def csv_value(value):
 
 
 class Reports:
+    @staticmethod
+    def import_settings(tx, values):
+        value = values.get("report_cutoff") or "18:00"
+        if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", value):
+            raise DomainError("Некорректное время отчётного дня старой панели")
+        row = tx.get(ReportSettings, 1)
+        if row is None:
+            row = ReportSettings(id=1, revision=0)
+            tx.add(row)
+        row.cutoff, row.revision = value, row.revision + 1
+
     def __init__(self, db, connections, assembly, orders, identity):
         self.db, self.connections, self.assembly, self.orders, self.identity = (
             db,
@@ -144,6 +155,7 @@ class Reports:
             )
             actors = self.identity.actor_labels(tx, {r.actor_id for r in rows})
             states = self.orders.report_states(tx, [r.shipment_id for r in rows])
+            completion_states = self.assembly.completion_states(tx, [r.session_id for r in rows])
             days = list(
                 tx.scalars(
                     select(ShipmentCompletion.report_day)
@@ -167,6 +179,7 @@ class Reports:
                     "quantity": sum(item["quantity"] for item in r.items),
                     "actor": actors.get(r.actor_id, "—"),
                     "state": states.get(r.shipment_id, "unknown"),
+                    "cancelled": completion_states.get(r.session_id) == "cancelled",
                 }
                 for r in rows
             ]
@@ -214,7 +227,7 @@ class Reports:
                                 item["quantity"],
                                 row["actor"],
                                 row["finished_at"].astimezone(MSK).isoformat(timespec="seconds"),
-                                "Завершена",
+                                "Отменена" if row["cancelled"] else "Завершена",
                                 row["state"],
                             ]
                         ]

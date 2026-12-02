@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.integrations.contracts import market_title
-from pack_v2.shared.errors import Conflict, DomainError, NotFound
+from pack_v2.shared.errors import Conflict, DomainError, Forbidden, NotFound
 
 from . import composition
 from .models import ACTIVE, AssemblyCommand, AssemblyLine, AssemblySession, AssemblyUnit
@@ -153,15 +153,16 @@ class Assembly:
         if row is None:
             return None
         status, message = row.status, row.message
+        label = self.connections.account_label(tx, row.account_id)
         readiness = self.readiness.view(tx, row) if self.readiness else None
-        split_done = status == "ready" and bool(readiness and readiness["children"])
+        split_done = status in ("ready", "verified") and bool(readiness and readiness["children"])
         split_pending = (
             status == "preparing"
+            and label.marketplace == "ozon"
             and readiness
             and readiness["package_count"] > 1
             and readiness["status"] in ("queued", "checking", "uncertain")
         )
-        label = self.connections.account_label(tx, row.account_id)
         manifest = (
             self.orders.packing_ready_manifest(tx, row.shipment_id)
             if row.status == "preparing" and self.readiness
@@ -285,7 +286,9 @@ class Assembly:
                 tx,
                 [UUID(c["shipment_id"]) for c in readiness["children"]] if split_done else [row.shipment_id],
             )
-            if self.documents and status in ("scanning", "preparing", "ready") and not split_pending
+            if self.documents
+            and (status in ("scanning", "preparing", "ready") or split_done)
+            and not split_pending
             else [],
             "layout": {
                 "marketplace": label.marketplace,
@@ -333,7 +336,9 @@ class Assembly:
         self.orders.packing_lock(tx, row.shipment_id)
         row = self._owned(tx, actor, session_id, lock=True)
         view = self._view(tx, actor, row)
-        if view["status"] not in ("scanning", "preparing", "ready"):
+        if view["status"] not in ("scanning", "preparing", "ready") and not (
+            view["status"] == "verified" and (view.get("readiness") or {}).get("children")
+        ):
             raise Conflict("Печать недоступна: откройте актуальное окно сборки")
         units = list(
             tx.scalars(
@@ -349,6 +354,22 @@ class Assembly:
         actor.require("pack")
         with self.db.transaction() as tx:
             return self._view(tx, actor, self._owned(tx, actor, session_id))
+
+    def labels_zip(self, actor, session_id):
+        from pack_v2.shared.archives import zip_files
+
+        with self.db.transaction() as tx:
+            context = self.printing_context(tx, actor, session_id)
+        labels = context["labels"]
+        if not labels or any(label["status"] != "ready" for label in labels):
+            raise Conflict("Дождитесь получения всех стикеров отправления")
+
+        def entries():
+            for label in labels:
+                data, filename = self.documents.file(actor, UUID(label["id"]), label["generation"])
+                yield str(label["id"]) + "/" + filename, data
+
+        return zip_files(entries())
 
     def queue(self, actor, account_id=None):
         actor.require("pack")
@@ -596,6 +617,17 @@ class Assembly:
                 verified = None
             if verified:
                 if verified.user_id == actor.id:
+                    if verified.status == "verified" and verified.finished_at is None:
+                        verified.status, verified.lease_token, verified.lease_until = (
+                            "opening",
+                            uuid4(),
+                            self._until(),
+                        )
+                        verified.refresh_run_id = self.orders.packing_refresh(tx, source, target, actor.id)
+                        verified.revision += 1
+                        return verified, _result(
+                            True, "Проверяем отправление перед сканом стикера", "opening"
+                        )
                     return verified, _result(
                         True, "Товары этого отправления уже проверены", "already_verified"
                     )
@@ -921,7 +953,7 @@ class Assembly:
             if row.status != "scanning":
                 return row, _result(False, "Дождитесь проверки отправления", "not_scanning")
             if self.readiness and self.orders.packing_label_matches(tx, row.shipment_id, code):
-                return self._begin_ready(tx, row)
+                return self._begin_ready(tx, row, sticker=True)
             return row, self._count(tx, actor, row, manifest, code)
 
         return self._execute(
@@ -978,7 +1010,7 @@ class Assembly:
             operation,
         )
 
-    def _begin_ready(self, tx, row):
+    def _begin_ready(self, tx, row, *, finish=True, sticker=False):
         manifest = self.orders.packing_manifest(tx, row.shipment_id)
         if (
             not manifest.eligible
@@ -993,12 +1025,19 @@ class Assembly:
             return row, _result(False, "Сначала отсканируйте все товары", "incomplete")
         if self.readiness is None:
             raise DomainError("Операция готовности не настроена")
+        data = self.instances.view(tx, row.instance_context_id, manifest)
+        if data.get("can_complete_sticker") and not sticker:
+            return row, _result(False, data["message"], "sticker_required")
+        if sticker:
+            row.sticker_verified_at = datetime.now(UTC)
+        row.finish_requested = finish
         dispatch = self.readiness.request(tx, row, manifest)
         row.status, row.verified_at, row.finished_at = (
-            ("ready" if dispatch.status == "accepted" else "preparing"),
+            ("ready" if finish else "scanning") if dispatch.status == "accepted" else "preparing",
             datetime.now(UTC),
-            datetime.now(UTC) if dispatch.status == "accepted" else None,
+            datetime.now(UTC) if finish and dispatch.status == "accepted" else None,
         )
+
         if row.status == "ready" and self.on_complete:
             self.on_complete(tx, row)
         row.revision += 1
@@ -1008,6 +1047,63 @@ class Assembly:
             + " обрабатывает сборку. Ожидаем подтверждения готовности к отгрузке",
             "readiness_queued",
         )
+
+    def prepare(self, actor, command_id, session_id, token, revision):
+        def operation(tx):
+            row, _, error = self._locked(tx, actor, session_id, token, revision)
+            if error:
+                return row, error
+            if row.status != "scanning":
+                return row, _result(False, "Дождитесь проверки отправления", "not_scanning")
+            ready = self.readiness.view(tx, row) if self.readiness else None
+            if ready and ready["status"] == "accepted":
+                return row, _result(True, "Наклейте и отсканируйте стикер отправления", "label_ready")
+            return self._begin_ready(tx, row, finish=False)
+
+        return self._execute(
+            actor,
+            command_id,
+            "prepare",
+            {"session_id": session_id, "token": token, "revision": revision},
+            operation,
+        )
+
+    @staticmethod
+    def completion_states(tx, session_ids):
+        return dict(
+            tx.execute(
+                select(AssemblySession.id, AssemblySession.status).where(AssemblySession.id.in_(session_ids))
+            ).all()
+        )
+
+    @staticmethod
+    def reset_local(tx, actor, shipment_id):
+        if actor.role not in ("owner", "admin"):
+            raise Forbidden("Сброс сборки доступен только администратору")
+        rows = list(
+            tx.scalars(
+                select(AssemblySession)
+                .where(
+                    AssemblySession.shipment_id == shipment_id,
+                    AssemblySession.status.in_(("verified", "ready")),
+                )
+                .with_for_update()
+            )
+        )
+        for row in rows:
+            row.status = "cancelled"
+            row.revision += 1
+            tx.add(
+                AuditEvent(
+                    kind="assembly_reset",
+                    actor_id=actor.id,
+                    subject_id=row.id,
+                    details={
+                        "shipment_id": str(shipment_id),
+                        "message": "Локальная сборка сброшена администратором",
+                    },
+                )
+            )
 
     def complete(self, actor, command_id, session_id, token, revision):
         def operation(tx):
@@ -1199,6 +1295,36 @@ class Assembly:
             operation,
         )
 
+    def extra(self, actor, command_id, session_id, token, revision, unit_id, field, value):
+        def operation(tx):
+            row, manifest, error = self._locked(tx, actor, session_id, token, revision)
+            if error:
+                return row, error
+            unit = tx.scalar(
+                select(AssemblyUnit).where(AssemblyUnit.session_id == row.id, AssemblyUnit.unit_id == unit_id)
+            )
+            if row.status != "scanning" or unit is None or not composition.started(unit):
+                return row, _result(False, "Сначала отсканируйте товар", "not_scanned")
+            self.instances.save_extra(tx, actor, row.instance_context_id, manifest, unit_id, field, value)
+            row.revision += 1
+            row.lease_until = self._until()
+            return row, _result(True, "Данные экземпляра сохранены", "extra_saved")
+
+        return self._execute(
+            actor,
+            command_id,
+            "extra",
+            {
+                "session_id": session_id,
+                "token": token,
+                "revision": revision,
+                "unit_id": unit_id,
+                "field": field,
+                "value": value,
+            },
+            operation,
+        )
+
     def retry_label(self, actor, command_id, session_id, token, revision):
         def operation(tx):
             row = self._owned(tx, actor, session_id)
@@ -1220,7 +1346,7 @@ class Assembly:
                 self.orders.packing_lock(tx, shipment_id)
                 self.documents.request(tx, source, shipment_id, retry=True)
             row.revision += 1
-            return row, _result(True, "Получаем стикер Ozon", "label_queued")
+            return row, _result(True, "Получаем стикер площадки", "label_queued")
 
         return self._execute(
             actor,
@@ -1240,7 +1366,7 @@ class Assembly:
             except DomainError as error:
                 return row, _result(False, str(error), "data_error")
             row.revision += 1
-            return row, _result(True, "Проверяем результат передачи в Ozon", "data_checking")
+            return row, _result(True, "Проверяем результат передачи на площадке", "data_checking")
 
         return self._execute(
             actor,

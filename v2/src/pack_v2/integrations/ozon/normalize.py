@@ -383,4 +383,9 @@ def shipment(source: AccountSource, raw: dict, observed: datetime) -> ShipmentSn
         frozenset(fields),
         False,
         observed,
+        cancelled_before_delivery=status == "cancelled"
+        and isinstance(raw.get("cancellation"), dict)
+        and raw["cancellation"].get("cancelled_after_ship") is False
+        and not raw.get("delivering_date")
+        and not raw.get("fact_delivery_date"),
     )

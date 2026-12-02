@@ -1,0 +1,33 @@
+(() => {
+  const root=document.querySelector('[data-order-operations]');if(!root)return;
+  const csrf=document.querySelector('meta[name=csrf-token]').content;
+  const note=root.querySelector('[data-operation-notice]'),run=root.querySelector('[data-operation-run]');
+  const key='pack-v2:order-operation:'+document.body.dataset.downloadUser;
+  const uuid=()=>{const b=crypto.getRandomValues(new Uint8Array(16));b[6]=b[6]&15|64;b[8]=b[8]&63|128;const h=[...b].map(x=>x.toString(16).padStart(2,'0')).join('');return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;};
+  let pending=null,busy=false;try{pending=JSON.parse(sessionStorage.getItem(key));}catch(_){}
+  const chosen=()=>[...document.querySelectorAll('[data-operation-shipment]:checked')].map(n=>n.dataset.operationShipment);
+  const notice=(text,error=false)=>{note.hidden=false;note.textContent=text;note.className='notice'+(error?' error':'');};
+  async function post(path,payload){const r=await fetch('/api/v2/order-operations'+path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});if(!r.ok){const d=await r.json();const error=new Error(typeof d.detail==='string'?d.detail:'Не удалось выполнить операцию');error.status=r.status;throw error;}return r;}
+  async function execute(){
+    if(busy)return;
+    if(!pending){const ids=chosen();if(!ids.length){notice('Выберите заказы',true);return;}pending={command_id:uuid(),action:root.querySelector('[data-operation-action]').value,shipment_ids:ids};}
+    sessionStorage.setItem(key,JSON.stringify(pending));busy=true;run.disabled=true;
+    try{
+      if(!pending.ids){const d=await(await post('',pending)).json();pending.ids=d.operation_ids;sessionStorage.setItem(key,JSON.stringify(pending));}
+      await post('/recheck',{ids:pending.ids});
+      for(let i=0;i<40;i++){
+        const rows=await(await post('/status',{ids:pending.ids})).json();const done=rows.filter(r=>r.status==='succeeded').length,errors=rows.filter(r=>['failed','stale','uncertain'].includes(r.status));
+        notice(`Готово: ${done} из ${rows.length}. `+errors.map(r=>r.message).join('. '),errors.length>0);
+        if(rows.every(r=>['succeeded','failed','stale'].includes(r.status))){pending=null;sessionStorage.removeItem(key);return;}
+        if(errors.some(r=>r.status==='uncertain'))break;
+        await new Promise(resolve=>setTimeout(resolve,1500));
+      }
+      notice('Проверка продолжается. Нажмите «Проверить результат» позже.');
+    }catch(e){if(!pending.ids&&[400,403,404,409,422].includes(e.status)){pending=null;sessionStorage.removeItem(key);notice(e.message,true);}else notice(e.message+'. Для проверки используйте ту же кнопку.',true);}finally{busy=false;run.disabled=false;run.textContent=pending?'Проверить результат':'Выполнить для выбранных';}
+  }
+  run.addEventListener('click',execute);if(pending){run.textContent='Проверить результат';notice('Сохранена незавершённая операция. Проверьте результат.');}
+  root.querySelector('[data-operation-pdf]').addEventListener('click',async event=>{
+    const ids=chosen();if(!ids.length){notice('Выберите заказы',true);return;}const button=event.currentTarget;button.disabled=true;
+    try{const r=await post('/labels.pdf',{ids}),url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download='order-labels.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}catch(e){notice(e.message,true);}finally{button.disabled=false;}
+  });
+})();

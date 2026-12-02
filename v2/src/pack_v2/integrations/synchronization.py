@@ -124,8 +124,12 @@ class AccountSync:
                 )
             return result
 
-    def request_sync(self, actor: Principal, account_id: UUID | None = None) -> list[UUID]:
-        if actor.role not in {"owner", "admin"}:
+    def request_sync(
+        self, actor: Principal, account_id: UUID | None = None, *, section_access=False
+    ) -> list[UUID]:
+        if section_access:
+            actor.require(self.section)
+        elif actor.role not in {"owner", "admin"}:
             raise Forbidden("Обновление данных доступно администратору и владельцу")
         sources = [account_id] if account_id else [s.account_id for s in self.connections.sync_accounts()]
         result = []

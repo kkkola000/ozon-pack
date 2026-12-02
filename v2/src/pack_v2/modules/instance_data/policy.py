@@ -9,8 +9,8 @@ from pack_v2.integrations.public import ReadError
 from pack_v2.modules.marking.public import Marking
 from pack_v2.shared.errors import Conflict
 
-POLICY_VERSION = 2
-SUPPORTED = {"cis", "gtd"}
+POLICY_VERSION = 3
+SUPPORTED = {"cis", "gtd", "rnpt", "weight", "imei"}
 PASSED = {"passed", "success"}
 
 
@@ -57,6 +57,7 @@ def requirements(manifest, snapshot):
             unknown.append("cis")
         if not gtd_positive and product.get("is_gtd_needed") is None:
             unknown.append("gtd")
+        extra = set(required & (SUPPORTED - {"cis", "gtd"}))
         other = set(required - SUPPORTED - {"uin"})
         for flag, field in (
             ("is_rnpt_needed", "rnpt"),
@@ -64,7 +65,7 @@ def requirements(manifest, snapshot):
             ("has_imei", "imei"),
         ):
             if product.get(flag):
-                other.add(field)
+                extra.add(field)
         missing_other = []
         for field in other:
             for unit in product["exemplars"]:
@@ -86,6 +87,9 @@ def requirements(manifest, snapshot):
             else "not_applicable",
             "cis": cis_positive,
             "gtd": gtd_positive,
+            "extra": sorted(extra),
+            "weight_min": product.get("weight_min"),
+            "weight_max": product.get("weight_max"),
             "unknown": unknown,
             "unsupported_missing": sorted(set(missing_other)),
             "policy_version": POLICY_VERSION,
@@ -118,6 +122,8 @@ def compatible(fresh, baseline, old_requirements, new_requirements):
             return False
         if any(req[field] and not previous[field] for field in ("cis", "gtd")):
             return False
+        if not set(req.get("extra", ())) <= set(previous.get("extra", ())):
+            return False
     return True
 
 
@@ -134,6 +140,15 @@ def to_request(context, details, marks):
             unit["exemplar_id"] = int(unit["exemplar_id"])
             detail = units[(key, str(original["exemplar_id"]))]
             value = detail.values
+            for field in ("rnpt", "weight"):
+                if field in value:
+                    unit[field] = value[field]
+                    if field == "rnpt":
+                        unit["is_rnpt_absent"] = False
+            if "imei" in value:
+                unit["marks"] = [m for m in unit.get("marks", []) if m["mark_type"] != "imei"] + [
+                    {"mark_type": "imei", "mark": value["imei"]}
+                ]
             if "gtd" in value:
                 unit["is_gtd_absent"] = value["gtd"] is None
                 if value["gtd"] is None:
@@ -283,7 +298,7 @@ def checked_status(data, payload, req, unit_ids):
                 errors.setdefault(uid, []).append(name)
             if (omitted and fields["gtd"]) or want.get(name) and not want.get("is_" + name + "_absent"):
                 ready &= passed
-                if name == "gtd":
+                if name == "gtd" or name in fields.get("extra", ()):
                     proof[name] = "accepted" if passed else "rejected" if matches and bad else "pending"
         for mark in want.get("marks", []):
             found = next((m for m in got.get("marks", []) if _mark_key(m) == _mark_key(mark)), {})
@@ -296,6 +311,8 @@ def checked_status(data, payload, req, unit_ids):
             ready &= passed
             if mark["mark_type"] == "mandatory_mark":
                 proof["cis"] = "accepted" if passed else "rejected" if bad else "pending"
+            elif mark["mark_type"] == "imei":
+                proof["imei"] = "accepted" if passed else "rejected" if bad else "pending"
         if fields["cis"] and not any(m["mark_type"] == "mandatory_mark" for m in want.get("marks", [])):
             ready = False
     available = data.get("status") in ("ship_available", "update_available", "update_not_available")

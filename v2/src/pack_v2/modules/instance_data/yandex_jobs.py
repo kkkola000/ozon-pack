@@ -1,5 +1,6 @@
 """Yandex FBS strategy: one durable boxes write followed by exact readback and CIS checks."""
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 from pack_v2.infrastructure.models import AuditEvent
@@ -57,9 +58,55 @@ def submit(jobs, job, saved):
             jobs.reject(job, errors, results, yp.message(results))
             return
         if started:
+            acknowledged = jobs.write(job, lambda tx, row, batch, *_: bool(batch.set_acknowledged_at))
+            if (
+                acknowledged
+                and consistent
+                and fresh.posting["yandex"]["substatus"] == "STARTED"
+                and rescan_allowed(results)
+            ):
+
+                def retryable(tx, row, batch, *_):
+                    from pack_v2.infrastructure.jobs import Queue
+
+                    batch.status, batch.finished_at = "retryable", datetime.now(UTC)
+                    batch.field_results = results
+                    batch.error = yp.message(results)
+                    Queue.finish_in(tx, job)
+
+                jobs.write(job, retryable)
+                return
             _pending(jobs, job, results)
             return
         if fresh.posting["yandex"]["substatus"] != "STARTED":
+            allowed, local_results = yp.local_completion(fresh, payload, req, unit_ids, status)
+            if allowed:
+
+                def local_only(tx, row, batch, *_):
+                    from pack_v2.infrastructure.jobs import Queue
+
+                    batch.status, batch.finished_at, batch.error = (
+                        "not_recorded",
+                        datetime.now(UTC),
+                        yp.LOCAL_MESSAGE,
+                    )
+                    batch.field_results = local_results
+                    if jobs.s.documents:
+                        jobs.s.documents.request(tx, source, row.shipment_id)
+                    tx.add(
+                        AuditEvent(
+                            kind="yandex_instance_data_not_written",
+                            subject_id=batch.id,
+                            details={
+                                "shipment_id": str(row.shipment_id),
+                                "message": "Не записан ЧЗ на маркете",
+                            },
+                        )
+                    )
+                    Queue.finish_in(tx, job)
+
+                jobs.write(job, local_only)
+                return
             message = (
                 "Честный знак нужно передавать в статусе заказа «Ожидает сборки». "
                 "Заказ уже ожидает отгрузки; данные сохранены только в панели"
@@ -90,6 +137,15 @@ def submit(jobs, job, saved):
         # existing uncertain batch never repeats this mutation, even after restart.
         jobs._send(job, client, "set", payload)
     _pending(jobs, job, {})
+
+
+def rescan_allowed(results):
+    states = [v.get("cis_status") for v in results.values() if "cis" in v]
+    return (
+        bool(states)
+        and all(s in (None, "OK", "FAILED", "NOT_ON_VALIDATION") for s in states)
+        and any(s != "OK" for s in states)
+    )
 
 
 def _pending(jobs, job, results):

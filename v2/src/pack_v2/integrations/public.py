@@ -316,6 +316,41 @@ class Connections:
             name = "Business ID" if marketplace == "yandex" else "Client-Id"
             raise Conflict(f"Кабинет с этим {name} уже добавлен. Найдите его в списке кабинетов") from exc
 
+    def import_legacy_account(self, tx, actor, row):
+        _manager(actor)
+        market = row["marketplace"]
+        if market not in ("ozon", "yandex", "avito"):
+            raise DomainError("Не поддерживается площадка старого кабинета")
+        client_id = _client_id(row["client_id"], market)
+        key = _key(SecretStr(row["api_key"]))
+        fingerprint = hashlib.sha256(
+            (market + "\0" + (client_id if market == "avito" else client_id.lstrip("0"))).encode("ascii")
+        ).hexdigest()
+        if tx.scalar(
+            select(MarketplaceAccount.id).where(
+                MarketplaceAccount.marketplace == market,
+                MarketplaceAccount.identity_fingerprint == fingerprint,
+            )
+        ):
+            raise Conflict("Кабинет старой панели уже существует в v2. Используйте чистую базу для переноса")
+        saved = MarketplaceAccount(
+            marketplace=market,
+            title=_title(row["title"]),
+            active=bool(row["active"]),
+            identity_fingerprint=fingerprint,
+            credential_revision=1,
+        )
+        tx.add(saved)
+        tx.flush()
+        store.save_secret(
+            tx,
+            saved.id,
+            "business_id" if market == "yandex" else "client_id",
+            self.box.seal(client_id.encode("ascii")),
+        )
+        store.save_secret(tx, saved.id, "api_key", self.box.seal(key))
+        return saved.id
+
     def update(
         self,
         actor: Principal,

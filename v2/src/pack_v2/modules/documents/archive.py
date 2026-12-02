@@ -192,6 +192,7 @@ class StickerArchive:
                         "generation": row.generation,
                         "shipment_id": str(row.shipment_id),
                         "size": row.size,
+                        "native_format": row.native_format,
                         "account_id": row.account_id,
                         "received_at": row.received_at or row.created_at,
                         "snapshot": snapshot,
@@ -249,6 +250,34 @@ class StickerArchive:
             return self.documents.content(
                 row
             ), f"{self.connections.account_label(tx, row.account_id).marketplace}-{number or row.id}.pdf"
+
+    def zip(self, actor, selected):
+        self._authorize(actor)
+        if not 1 <= len(selected) <= 100 or len({item[0] for item in selected}) != len(selected):
+            raise DomainError("Выберите от одного до ста разных стикеров")
+        from pack_v2.shared.archives import zip_files
+
+        def entries():
+            for label_id, generation in selected:
+                data, filename = self.file(actor, label_id, generation)
+                yield str(label_id) + "/" + filename, data
+
+        return zip_files(entries())
+
+    def retry(self, actor, label_id, generation):
+        self._authorize(actor)
+        with self.db.transaction() as tx:
+            row = self._label(tx, label_id)
+            label = self.connections.account_label(tx, row.account_id)
+            source = self.connections.source_at_revision(tx, row.account_id, label.credential_revision)
+            self.connections.lock_source(tx, source)
+            self.orders.packing_lock(tx, row.shipment_id)
+            row = self._label(tx, label_id, lock=True)
+            if row.generation != generation:
+                raise Conflict("Стикер изменился. Обновите список")
+            self.documents.request(tx, source, row.shipment_id, retry=True)
+            tx.add(AuditEvent(kind="sticker_archive_retry", actor_id=actor.id, subject_id=label_id))
+        return {"message": "Загрузка стикера запрошена. Обновите список после получения файла"}
 
     def release(self, actor, label_id, assignment_id, revision):
         self._authorize(actor)

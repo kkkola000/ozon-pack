@@ -153,6 +153,17 @@
           form.append(make('span', `small ${unit.gtd_status === 'accepted' ? 'access-ok' : unit.gtd_status === 'rejected' ? 'access-error' : 'muted'}`, label));
           description.append(form);
         }
+
+        for (const unit of extra?.units || []) for (const entry of unit.extra || []) {
+          const form=make('form','assembly-gtd'), field=make('input');
+          const title={rnpt:'Указать РНПТ',weight:'Вес, г',imei:'Указать IMEI'}[entry.field];
+          field.type=entry.field==='weight'?'number':'text';field.value=entry.value;field.placeholder=title;field.setAttribute('aria-label',title);field.autocomplete='off';field.maxLength=100;
+          field.disabled=!unit.scanned||paused||session.status!=='scanning'||['prepared','checking','uncertain'].includes(session.data?.status);
+          const save=make('button','btn small','Сохранить');save.type='submit';save.disabled=field.disabled;
+          form.append(field,save,make('span','small muted',entry.status==='accepted'?'Принято площадкой':entry.status==='rejected'?'Площадка отклонила значение':''));
+          form.addEventListener('submit',event=>{event.preventDefault();if(!busy&&!paused){queue.push({action:'extra',code:{unit_id:unit.id,field:entry.field,value:field.value}});drain();}});
+          description.append(form);
+        }
         const amount = make('div', 'assembly-amount'); amount.append(make('b', '', `${complete ? '✓ ' : ''}${item.scanned} / ${item.need}`), make('span', 'small muted', complete ? 'проверено' : 'шт')); card.append(amount);
         (item._zone || container).append(card);
       }
@@ -182,15 +193,17 @@
     const verify = root.querySelector('[data-assembly-action=complete], [data-assembly-action=verify]');
     verify.dataset.assemblyAction = session.shipping_supported === false ? 'verify' : 'complete';
     verify.textContent = session.shipping_supported === false ? 'Проверить товары' : 'Завершить сборку';
-    verify.hidden = !['scanning', ...(session.shipping_supported === false ? [] : ['verified'])].includes(session.status);
+    verify.hidden = Boolean(session.readiness?.children?.length) || !['scanning', ...(session.shipping_supported === false ? [] : ['verified'])].includes(session.status);
     verify.disabled = busy || paused || Boolean(layoutDraft) || queue.length > 0 || session.need === 0 || session.scanned !== session.need || session.data?.can_verify === false;
     root.querySelector('[data-assembly-action=check_data]').hidden = !['uncertain', 'rejected'].includes(session.data?.status);
     root.querySelector('[data-assembly-action=cancel]').disabled = busy || paused || queue.length > 0;
     root.querySelector('[data-assembly-action=check_ready]').hidden = !session.readiness?.can_recheck;
-    find('assembly-queue').hidden = !['ready', 'cancelled', ...(session.shipping_supported === false ? ['verified'] : [])].includes(session.status) && !['uncertain', 'rejected', 'stale'].includes(session.readiness?.status);
+    find('assembly-queue').hidden = !['ready', 'cancelled', ...(session.shipping_supported === false || session.readiness?.children?.length ? ['verified'] : [])].includes(session.status) && !['uncertain', 'rejected', 'stale'].includes(session.readiness?.status);
     if (!paused) {
       if (session.status === 'opening') notice(session.refresh_status === 'retrying' ? 'Площадка временно недоступна. Повторяем проверку…' : 'Получаем актуальный состав и состояние отправления…');
-      else if (session.status === 'ready' || session.readiness?.status === 'accepted') notice(`${session.market_title} подтвердил готовность отправления к отгрузке.`);
+      else if (session.data?.can_complete_sticker) notice(session.data.message);
+      else if (session.status === 'ready') notice('Сборка завершена.');
+      else if (session.readiness?.status === 'accepted') notice(session.message || 'Наклейте и отсканируйте стикер отправления');
       else if (session.readiness?.message) notice(session.readiness.message, ['rejected', 'stale'].includes(session.readiness.status));
       else if (session.status === 'verified') notice(session.shipping_supported === false ? 'Товары и дополнительные данные проверены. Готовность и ярлыки Яндекс Маркета будут подключены следующим этапом.' : `Товары проверены. Завершите сборку для подтверждения готовности ${session.market_title}.`);
       else if (lastIssue) notice(lastIssue, true);
@@ -218,6 +231,7 @@
       print.type = 'button'; print.dataset.labelPrintAll = ''; print.disabled = !ready.length || manualPrintBusy; buttons.append(print);
       const download = make('button', 'btn', labels.length > 1 ? 'Скачать стикеры' : 'Скачать стикер');
       download.type = 'button'; download.dataset.labelDownloadAll = ''; download.disabled = !ready.length; buttons.append(download);
+      if(labels.length>1&&ready.length===labels.length){const zip=make('a','btn','Скачать ZIP');zip.href='/api/v2/assembly/'+session.id+'/labels.zip';buttons.append(zip);}
     }
     if (labels.some(l => l.status === 'failed')) {
       const retry = make('button', 'btn', 'Повторить загрузку'); retry.type = 'button'; retry.dataset.assemblyAction = 'retry_label';
@@ -270,6 +284,10 @@
     if (previous?.id !== next?.id || previous?.status !== next?.status) root.dispatchEvent(new Event('assembly-board-change'));
     render();
     window.PackPrinting?.sync(session, printNotice);
+    if (session?.status === 'scanning' && session.need > 0 && session.scanned === session.need && session.data?.can_verify && !session.readiness && !layoutDraft && !hasUnsavedGtd() && !queue.some(task => task.action === 'prepare')) {
+      queue.push({ action: 'prepare' });
+      drain();
+    }
   }
   function printNotice(text, state) {
     let note = root.querySelector('[data-print-status]');
@@ -286,7 +304,7 @@
     const metadata = { ...request, payload: { ...request.payload } };
     metadata.needsCode = Object.hasOwn(metadata.payload, 'code');
     delete metadata.payload.code;
-    metadata.needsGtd = request.action === 'gtd' && !request.payload.absent;
+    metadata.needsGtd = (request.action === 'gtd' && !request.payload.absent) || request.action === 'extra';
     delete metadata.payload.value;
     try { sessionStorage.setItem(storageKey, JSON.stringify(metadata)); } catch (_) { /* Retry still uses the in-memory command. */ }
   }
@@ -323,6 +341,7 @@
     }
     Object.assign(payload, { lease_token: session.lease_token, revision: session.revision });
     if (action === 'gtd') { payload.unit_id = target; payload.value = code.value; if (code.absent) payload.absent = true; }
+    else if (action === 'extra') Object.assign(payload,code);
     else if (action === 'layout') payload.groups = code;
     else if (code !== undefined) payload.code = code;
     return { action, url: `/api/v2/assembly/${session.id}/${action}`, payload };

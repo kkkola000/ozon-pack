@@ -1,8 +1,9 @@
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Request
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from pack_v2.web.deps import check_csrf, current
@@ -45,6 +46,12 @@ class Gtd(SessionCommand):
         if bool(self.value.strip()) == self.absent:
             raise ValueError("Выберите «Не указывать» либо укажите номер ГТД")
         return self
+
+
+class Extra(SessionCommand):
+    unit_id: UUID
+    field: Literal["rnpt", "weight", "imei"]
+    value: str = Field(max_length=100)
 
 
 class Layout(SessionCommand):
@@ -155,6 +162,18 @@ def build_router():
     def session(request: Request, session_id: UUID):
         return {"session": request.app.state.assembly.session(_actor(request).user, session_id)}
 
+    @router.get("/api/v2/assembly/{session_id}/labels.zip")
+    def labels_zip(request: Request, session_id: UUID):
+        content = request.app.state.assembly.labels_zip(_actor(request).user, session_id)
+        return Response(
+            content,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": 'attachment; filename="assembly-labels.zip"',
+                "Cache-Control": "no-store",
+            },
+        )
+
     @router.post("/api/v2/assembly/{session_id}/scan")
     def scan(request: Request, session_id: UUID, payload: Scan):
         saved = _actor(request, write=True)
@@ -192,6 +211,15 @@ def build_router():
         saved = _actor(request, write=True)
         return _response(
             request.app.state.assembly.complete(
+                saved.user, payload.command_id, session_id, payload.lease_token, payload.revision
+            )
+        )
+
+    @router.post("/api/v2/assembly/{session_id}/prepare")
+    def prepare(request: Request, session_id: UUID, payload: SessionCommand):
+        saved = _actor(request, write=True)
+        return _response(
+            request.app.state.assembly.prepare(
                 saved.user, payload.command_id, session_id, payload.lease_token, payload.revision
             )
         )
@@ -241,6 +269,22 @@ def build_router():
                 payload.unit_id,
                 payload.value,
                 absent=payload.absent,
+            )
+        )
+
+    @router.post("/api/v2/assembly/{session_id}/extra")
+    def extra(request: Request, session_id: UUID, payload: Extra):
+        saved = _actor(request, write=True)
+        return _response(
+            request.app.state.assembly.extra(
+                saved.user,
+                payload.command_id,
+                session_id,
+                payload.lease_token,
+                payload.revision,
+                payload.unit_id,
+                payload.field,
+                payload.value,
             )
         )
 

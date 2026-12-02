@@ -135,13 +135,14 @@ class SplitExecution:
                     source_revision=child_manifest.assembly_revision,
                     basis=child_manifest.basis,
                     posting_number=observed.source_id,
-                    status="ready",
+                    status="ready" if session.finish_requested else "verified",
+                    finish_requested=session.finish_requested,
                     lease_token=uuid4(),
                     lease_until=datetime.now(UTC),
                     refresh_run_id=run_id,
                     instance_context_id=contexts[child.id],
                     verified_at=datetime.now(UTC),
-                    finished_at=datetime.now(UTC),
+                    finished_at=datetime.now(UTC) if session.finish_requested else None,
                 )
                 tx.add(proof_session)
                 tx.flush()
@@ -177,7 +178,7 @@ class SplitExecution:
                             scan_progress=original_progress[uid],
                         )
                     )
-                if session.status != "cancelled" and self.r.on_complete:
+                if session.status != "cancelled" and session.finish_requested and self.r.on_complete:
                     tx.flush()
                     self.r.on_complete(tx, proof_session)
                 result.append(
@@ -196,7 +197,13 @@ class SplitExecution:
                 result,
             )
             if session.status != "cancelled":
-                session.status, session.finished_at, session.message = "ready", datetime.now(UTC), None
+                session.status = "ready" if session.finish_requested else "verified"
+                session.finished_at = datetime.now(UTC) if session.finish_requested else None
+                session.message = (
+                    None
+                    if session.finish_requested
+                    else "Заказ разделён. Отсканируйте стикер каждого отправления для завершения"
+                )
                 session.revision += 1
             Queue.finish_in(tx, job)
             tx.add(

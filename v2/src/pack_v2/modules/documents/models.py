@@ -21,11 +21,25 @@ from sqlalchemy.orm import Mapped, mapped_column
 from pack_v2.infrastructure.database import Base, Record
 
 
+class DocumentSettings(Base):
+    __tablename__ = "document_settings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ozon_size: Mapped[str] = mapped_column(String(8), default="small", server_default="small")
+    yandex_format: Mapped[str] = mapped_column(String(24), default="A7", server_default="A7")
+    __table_args__ = (
+        CheckConstraint(
+            "id = 1 AND ozon_size IN ('small','big') AND yandex_format IN ('A7','A9','A9_HORIZONTALLY','A4')",
+            name="formats",
+        ),
+    )
+
+
 class ShipmentLabel(Record, Base):
     __tablename__ = "shipment_labels"
     account_id: Mapped[UUID]
     shipment_id: Mapped[UUID]
     size: Mapped[str] = mapped_column(String(8))
+    native_format: Mapped[str | None] = mapped_column(String(24))
     basis: Mapped[str] = mapped_column(String(64))
     credential_revision: Mapped[int] = mapped_column(Integer)
     generation: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
@@ -64,7 +78,7 @@ class ShipmentLabel(Record, Base):
         CheckConstraint(
             "status <> 'ready' OR (encrypted_pdf IS NOT NULL AND received_at IS NOT NULL)", name="ready_file"
         ),
-        CheckConstraint("byte_count IS NULL OR byte_count BETWEEN 1 AND 8388608", name="byte_count"),
+        CheckConstraint("byte_count IS NULL OR byte_count BETWEEN 1 AND 20971520", name="byte_count"),
     )
 
 

@@ -39,15 +39,23 @@ def test_avito_scanner_and_original_label(flow, owner, browser_page):
     scanner.fill(BARCODE)
     scanner.press("Enter")
     expect(page.locator("[data-assembly-count]")).to_have_text("1 из 1")
-    page.get_by_role("button", name="Завершить сборку", exact=True).click()
     expect(page.locator("[data-assembly-message]")).to_contain_text("Авито обрабатывает сборку")
     until(
         flow,
         owner,
         session,
-        lambda s: s["status"] == "ready" and any(label["status"] == "ready" for label in s["labels"]),
+        lambda s: (
+            s["readiness"]
+            and s["readiness"]["status"] == "accepted"
+            and any(label["status"] == "ready" for label in s["labels"])
+        ),
     )
-    expect(page.locator("[data-assembly-message]")).to_contain_text("подтвердил готовность", timeout=12000)
+    expect(page.locator("[data-assembly-message]")).to_contain_text("Наклейте", timeout=12000)
+    scanner.fill(POSTING)
+    scanner.press("Enter")
+    expect(page.locator("[data-assembly-message]")).to_contain_text("обрабатывает сборку")
+    until(flow, owner, session, lambda s: s["status"] == "ready")
+    expect(page.locator("[data-assembly-message]")).to_have_text("Сборка завершена.", timeout=12000)
     page.screenshot(path="/tmp/ozon-pack-v2-avito.png", full_page=True)
     page.goto("http://testserver/reports/stickers")
     expect(page.get_by_text(POSTING, exact=True)).to_be_visible()

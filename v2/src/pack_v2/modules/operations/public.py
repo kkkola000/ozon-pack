@@ -1,0 +1,360 @@
+"""Bulk commands preserve account fences and reconcile every ambiguous write by reads."""
+
+import hashlib
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
+
+from pack_v2.infrastructure.jobs import LeaseLost, Queue, enqueue
+from pack_v2.infrastructure.models import AuditEvent, Job
+from pack_v2.integrations.public import OutcomeUnknown, ReadError, SourceChanged
+from pack_v2.modules.identity.public import Identity
+from pack_v2.shared.errors import Conflict, DomainError, Forbidden, NotFound
+
+from .models import Operation, OperationCommand
+
+
+class Operations:
+    def diagnose(self, actor, market, order, account_id=None):
+        from .diagnostics import diagnose
+
+        return diagnose(self, actor, market, order, account_id)
+
+    def __init__(self, db, connections, orders, instances, assembly, documents):
+        self.db, self.connections, self.orders = db, connections, orders
+        self.instances, self.assembly, self.documents = instances, assembly, documents
+
+    def request(self, actor, command_id, action, shipment_ids):
+        actor.require("orders")
+        if (
+            action not in ("ready", "dispatch", "labels", "reset")
+            or not 1 <= len(shipment_ids) <= 100
+            or len(set(shipment_ids)) != len(shipment_ids)
+        ):
+            raise DomainError("Выберите действие и от одного до ста разных заказов")
+        if action == "reset" and actor.role not in ("owner", "admin"):
+            raise Forbidden("Сброс сборки доступен только администратору")
+        fingerprint = hashlib.sha256(
+            json.dumps([action, sorted(map(str, shipment_ids))]).encode()
+        ).hexdigest()
+        try:
+            with self.db.transaction() as tx:
+                tx.execute(
+                    text("SELECT pg_advisory_xact_lock(:key)"),
+                    {"key": int.from_bytes(actor.id.bytes[:8], "big", signed=True)},
+                )
+                old = tx.get(OperationCommand, (actor.id, command_id))
+                if old:
+                    if old.fingerprint != fingerprint:
+                        raise Conflict("ID команды уже использован для другого действия")
+                    return {"operation_ids": old.operations}
+                ids = []
+                targets = [
+                    (self.orders.packing_ready_manifest(tx, sid).account_id, sid) for sid in shipment_ids
+                ]
+                for account_id, shipment_id in sorted(targets):
+                    label = self.connections.account_label(tx, account_id)
+                    self.connections.source_at_revision(tx, account_id, label.credential_revision)
+                    self.orders.packing_lock(tx, shipment_id)
+                    manifest = self.orders.packing_ready_manifest(tx, shipment_id)
+                    if tx.scalar(
+                        select(Operation.id).where(
+                            Operation.shipment_id == shipment_id,
+                            Operation.status.in_(("queued", "checking", "uncertain")),
+                        )
+                    ):
+                        raise Conflict(
+                            "Заказ уже обрабатывается. Сначала проверьте результат предыдущей операции"
+                        )
+                    row = Operation(
+                        id=uuid4(),
+                        actor_id=actor.id,
+                        account_id=manifest.account_id,
+                        shipment_id=shipment_id,
+                        action=action,
+                        credential_revision=label.credential_revision,
+                        source_revision=manifest.assembly_revision,
+                        basis=manifest.basis,
+                    )
+                    row.job_id = enqueue(
+                        tx,
+                        "orders.operation",
+                        "orders.operation:" + str(row.id),
+                        {"operation_id": str(row.id)},
+                    )
+                    tx.get(Job, row.job_id).max_attempts = 30
+                    tx.add(row)
+                    ids.append(str(row.id))
+                tx.add(
+                    OperationCommand(
+                        actor_id=actor.id, command_id=command_id, fingerprint=fingerprint, operations=ids
+                    )
+                )
+                return {"operation_ids": ids}
+        except IntegrityError:
+            raise Conflict("Один из заказов уже обрабатывается. Обновите список") from None
+
+    def status(self, actor, ids):
+        actor.require("orders")
+        with self.db.transaction() as tx:
+            rows = list(
+                tx.scalars(select(Operation).where(Operation.id.in_(ids), Operation.actor_id == actor.id))
+            )
+            if len(rows) != len(set(ids)):
+                raise NotFound("Операция не найдена")
+            return [
+                {
+                    "id": str(r.id),
+                    "shipment_id": str(r.shipment_id),
+                    "action": r.action,
+                    "status": r.status,
+                    "message": r.error
+                    or ("Готово" if r.status == "succeeded" else "Площадка обрабатывает запрос"),
+                }
+                for r in rows
+            ]
+
+    def recheck(self, actor, ids):
+        actor.require("orders")
+        with self.db.transaction() as tx:
+            rows = list(
+                tx.scalars(
+                    select(Operation)
+                    .where(Operation.id.in_(ids), Operation.actor_id == actor.id)
+                    .order_by(Operation.id)
+                    .with_for_update()
+                )
+            )
+            if len(rows) != len(set(ids)):
+                raise NotFound("Операция не найдена")
+            for row in rows:
+                old = tx.get(Job, row.job_id)
+                if row.status != "uncertain" or old.status in ("pending", "running"):
+                    continue
+                row.job_id = enqueue(
+                    tx,
+                    "orders.operation",
+                    "orders.operation.recheck:" + str(uuid4()),
+                    {"operation_id": str(row.id)},
+                )
+                tx.get(Job, row.job_id).max_attempts = 30
+                row.status = "checking"
+        return {"ok": True}
+
+    def _locked(self, tx, job):
+        Queue.owned(tx, job)
+        row = tx.get(Operation, UUID(job.payload["operation_id"]))
+        if row is None or row.job_id != job.id:
+            raise LeaseLost("Операция устарела")
+        actor = Identity.job_actor(tx, row.actor_id, "orders")
+        if row.action == "reset" and actor.role not in ("owner", "admin"):
+            raise Forbidden("Недостаточно прав для сброса сборки")
+        source = self.connections.source_at_revision(tx, row.account_id, row.credential_revision)
+        self.connections.lock_source(tx, source)
+        self.orders.packing_lock(tx, row.shipment_id)
+        tx.refresh(row, with_for_update=True)
+        manifest = self.orders.packing_ready_manifest(tx, row.shipment_id)
+        if manifest.basis != row.basis or manifest.assembly_revision != row.source_revision:
+            raise SourceChanged("Состав заказа изменился. Повторите сверку")
+        return row, actor, source, manifest
+
+    def write(self, job, callback):
+        with self.db.transaction() as tx:
+            return callback(tx, *self._locked(tx, job))
+
+    def perform(self, job):
+        try:
+            self.run(job)
+        except LeaseLost:
+            return
+        except OutcomeUnknown:
+            self.finish(job, "Площадка обрабатывает запрос. Проверяем результат", retry=True)
+        except ReadError as error:
+            self.finish(job, str(error), retry=error.retryable)
+        except SourceChanged as error:
+            self.finish(job, str(error), stale=True)
+        except DomainError as error:
+            self.finish(job, str(error))
+        except Exception as error:
+            logging.error("order operation stopped; job=%s; type=%s", job.id, type(error).__name__)
+            self.finish(job, "Операция прервана. Проверьте результат", retry=True)
+
+    def run(self, job):
+        def begin(tx, row, actor, source, manifest):
+            if row.status == "succeeded":
+                Queue.finish_in(tx, job)
+                return None
+            self.assembly.guard_return(tx, manifest.order_id)
+            self.instances.guard_marking_release(tx, row.shipment_id)
+            if self.assembly.readiness:
+                self.assembly.readiness.guard_marking_release(tx, row.shipment_id)
+            if row.action == "reset":
+                self.assembly.reset_local(tx, actor, row.shipment_id)
+                self._success(tx, job, row)
+                return None
+            if row.action == "labels":
+                self.documents.request(tx, source, row.shipment_id, retry=True)
+                self._success(tx, job, row)
+                return None
+            row.status = "checking"
+            return row.action, bool(row.started_at), source, manifest
+
+        saved = self.write(job, begin)
+        if saved is None:
+            return
+        action, started, source, manifest = saved
+        if action == "dispatch" and source.marketplace != "avito":
+            raise Conflict("Передача в доставку из этого раздела доступна только для Авито")
+        with self.connections.reader_for_sync(source) as reader:
+            observed = reader.get_shipment(manifest.posting_number)
+        if observed is None or observed.source != source or observed.source_id != manifest.posting_number:
+            raise SourceChanged("Площадка не подтвердила заказ")
+        expected = {i.source_line_id: i.quantity for i in manifest.items}
+        if {i.source_line_id: i.quantity for i in observed.items} != expected:
+            raise SourceChanged("Состав заказа на площадке изменился")
+        identities = {i.source_line_id: set(i.references) for i in manifest.items}
+        if any(
+            not identities[i.source_line_id].issubset({(r.kind, r.value) for r in i.product_references})
+            for i in observed.items
+        ):
+            raise SourceChanged("Идентификаторы товаров на площадке изменились")
+        reached = (
+            observed.state
+            in (
+                ("in_delivery", "delivered")
+                if action == "dispatch"
+                else ("awaiting_dispatch", "in_delivery", "delivered")
+            )
+            and not observed.transition_failed
+        )
+        if reached:
+
+            def accept(tx, row, actor, source, *_):
+                self.orders.packing_observe(tx, source, observed)
+                if observed.state == "awaiting_dispatch":
+                    self.documents.request(tx, source, row.shipment_id, retry=True)
+                self._success(tx, job, row)
+
+            self.write(job, accept)
+            return
+        if started and source.marketplace == "ozon" and observed.transition_failed:
+
+            def retry_failed(tx, row, *_):
+                if row.send_count >= 3:
+                    return False
+                row.started_at = None
+                return True
+
+            if self.write(job, retry_failed):
+                self.finish(job, "Ozon сообщил ship_failed. Повторяем сборку после проверки", retry=True)
+                return
+            self.finish(
+                job,
+                "Ozon не собрал заказ после трёх попыток. Проверьте данные заказа перед новой командой",
+                definite=True,
+            )
+            return
+        if observed.state == "cancelled":
+            raise SourceChanged("Заказ отменён на площадке")
+        if started:
+            self.finish(job, "Ожидаем подтверждения операции площадкой", retry=True)
+            return
+        if observed.state != ("awaiting_dispatch" if action == "dispatch" else "awaiting_assembly") and not (
+            source.marketplace == "ozon" and action == "ready" and observed.transition_failed
+        ):
+            raise Conflict("Статус заказа не допускает выбранное действие")
+        with self.connections.instance_client(source) as client:
+            fresh = self.instances.bulk_preflight(client, manifest)
+        if source.marketplace == "ozon":
+            payload = {
+                "posting_number": manifest.posting_number,
+                "packages": [
+                    {
+                        "products": [
+                            {"product_id": int(p["product_id"]), "quantity": p["quantity"]}
+                            for p in fresh.products
+                        ]
+                    }
+                ],
+            }
+        elif source.marketplace == "yandex":
+            native = fresh.posting["yandex"]
+            payload = {
+                "posting_number": manifest.posting_number,
+                "campaign_id": native["campaign_id"],
+                "layout_digest": native["layout_digest"],
+                "data_digest": native["data_digest"],
+            }
+        else:
+            payload = {
+                "posting_number": manifest.posting_number,
+                "internal_id": fresh.posting["avito"]["internal_id"],
+                "products": fresh.posting["products"],
+            }
+        with self.connections.shipping_client(source) as client:
+            if source.marketplace == "avito":
+                client.prepare_dispatch(payload) if action == "dispatch" else client.prepare(payload)
+
+            def intent(tx, row, *_):
+                if row.started_at:
+                    raise Conflict("Повторная отправка операции запрещена")
+                row.started_at = datetime.now(UTC)
+                row.send_count += 1
+                tx.add(
+                    AuditEvent(
+                        kind="order_operation_started",
+                        actor_id=row.actor_id,
+                        subject_id=row.id,
+                        details={"shipment_id": str(row.shipment_id), "action": row.action},
+                    )
+                )
+
+            self.write(job, intent)
+            try:
+                client.dispatch(payload) if action == "dispatch" else client.ship(payload)
+            except ReadError as error:
+                if error.status is not None and 400 <= error.status < 500:
+                    self.write(job, lambda tx, row, *_: setattr(row, "started_at", None))
+                raise
+        self.finish(job, "Ожидаем подтверждения операции площадкой", retry=True)
+
+    @staticmethod
+    def _success(tx, job, row):
+        row.status, row.finished_at, row.error = "succeeded", datetime.now(UTC), None
+        Queue.finish_in(tx, job)
+        tx.add(
+            AuditEvent(
+                kind="order_operation_completed",
+                actor_id=row.actor_id,
+                subject_id=row.id,
+                details={"shipment_id": str(row.shipment_id), "action": row.action},
+            )
+        )
+
+    def finish(self, job, message, *, retry=False, stale=False, definite=False):
+        try:
+            with self.db.transaction() as tx:
+                Queue.owned(tx, job)
+                row = tx.get(Operation, UUID(job.payload["operation_id"]), with_for_update=True)
+                state = Queue.finish_in(
+                    tx, job, retry=retry, failed=True, retry_at=datetime.now(UTC) + timedelta(seconds=10)
+                )
+                row.error = message
+                row.status = (
+                    "stale"
+                    if stale
+                    else "checking"
+                    if state == "pending"
+                    else "uncertain"
+                    if row.started_at and not definite
+                    else "failed"
+                )
+        except LeaseLost:
+            return
+
+
+__all__ = ["Operations"]

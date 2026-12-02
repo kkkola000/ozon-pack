@@ -228,6 +228,16 @@ def test_duplicate_checkbox_and_single_shared_printer_without_changing_market_pr
     assert len(ready_pipeline[2].instance_calls) == before
 
 
+def test_disabling_label_autoprint_keeps_cis_duplicate_setting_independent(
+    printing, ready_pipeline, owner, db
+):
+    view = saved_mark(ready_pipeline, owner, db)
+    setup = printing.settings(owner)
+    printing.save(owner, setup["revision"], False, True, setup["profiles"], automatic_printing=False)
+    jobs = printing.plan(owner, UUID(view["id"]))["jobs"]
+    assert jobs and all(j["kind"] == "marking:duplicate" for j in jobs)
+
+
 def test_uncertain_dispatch_is_not_repeated_and_manual_reprint_is_a_new_intention(
     printing, ready_pipeline, owner, db
 ):

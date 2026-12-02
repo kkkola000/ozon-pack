@@ -252,14 +252,18 @@ def candidates(
     )
 
 
-def plan_units(tx, manifest):
-    if not manifest.eligible or not manifest.items:
+def plan_units(tx, manifest, *, historical=False):
+    if not historical and not manifest.eligible or not manifest.items:
         raise Conflict("Отправление сейчас недоступно для сборки")
-    if any(i.offer_id is None or not i.codes and i.recipe.get("kind") != "set" for i in manifest.items):
+    if not historical and any(
+        i.offer_id is None or not i.codes and i.recipe.get("kind") != "set" for i in manifest.items
+    ):
         raise Conflict("Для товара не найдены штрихкоды. Обновите каталог и сопоставление")
-    if any(i.has_components and i.recipe.get("kind") not in ("set", "kit") for i in manifest.items):
+    if not historical and any(
+        i.has_components and i.recipe.get("kind") not in ("set", "kit") for i in manifest.items
+    ):
         raise Conflict("У товара задан состав. Требуется сборка комплекта")
-    if any(
+    if not historical and any(
         i.recipe.get("kind") in ("set", "kit")
         and (not i.recipe.get("components") or any(not p["codes"] for p in i.recipe["components"]))
         for i in manifest.items

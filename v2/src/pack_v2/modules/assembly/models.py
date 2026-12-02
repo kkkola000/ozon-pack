@@ -39,6 +39,8 @@ class AssemblySession(Record, Base):
     instance_context_id: Mapped[UUID | None]
     last_unit_id: Mapped[UUID | None]
     initial_code: Mapped[bytes | None] = mapped_column(LargeBinary)
+    finish_requested: Mapped[bool] = mapped_column(default=True, server_default="true")
+    sticker_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     message: Mapped[str | None] = mapped_column(String(500))

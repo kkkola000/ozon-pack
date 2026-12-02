@@ -150,7 +150,7 @@ def test_cis_states_are_not_http_success(pipeline, owner, status):
     )
     assert view["data"]["can_verify"] == (status == "OK")
     assert unit(view)["cis_status"] == (
-        "accepted" if status == "OK" else "rejected" if status in ("FAILED", "INVALID") else "saved"
+        "accepted" if status == "OK" else "rejected" if status == "INVALID" else "saved"
     )
 
 

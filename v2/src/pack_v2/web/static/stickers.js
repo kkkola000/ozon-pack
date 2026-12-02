@@ -36,7 +36,7 @@
       const check = make('td'), status = checks[mark.check] || checks.unknown;
       check.append(make('span',`badge ${status[1]}`,status[0]));
       const actions = make('td','stickers-actions');
-      if (mark.binding === 'bound' && mark.check !== 'rejected') {
+      if (mark.code) {
         const print = make('button','btn small','Печать'); print.type = 'button'; print.disabled = busy;
         print.addEventListener('click', () => printMarks([mark])); actions.append(print);
       }
@@ -48,7 +48,7 @@
     }
     if (!data.marks.length) { const row = make('tr'), cell = make('td','muted','Коды не найдены'); cell.colSpan = 5; row.append(cell); rows.append(row); }
     const all = dialog.querySelector('[data-marking-print-all]'); all.replaceChildren();
-    const printable = data.marks.filter(m => m.binding === 'bound' && m.check !== 'rejected');
+    const printable = data.marks.filter(m => m.code);
     if (printable.length > 1) { const print = make('button','btn small','Печать всех кодов «Честный знак»'); print.type = 'button'; print.addEventListener('click',() => printMarks(printable)); all.append(print); }
     const archiveRow = archive.querySelector(`[data-sticker-row="${labelId}"]`);
     const note = archiveRow?.querySelector('[data-marking-bound]');
@@ -85,7 +85,23 @@
     } catch (_) { if (version === requestVersion && dialog.open) showError('Ответ не получен. Откройте список заново, чтобы проверить привязку.'); }
     finally { busy = false; rows.querySelectorAll('button').forEach(button => { button.disabled = false; }); }
   }
-  archive.addEventListener('click', event => {
+  archive.addEventListener('click', async event => {
+    const retry = event.target.closest('[data-sticker-retry]');
+    if (retry && !retry.disabled) {
+      retry.disabled = true;
+      const notice = archive.querySelector('[data-stickers-notice]');
+      try {
+        const response = await fetch(`/api/v2/stickers/${retry.dataset.stickerRetry}/retry`, {
+          method:'POST', signal:AbortSignal.timeout(20000),
+          headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+          body:JSON.stringify({generation:Number(retry.dataset.generation)}),
+        });
+        const data = await response.json();
+        printReport(notice,response.ok ? data.message : data.detail || 'Не удалось получить стикер',response.ok ? '' : 'error');
+      } catch (_) { printReport(notice,'Нет связи. Обновите список, чтобы проверить результат.','error'); }
+      finally { retry.disabled = false; }
+      return;
+    }
     const print = event.target.closest('[data-sticker-print]');
     if (print && !print.disabled) {
       print.disabled = true;
@@ -119,4 +135,18 @@
     } catch (_) { notice.hidden = false; notice.textContent = 'Не удалось загрузить список. Повторите попытку или нажмите «Найти» заново.'; }
     finally { more.removeAttribute('aria-disabled'); more.textContent = 'Ещё'; }
   });
+})();
+
+(() => {
+ const button=document.querySelector('[data-stickers-zip]'); if(!button)return;
+ button.addEventListener('click',async()=>{
+ const labels=[...document.querySelectorAll('[data-sticker-select]:checked')].map(n=>({id:n.dataset.stickerSelect,generation:Number(n.dataset.generation)}));
+ const notice=document.querySelector('[data-stickers-notice]');
+ if(!labels.length){notice.hidden=false;notice.textContent='Выберите стикеры';return;}
+ button.disabled=true;
+ try { const r=await fetch('/api/v2/stickers/zip',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},body:JSON.stringify({labels})});
+ if(!r.ok){const d=await r.json();throw new Error(d.detail||'Не удалось скачать архив');}
+ const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download='stickers.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+ }catch(e){notice.hidden=false;notice.textContent=e.message;}finally{button.disabled=false;}
+ });
 })();

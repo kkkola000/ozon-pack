@@ -576,7 +576,7 @@ def test_web_api_authorization_csrf_and_database_only_reads(setup_orders, owner,
     assert client.get("/api/v2/orders/sync").status_code == 200
     assert client.get("/products").status_code == 403
     csrf = client.get("/api/v2/me").json()["csrf"]
-    assert client.post("/api/v2/orders/sync", json={}, headers={"x-csrf-token": csrf}).status_code == 403
+    assert client.post("/api/v2/orders/sync", json={}, headers={"x-csrf-token": csrf}).status_code == 202
 
 
 def test_ship_failed_not_ready_and_missing_substatus_does_not_clear_known_failure(setup_orders, owner, db):

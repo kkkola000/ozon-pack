@@ -1,4 +1,6 @@
+import json
 import shutil
+from uuid import uuid4
 
 import pytest
 from conftest import PASSWORD, login
@@ -6,6 +8,7 @@ from playwright.sync_api import expect, sync_playwright
 from test_instance_data import pipeline as pipeline
 from test_operations import operations as operations
 from test_operations import sync_returns
+from test_orders import execute
 from test_readiness import ready_pipeline as ready_pipeline
 
 
@@ -51,6 +54,43 @@ def test_staff_ui_creates_and_updates_without_losing_sections(page, client):
     dialog.get_by_role("button", name="Сохранить", exact=True).click()
     expect(browser.get_by_role("row").filter(has_text="browser-operator")).to_contain_text("Отключён")
     browser.screenshot(path="/tmp/ozon-pack-v2-staff.png", full_page=True)
+
+
+def test_bulk_ui_recovers_refusal_and_preserves_command_after_network_loss(page, operations, owner):
+    browser, _ = page
+    assembly, _, _, account = operations[2]
+    execute(assembly.orders, owner, account, assembly.db)
+    attempts = []
+    operation_id = str(uuid4())
+
+    def intercept(route):
+        if route.request.url.endswith("/status"):
+            route.fulfill(json=[{"status": "succeeded", "id": operation_id}])
+        elif route.request.url.endswith("/recheck"):
+            route.fulfill(json={"ok": True})
+        else:
+            attempts.append(json.loads(route.request.post_data))
+            if len(attempts) == 1:
+                route.fulfill(status=409, json={"detail": "Заказ уже обрабатывается"})
+            elif len(attempts) == 2:
+                route.abort()
+            else:
+                route.fulfill(json={"operation_ids": [operation_id]})
+
+    browser.route("**/api/v2/order-operations**", intercept)
+    browser.goto("http://testserver/orders")
+    browser.locator("[data-operation-shipment]").first.check()
+    run = browser.locator("[data-operation-run]")
+    run.click()
+    expect(browser.locator("[data-operation-notice]")).to_have_text("Заказ уже обрабатывается")
+    expect(run).to_have_text("Выполнить для выбранных")
+    run.click()
+    expect(run).to_have_text("Проверить результат")
+    run.click()
+    expect(browser.locator("[data-operation-notice]")).to_contain_text("Готово: 1 из 1")
+    expect(run).to_have_text("Выполнить для выбранных")
+    assert attempts[0]["command_id"] != attempts[1]["command_id"]
+    assert attempts[1]["command_id"] == attempts[2]["command_id"]
 
 
 def test_received_return_scan_confirmation_report_and_print(operations, owner, page):

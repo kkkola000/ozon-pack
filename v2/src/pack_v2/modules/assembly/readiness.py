@@ -111,7 +111,9 @@ class Readiness:
         }
 
     def request(self, tx, session, manifest):
-        fingerprint, _ = self.instances.dispatch_evidence(tx, session.instance_context_id, manifest)
+        fingerprint, _ = self.instances.dispatch_evidence(
+            tx, session.instance_context_id, manifest, allow_local=session.sticker_verified_at is not None
+        )
         units = list(
             tx.scalars(
                 select(AssemblyUnit)
@@ -276,7 +278,9 @@ class Readiness:
             or len(units) != sum(i.quantity for i in manifest.items)
         ):
             raise SourceChanged("Не подтверждены сканы всех физических единиц")
-        fingerprint, evidence = self.instances.dispatch_evidence(tx, row.context_id, manifest)
+        fingerprint, evidence = self.instances.dispatch_evidence(
+            tx, row.context_id, manifest, allow_local=session.sticker_verified_at is not None
+        )
         if fingerprint != row.data_fingerprint:
             raise SourceChanged("Данные экземпляров изменились после завершения проверки")
         return row, session, source, manifest, evidence
@@ -284,6 +288,17 @@ class Readiness:
     def write(self, job, callback):
         with self.db.transaction() as tx:
             return callback(tx, *self._locked(tx, job))
+
+    def confirmed(self, tx, session):
+        """Marketplace readiness is not a fact of physical completion."""
+        if session.status == "cancelled":
+            return
+        session.status = "ready" if session.finish_requested else "scanning"
+        session.finished_at = datetime.now(UTC) if session.finish_requested else None
+        session.message = None if session.finish_requested else "Наклейте и отсканируйте стикер отправления"
+        session.revision += 1
+        if session.finish_requested and self.on_complete:
+            self.on_complete(tx, session)
 
     @staticmethod
     def posting_matches(posting, manifest):
@@ -407,11 +422,7 @@ class Readiness:
                 if self.documents:
                     self.documents.request(tx, source, row.shipment_id)
                 row.status, row.finished_at, row.error = "accepted", datetime.now(UTC), None
-                if session.status != "cancelled":
-                    session.status, session.finished_at, session.message = "ready", datetime.now(UTC), None
-                    session.revision += 1
-                    if self.on_complete:
-                        self.on_complete(tx, session)
+                self.confirmed(tx, session)
                 Queue.finish_in(tx, job)
                 tx.add(
                     AuditEvent(

@@ -21,11 +21,7 @@ def run(service, job, source, manifest, evidence, started, cancelled):
             if service.documents:
                 service.documents.request(tx, source, row.shipment_id, retry=True)
             row.status, row.finished_at, row.error = "accepted", datetime.now(UTC), None
-            if session.status != "cancelled":
-                session.status, session.finished_at, session.message = "ready", datetime.now(UTC), None
-                session.revision += 1
-                if service.on_complete:
-                    service.on_complete(tx, session)
+            service.confirmed(tx, session)
             Queue.finish_in(tx, job)
             tx.add(
                 AuditEvent(

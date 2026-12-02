@@ -154,6 +154,19 @@ def build_router():
             printing=True,
         )
 
+    @router.get("/reports/returns/{act_id}/document.pdf")
+    def act_pdf(request: Request, act_id: UUID):
+        saved = current(request)
+        content = request.app.state.returns.act_pdf(saved.user, act_id, section="reports")
+        return Response(
+            content,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": 'attachment; filename="return-act.pdf"',
+                "Cache-Control": "no-store",
+            },
+        )
+
     @router.get("/logs")
     def logs(
         request: Request,

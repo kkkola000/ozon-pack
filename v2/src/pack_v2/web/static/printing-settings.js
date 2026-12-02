@@ -57,7 +57,7 @@
   root.querySelector('[data-print-save]').addEventListener('click', async event => {
     if (busy || ![...root.querySelectorAll('input[type=number]')].every(n => n.reportValidity())) return;
     const button = event.currentTarget; busy = true; button.disabled = true; button.textContent = 'Сохраняем…';
-    try { setup = await api.json('/settings',{revision:setup.revision,product_barcodes:root.querySelector('[data-print-product]').checked,marking_duplicates:root.querySelector('[data-print-marking]').checked,profiles:rows}); rows = structuredClone(setup.profiles); report('Настройки сохранены'); }
+    try { setup = await api.json('/settings',{revision:setup.revision,product_barcodes:root.querySelector('[data-print-product]').checked,marking_duplicates:root.querySelector('[data-print-marking]').checked,profiles:rows,automatic_printing:root.querySelector('[data-print-auto]').checked,ozon_size:root.querySelector('[data-ozon-size]').value,yandex_format:root.querySelector('[data-yandex-format]').value}); rows = structuredClone(setup.profiles); report('Настройки сохранены'); }
     catch (error) { report(error.message || 'Не удалось сохранить настройки','error'); }
     finally { busy = false; button.disabled = false; button.textContent = 'Сохранить'; render(); }
   });

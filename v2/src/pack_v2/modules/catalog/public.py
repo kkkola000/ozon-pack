@@ -7,6 +7,7 @@ from pack_v2.infrastructure.jobs import ClaimedJob
 from pack_v2.integrations.public import AccountSync, Connections, ReadError, SyncView
 from pack_v2.modules.identity.public import Principal
 from pack_v2.shared.errors import DomainError
+from pack_v2.shared.product_codes import variants
 
 from . import repository as store
 from .contracts import CatalogPage
@@ -17,6 +18,17 @@ from .warehouse import Warehouse
 
 
 class Catalog:
+    @staticmethod
+    def import_guard(tx):
+        if tx.scalar(select(Offer.id).limit(1)):
+            raise DomainError("Для переноса нужен пустой каталог v2")
+
+    @staticmethod
+    def import_legacy(tx, actor, accounts, products, links=(), sets=(), parts=(), skips=()):
+        from .legacy import import_catalog
+
+        return import_catalog(tx, actor, accounts, products, links, sets, parts, skips)
+
     def __init__(self, db: Database, connections: Connections):
         self.db, self.connections = db, connections
         self.workspace = Warehouse(db, connections)
@@ -67,7 +79,7 @@ class Catalog:
         query = (
             select(OfferCode.offer_id)
             .join(Offer, Offer.id == OfferCode.offer_id)
-            .where(OfferCode.value == code)
+            .where(OfferCode.value.in_(variants(code)))
         )
         if account_id:
             query = query.where(Offer.account_id == account_id)
@@ -117,11 +129,11 @@ class Catalog:
         direct = Catalog.code_offers(tx, code, account_id)
         product_ids = (
             select(ProductCode.product_id)
-            .where(ProductCode.value == code)
+            .where(ProductCode.value.in_(variants(code)))
             .union(
                 select(Offer.product_id)
                 .join(OfferCode, OfferCode.offer_id == Offer.id)
-                .where(OfferCode.value == code, Offer.product_id.is_not(None))
+                .where(OfferCode.value.in_(variants(code)), Offer.product_id.is_not(None))
             )
         )
         query = select(Offer.id).where(Offer.product_id.in_(product_ids))

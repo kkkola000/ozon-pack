@@ -22,6 +22,34 @@ def apply_page(tx: Session, account_id: UUID, run_id: UUID, snapshots: tuple[Off
             )
         ).all()
     )
+    # Imported Ozon cards know SKU but not Seller API product_id. Adopt only an
+    # exact, account-scoped SKU whose card still has no native product_id.
+    for snapshot in snapshots:
+        if snapshot.source_id in existing:
+            continue
+        skus = [r.value for r in snapshot.references if r.kind == "sku"]
+        candidates = set(
+            tx.scalars(
+                select(OfferRef.offer_id).where(
+                    OfferRef.account_id == account_id, OfferRef.kind == "legacy_sku", OfferRef.value.in_(skus)
+                )
+            )
+        )
+        native = set(
+            tx.scalars(
+                select(OfferRef.offer_id).where(
+                    OfferRef.offer_id.in_(candidates), OfferRef.kind == "product_id"
+                )
+            )
+        )
+        candidates -= native
+        if len(candidates) > 1:
+            raise Conflict("Несколько импортированных карточек соответствуют одному товару площадки")
+        if candidates:
+            candidate = candidates.pop()
+            if candidate in existing.values():
+                raise Conflict("Несколько товаров площадки соответствуют одной импортированной карточке")
+            existing[snapshot.source_id] = candidate
     offers = {o.id: o for o in tx.scalars(select(Offer).where(Offer.id.in_(existing.values())))}
     saved_refs, saved_codes = {}, {}
     for row in tx.scalars(select(OfferRef).where(OfferRef.offer_id.in_(offers))):
