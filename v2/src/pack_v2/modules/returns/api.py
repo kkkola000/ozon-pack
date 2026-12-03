@@ -226,13 +226,19 @@ def build_router():
     @router.get("/returns/trip/print")
     def trip_print(request: Request, account_id: AccountFilter = None):
         saved = actor(request)
+        snapshot = request.app.state.returns.trip_snapshot(saved.user, account_id)
         return render(
             request,
             "return_trip.html",
             saved=saved,
             title="Лист получения возвратов",
             active_tab="returns",
-            rows=request.app.state.returns.trip(saved.user, account_id),
+            rows=snapshot["rows"],
+            print_spec={
+                "kind": "returns:sheet",
+                "basis": snapshot["basis"],
+                "account_id": str(account_id) if account_id else None,
+            },
             msk=msk,
         )
 

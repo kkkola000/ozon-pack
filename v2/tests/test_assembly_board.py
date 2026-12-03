@@ -127,7 +127,7 @@ def test_page_and_sheet_follow_same_scope_and_escape_marketplace_text(assembly, 
     sheet = client.get("/pack/orders-sheet")
     assert sheet.status_code == 200 and sheet.headers["cache-control"] == "no-store"
     assert "59511155-0034-1" in sheet.text and "Печать А4" in sheet.text
-    assert "assembly-sheet.js" in sheet.text and "ANEX" in sheet.text
+    assert "document-print.js" in sheet.text and "ANEX" in sheet.text
     assert "&lt;script&gt;" in sheet.text and "<script>window.bad" not in sheet.text
     assert client.get("/api/v2/assembly/board?account_id=" + str(uuid4())).status_code == 404
 
@@ -242,9 +242,11 @@ def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client)
         page.get_by_role("link", name="К очереди", exact=True).click()
         expect(page.locator("[data-assembled-count]")).to_have_text("0")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        page.add_init_script("window.print = () => { window.__printed = (window.__printed || 0) + 1; }")
+        page.add_init_script("""document.addEventListener('load', event => {
+            if(event.target.matches?.('iframe.printing-frame')) event.target.contentWindow.print = () => { window.__printed = (window.__printed || 0) + 1; };
+        }, true);""")
         page.goto("http://testserver/pack/orders-sheet")
-        page.wait_for_function("window.__printed === 1")
+        expect(page.locator("[data-a4-status]")).to_contain_text("Открыто окно печати", timeout=15000)
         expect(page.locator("tbody tr")).to_have_count(2)
         page.pdf(path="/tmp/ozon-pack-v2-assembly-orders-a4.pdf", prefer_css_page_size=True)
         assert not errors

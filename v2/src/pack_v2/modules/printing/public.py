@@ -5,7 +5,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from pack_v2.infrastructure.models import AuditEvent
@@ -29,12 +29,12 @@ class Printing:
             rows.append(
                 profiles.profile(
                     value["kind"],
-                    size=value.get("size", "58x40"),
+                    size="a4" if value["kind"] in profiles.A4_KINDS else value.get("size", "58x40"),
                     printer=value.get("printer", ""),
                     orientation=value.get("orientation", ""),
                     width=value.get("width", 58),
                     height=value.get("height", 40),
-                    gap=value.get("gap", 0),
+                    gap=0 if value["kind"] in profiles.A4_KINDS else value.get("gap", 0),
                     x=float(shift.get("right", 0)) - float(shift.get("left", 0)),
                     y=float(shift.get("top", 0)) - float(shift.get("bottom", 0)),
                 )
@@ -51,6 +51,21 @@ class Printing:
     def __init__(self, db, assembly, documents, archive, marking, orders, box):
         self.db, self.assembly, self.documents, self.archive = db, assembly, documents, archive
         self.marking, self.orders, self.box = marking, orders, box
+        self.returns = None
+
+    def document(self, actor, request_id, kind, basis, **selectors):
+        from .a4 import prepare
+
+        return prepare(self, actor, request_id, kind, basis, **selectors)
+
+    @staticmethod
+    def cleanup_documents(db):
+        with db.transaction() as tx:
+            tx.execute(
+                update(PrintJob)
+                .where(PrintJob.encrypted_document.is_not(None), PrintJob.expires_at <= datetime.now(UTC))
+                .values(encrypted_document=None, document_format=None)
+            )
 
     @staticmethod
     def _settings(tx, *, lock=False):
@@ -66,7 +81,7 @@ class Printing:
             "product_barcodes": row.product_barcodes,
             "marking_duplicates": row.marking_duplicates,
             "automatic_printing": row.automatic_printing,
-            "profiles": row.profiles,
+            "profiles": profiles.validate(row.profiles),
         }
 
     def settings(self, actor):
@@ -116,7 +131,8 @@ class Printing:
             "state": row.state,
             "dispatch_token": str(row.dispatch_token),
             "profile": {**row.profile, "width": width, "height": height},
-            "url": f"/api/v2/printing/jobs/{row.id}/pdf",
+            "format": row.document_format or "pdf",
+            "url": f"/api/v2/printing/jobs/{row.id}/{'document' if row.document_format == 'html' else 'pdf'}",
         }
 
     @staticmethod
@@ -377,6 +393,11 @@ class Printing:
     def _guard(self, tx, actor, row, *, content=False):
         if row.expires_at <= datetime.now(UTC):
             raise Conflict("Задание печати устарело. Создайте ручную перепечатку")
+        if row.kind in profiles.A4_KINDS and row.section != "test":
+            from .a4 import guard
+
+            guard(self, tx, actor, row)
+            return None, []
         if row.session_id:
             self.assembly.printing_context(tx, actor, row.session_id)
         source = None
@@ -407,6 +428,9 @@ class Printing:
         with self.db.transaction() as tx:
             row = self._job(tx, actor, job_id)
             source, codes = self._guard(tx, actor, row, content=True)
+            if row.document_format == "html":
+                raise Conflict("Для этого задания используйте HTML-документ")
+            frozen = self.box.open(row.encrypted_document) if row.encrypted_document else None
             profile, kind, section, products, page_index = (
                 row.profile,
                 row.kind,
@@ -417,13 +441,23 @@ class Printing:
         if page_index is not None:
             source["data"] = pdf.page(source["data"], page_index)
         data = (
-            pdf.sample(profile)
+            frozen
+            if frozen is not None
+            else pdf.sample(profile)
             if section == "test"
             else pdf.prepend(source["data"], products)
             if kind in ("ozon:label", "yandex:label", "avito:label")
             else pdf.labels(codes, profile["width"], profile["height"], marking=True)
         )
         return pdf.fit(data, profile)
+
+    def html_file(self, actor, job_id):
+        with self.db.transaction() as tx:
+            row = self._job(tx, actor, job_id)
+            self._guard(tx, actor, row)
+            if row.document_format != "html" or row.encrypted_document is None:
+                raise NotFound("HTML-документ не найден")
+            return self.box.open(row.encrypted_document)
 
     def start(self, actor, job_id, token):
         with self.db.transaction() as tx:

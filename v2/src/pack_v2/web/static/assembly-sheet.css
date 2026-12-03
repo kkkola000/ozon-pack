@@ -16,4 +16,4 @@ img { object-fit: contain; max-width: 100%; }
 .postings { margin-top: 5px; font-size: 10px; }
 thead { display: table-header-group; }
 tr { break-inside: avoid; }
-@media print { body { margin: 0; max-width: none; } .sheet-actions { display: none; } }
+@media print { body { margin: 0; max-width: none; } .sheet-actions, [data-a4-status] { display: none; } }

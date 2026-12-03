@@ -3,6 +3,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Request
 
 from pack_v2.modules.identity.public import ROLES, Authenticated
+from pack_v2.shared.document_basis import document_basis
 
 NAV = (
     ("pack", "Сборка", "/pack"),
@@ -52,6 +53,7 @@ def render(request: Request, template: str, *, saved: Authenticated | None = Non
             "nav": [v for v in NAV if user and user.can(v[0])],
             "reports_nav": [v for v in REPORTS if user and user.can(v[0])],
             "active_tab": "",
+            "document_basis": document_basis,
             **context,
         },
     )

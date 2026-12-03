@@ -109,6 +109,16 @@ class Assembly:
 
         return board(self, actor, account_id)
 
+    def sheet(self, actor, account_id=None):
+        from pack_v2.shared.document_basis import document_basis
+
+        from .board import sheet_rows
+
+        view = self.board(actor, account_id)
+        scope = next((a["title"] for a in view["accounts"] if a["id"] == str(account_id)), "Все заказы")
+        data = {"rows": sheet_rows(view["queue"]), "scope": scope, "count": view["count"]}
+        return {**data, "basis": document_basis(data)}
+
     def refresh(self, actor, account_id=None):
         from .board import accounts
 

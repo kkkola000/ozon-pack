@@ -60,8 +60,8 @@
   const base64 = blob => new Promise((resolve, reject) => {
     const reader = new FileReader(); reader.onload = () => resolve(reader.result.split(',')[1]); reader.onerror = reject; reader.readAsDataURL(blob);
   });
-  async function browserFrame(file) {
-    const url = URL.createObjectURL(file), frame = document.createElement('iframe');
+  async function browserFrame(file, htmlUrl) {
+    const url = htmlUrl || URL.createObjectURL(file), frame = document.createElement('iframe');
     frame.className = 'printing-frame'; frame.title = 'Документ для печати';
     const ready = new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('Не удалось открыть PDF')), 10000);
@@ -69,13 +69,13 @@
       frame.onerror = () => { clearTimeout(timer); reject(new Error('Не удалось открыть PDF')); };
     });
     frame.src = url; document.body.append(frame);
-    const cleanup = () => { frame.remove(); URL.revokeObjectURL(url); };
+    const cleanup = () => { frame.remove(); if (!htmlUrl) URL.revokeObjectURL(url); };
     try { await ready; return {frame, cleanup}; } catch (error) { cleanup(); throw error; }
   }
   const messages = {
     submitted:['Задание отправлено в QZ Tray.',''], browser:['Открыто окно печати браузера. Подтвердите печать.',''],
-    dispatching:['Результат печати не подтверждён. Проверьте этикетку; повторная печать — вручную.','warn'],
-    uncertain:['Результат печати не подтверждён. Проверьте этикетку; повторная печать — вручную.','warn'],
+    dispatching:['Результат печати не подтверждён. Проверьте документ; повторная печать — вручную.','warn'],
+    uncertain:['Результат печати не подтверждён. Проверьте документ; повторная печать — вручную.','warn'],
     failed:['Не удалось отправить документ. Повторите печать вручную.','error'],
   };
   async function deliveryState(job, state) {
@@ -91,19 +91,20 @@
     try {
       report?.('Готовим документ к печати…', '');
       const response = await fetch(job.url, {signal:AbortSignal.timeout(20000)});
-      if (!response.ok || !response.headers.get('content-type')?.startsWith('application/pdf')) {
+      const isHtml = job.format === 'html';
+      if (!response.ok || !response.headers.get('content-type')?.startsWith(isHtml ? 'text/html' : 'application/pdf')) {
         let detail; try { detail = (await response.json()).detail; } catch (_) { /* No document was sent. */ }
         throw new Error(typeof detail === 'string' ? detail : 'Не удалось получить документ для печати');
       }
       const file = await response.blob();
-      if (!file.size || file.size > 16777216 || await file.slice(0,5).text() !== '%PDF-') throw new Error('Файл печати повреждён');
+      if (!file.size || file.size > 16777216 || !isHtml && await file.slice(0,5).text() !== '%PDF-') throw new Error('Файл печати повреждён');
       const row = job.profile; let qz = null;
       if (row.printer) {
         try { qz = await qzConnect(); if (!(await printers()).includes(row.printer)) qz = null; }
         catch (_) { qz = null; }
       }
-      const data = qz ? await base64(file) : null;
-      if (!qz) browser = await browserFrame(file);
+      const data = qz ? isHtml ? await file.text() : await base64(file) : null;
+      if (!qz) browser = await browserFrame(file, isHtml ? job.url : null);
       // No fallback is allowed after a dispatch permission or a local call may have succeeded.
       started = true;
       const permission = await json(`/jobs/${job.id}/start`, {dispatch_token:job.dispatch_token});
@@ -114,7 +115,8 @@
         const options = {units:'mm', size:{width:row.width, height:row.height + row.gap}, margins:0, scaleContent:false, copies:1};
         // The server already applied orientation to this PDF and its effective paper size.
         // QZ determines it from the prepared page; applying it twice could rotate it again.
-        await within(qz.print(qz.configs.create(row.printer, options), [{type:'pixel',format:'pdf',flavor:'base64',data}]), 20000);
+        if (isHtml) options.orientation = row.width > row.height ? 'landscape' : 'portrait';
+        await within(qz.print(qz.configs.create(row.printer, options), [{type:'pixel',format:isHtml ? 'html' : 'pdf',flavor:isHtml ? 'plain' : 'base64',data}]), 20000);
         state = 'submitted';
       } else {
         browser.frame.contentWindow.print(); state = 'browser';
@@ -158,6 +160,7 @@
   window.PackPrinting = {uuid, json, printers, sync,
     label:(label, sessionId, report) => manual('/label', {label_id:label.id,generation:label.generation,...(sessionId ? {session_id:sessionId} : {})}, report),
     marking:(labelId, assignments, report) => manual('/marking', {label_id:labelId,assignments}, report),
+    document:(payload, requestId, report) => manual('/document', {request_id:requestId,...payload}, report),
     test:(profile, report) => manual('/test', {profile}, report),
   };
 })();

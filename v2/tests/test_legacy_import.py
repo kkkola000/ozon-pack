@@ -174,6 +174,12 @@ def test_legacy_settings_copy_through_module_ports(db, settings, owner, legacy):
         "returns_received_statuses": "ReceivedBySeller",
         "print_product_barcodes": "1",
         "print_marking_duplicates": "1",
+        "printers": json.dumps(
+            [
+                {"kind": "pack:sheet", "size": "a4", "printer": "Warehouse A4", "orientation": "landscape"},
+                {"kind": "returns:act", "size": "a4", "printer": "Office A4"},
+            ]
+        ),
         "label_formats": json.dumps({"ozon:label": "big", "yandex:label": "A9"}),
     }
     with sqlite3.connect(legacy) as conn:
@@ -185,4 +191,8 @@ def test_legacy_settings_copy_through_module_ports(db, settings, owner, legacy):
         assert tx.get(ReportSettings, 1).cutoff == "21:30"
         assert tx.get(ReturnSettings, 1).received_days == 14
         assert tx.get(PrintSettings, 1).marking_duplicates and tx.get(PrintSettings, 1).product_barcodes
+        a4 = {r["kind"]: r for r in tx.get(PrintSettings, 1).profiles}
+        assert a4["pack:sheet"]["printer"] == "Warehouse A4"
+        assert a4["pack:sheet"]["orientation"] == "landscape"
+        assert a4["returns:act"]["printer"] == "Office A4"
         assert importer.documents.configuration(tx) == {"ozon_size": "big", "yandex_format": "A9"}

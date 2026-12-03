@@ -66,7 +66,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0024_operation_retries"
+SCHEMA_REVISION = "0025_a4_printing"
 
 
 def create_app(
@@ -204,6 +204,7 @@ def create_app(
         app.state.readiness,
         app.state.assembly,
     )
+    app.state.printing.returns = app.state.returns
     web = Path(__file__).resolve().parents[1] / "web"
     app.state.templates = Jinja2Templates(directory=web / "templates")
     app.state.templates.env.globals["version"] = __version__
@@ -217,11 +218,14 @@ def create_app(
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; "
-            "object-src 'self' blob:; frame-src 'self' blob:; "
-            "connect-src 'self' ws://localhost:* wss://localhost:*; "
-            "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            (
+                "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; "
+                "object-src 'self' blob:; frame-src 'self' blob:; "
+                "connect-src 'self' ws://localhost:* wss://localhost:*; "
+                "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+            ),
         )
         if not request.url.path.startswith("/static-v2/"):
             response.headers["Cache-Control"] = "no-store"

@@ -13,7 +13,15 @@ class Strict(BaseModel):
 
 
 class Profile(Strict):
-    kind: Literal["ozon:label", "yandex:label", "avito:label", "marking:duplicate"]
+    kind: Literal[
+        "ozon:label",
+        "yandex:label",
+        "avito:label",
+        "marking:duplicate",
+        "pack:sheet",
+        "returns:sheet",
+        "returns:act",
+    ]
     size: Literal["58x40", "75x120", "100x150", "a4", "custom"] = "58x40"
     printer: str = Field(default="", max_length=200)
     orientation: Literal["", "portrait", "landscape"] = ""
@@ -28,7 +36,7 @@ class Setup(Strict):
     revision: int = Field(ge=0, strict=True)
     product_barcodes: bool = Field(strict=True)
     marking_duplicates: bool = Field(strict=True)
-    profiles: list[Profile] = Field(min_length=2, max_length=13)
+    profiles: list[Profile] = Field(min_length=2, max_length=16)
     automatic_printing: bool = Field(default=True, strict=True)
     ozon_size: Literal["small", "big"] | None = None
     yandex_format: Literal["A7", "A9", "A9_HORIZONTALLY", "A4"] | None = None
@@ -42,6 +50,14 @@ class Label(Command):
     label_id: UUID
     generation: int = Field(ge=1, strict=True)
     session_id: UUID | None = None
+
+
+class Document(Command):
+    kind: Literal["pack:sheet", "returns:sheet", "returns:act"]
+    basis: str = Field(pattern=r"^[a-f0-9]{64}$")
+    account_id: UUID | None = None
+    act_id: UUID | None = None
+    report: bool = False
 
 
 class Assignment(Strict):
@@ -121,6 +137,29 @@ def build_router():
     def test(request: Request, payload: Sample):
         return request.app.state.printing.test(
             actor(request, True), payload.request_id, payload.profile.model_dump()
+        )
+
+    @router.post("/document")
+    def document(request: Request, payload: Document):
+        return request.app.state.printing.document(
+            actor(request, True),
+            payload.request_id,
+            payload.kind,
+            payload.basis,
+            account_id=payload.account_id,
+            act_id=payload.act_id,
+            report=payload.report,
+        )
+
+    @router.get("/jobs/{job_id}/document")
+    def html(request: Request, job_id: UUID):
+        return Response(
+            request.app.state.printing.html_file(actor(request), job_id),
+            media_type="text/html",
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; frame-ancestors 'self'; form-action 'none'",
+            },
         )
 
     @router.get("/jobs/{job_id}/pdf")

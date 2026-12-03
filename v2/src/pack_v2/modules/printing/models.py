@@ -49,6 +49,9 @@ class PrintJob(Record, Base):
     generation: Mapped[int | None] = mapped_column(Integer)
     assignments: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     product_codes: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    encrypted_document: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    document_format: Mapped[str | None] = mapped_column(String(8))
+    document_source: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     profile: Mapped[dict] = mapped_column(JSONB)
     state: Mapped[str] = mapped_column(String(20), default="prepared", server_default="prepared")
     dispatch_token: Mapped[UUID]
@@ -58,9 +61,17 @@ class PrintJob(Record, Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         UniqueConstraint("user_id", "request_id"),
-        CheckConstraint("section IN ('pack','stickers','test')", name="section"),
+        CheckConstraint("section IN ('pack','stickers','test','returns','reports')", name="section"),
         CheckConstraint(
-            "kind IN ('ozon:label','yandex:label','avito:label','marking:duplicate')", name="kind"
+            "kind IN ('ozon:label','yandex:label','avito:label','marking:duplicate','pack:sheet','returns:sheet','returns:act')",
+            name="kind",
+        ),
+        CheckConstraint(
+            "(encrypted_document IS NULL AND document_format IS NULL) OR (encrypted_document IS NOT NULL AND document_format IS NOT NULL AND document_format IN ('pdf','html'))",
+            name="document_pair",
+        ),
+        CheckConstraint(
+            "encrypted_document IS NULL OR octet_length(encrypted_document) <= 25165824", name="document_size"
         ),
         CheckConstraint(
             "state IN ('prepared','dispatching','submitted','browser','uncertain','failed')", name="state"

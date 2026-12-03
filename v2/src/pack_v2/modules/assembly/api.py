@@ -120,18 +120,18 @@ def build_router():
     def sheet(request: Request, account_id: AccountFilter = None):
         from datetime import UTC, datetime
 
-        from .board import sheet_rows
-
         saved = _actor(request)
-        board = request.app.state.assembly.board(saved.user, account_id)
-        scope = next((a["title"] for a in board["accounts"] if a["id"] == str(account_id)), "Все заказы")
+        snapshot = request.app.state.assembly.sheet(saved.user, account_id)
         response = render(
             request,
             "assembly_sheet.html",
             saved=saved,
-            rows=sheet_rows(board["queue"]),
-            count=board["count"],
-            scope=scope,
+            **snapshot,
+            print_spec={
+                "kind": "pack:sheet",
+                "basis": snapshot["basis"],
+                "account_id": str(account_id) if account_id else None,
+            },
             generated_at=msk(datetime.now(UTC)),
         )
         response.headers["Cache-Control"] = "no-store"

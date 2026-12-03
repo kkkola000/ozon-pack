@@ -51,6 +51,7 @@ from pack_v2.modules.legacy_import.public import LegacyMigration, Source
 from pack_v2.modules.marking.public import Marking
 from pack_v2.modules.operations.public import Operations
 from pack_v2.modules.orders.public import Orders
+from pack_v2.modules.printing.public import Printing
 from pack_v2.modules.reports.public import Reports
 from pack_v2.modules.returns.public import Returns
 from pack_v2.shared.errors import DomainError
@@ -161,6 +162,7 @@ def worker(
             else:
                 try:
                     identity.cleanup()
+                    Printing.cleanup_documents(db)
                 except SQLAlchemyError:
                     logging.warning("identity.cleanup delayed; job=%s", job.id)
                     queue.finish(job, retry=True)

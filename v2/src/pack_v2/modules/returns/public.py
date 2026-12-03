@@ -332,9 +332,28 @@ class Returns:
         return rows
 
     def trip_pdf(self, actor, account_id=None):
-        from pack_v2.shared.pdf_table import document
+        return self.trip_pdf_rows(self.trip(actor, account_id))
+
+    def trip_snapshot(self, actor, account_id=None):
+        from pack_v2.shared.document_basis import document_basis
 
         rows = self.trip(actor, account_id)
+        visible = [
+            [
+                r["posting_number"],
+                r["account_title"],
+                r["place"],
+                r["pickup_until"],
+                [[i["name"], i["quantity"]] for i in r["items"]],
+            ]
+            for r in rows
+        ]
+        return {"rows": rows, "basis": document_basis(visible)}
+
+    @staticmethod
+    def trip_pdf_rows(rows):
+        from pack_v2.shared.pdf_table import document
+
         return document(
             "Лист получения возвратов",
             ["Отправление", "Кабинет / Пункт выдачи", "Товары", "Забрать до"],
@@ -353,9 +372,12 @@ class Returns:
         )
 
     def act_pdf(self, actor, act_id, *, section="returns"):
+        return self.act_pdf_data(self.detail(actor, act_id, section=section))
+
+    @staticmethod
+    def act_pdf_data(act):
         from pack_v2.shared.pdf_table import document
 
-        act = self.detail(actor, act_id, section=section)
         title = f"Акт №{act['sequence']} · {act['day']} · {act['account_title']}"
         if act["voided_at"]:
             title += " · Аннулирован"
@@ -381,6 +403,14 @@ class Returns:
             ],
             (35, 70, 25, 55),
         )
+
+    @staticmethod
+    def print_revision(tx, actor, act_id, *, section="returns"):
+        actor.require(section)
+        row = tx.get(ReturnAct, act_id, with_for_update=True)
+        if row is None:
+            raise NotFound("Акт не найден")
+        return row.revision
 
     def receive(self, actor, record_id, observed_at):
         accounts = self.accounts(actor)

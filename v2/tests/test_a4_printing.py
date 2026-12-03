@@ -1,0 +1,288 @@
+"""A4 documents share one-use delivery and retain frozen, permission-scoped contents."""
+
+import io
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+import pytest
+from alembic import command
+from conftest import PASSWORD
+from playwright.sync_api import expect
+from pypdf import PdfReader
+from sqlalchemy import event, text
+from test_documents import labels as labels
+from test_instance_data import pipeline as pipeline
+from test_operations import operations as operations
+from test_operations import return_raw, sync_returns
+from test_printing import printing as printing
+from test_printing_browser import print_page as print_page
+from test_readiness import ready_pipeline as ready_pipeline
+from test_sticker_archive import archive as archive
+from test_sticker_archive_browser import archive_page as archive_page
+
+from pack_v2.cli import migration_config
+from pack_v2.modules.printing import profiles
+from pack_v2.modules.printing.models import PrintJob
+from pack_v2.modules.returns.models import ReturnAct, ReturnRecord
+from pack_v2.shared.document_basis import document_basis
+from pack_v2.shared.errors import Conflict, DomainError, Forbidden, NotFound
+
+
+def setup_a4(printing, owner):
+    setup = printing.settings(owner)
+    names = {"pack:sheet": "Labels", "returns:sheet": "CZ", "returns:act": "Labels"}
+    for row in setup["profiles"]:
+        if row["kind"] in names:
+            row["printer"] = names[row["kind"]]
+    printing.save(owner, setup["revision"], False, False, setup["profiles"])
+
+
+def act(operations, printing, owner):
+    returns = operations[0]
+    printing.returns = returns
+    rows = sync_returns(operations, owner)
+    result = returns.create_act(owner, uuid4(), operations[2][3], datetime.now(UTC).date(), [rows[0]["id"]])
+    return UUID(result["act_id"])
+
+
+def test_frozen_picking_list_is_escaped_idempotent_and_permission_scoped(
+    printing, owner, identity, db, client
+):
+    snapshot = printing.assembly.sheet(owner)
+    request = uuid4()
+    job = printing.document(owner, request, "pack:sheet", snapshot["basis"])
+    assert printing.document(owner, request, "pack:sheet", snapshot["basis"]) == job
+    assert job["format"] == "html" and job["profile"]["size"] == "a4"
+    jid = UUID(job["id"])
+    document = printing.html_file(owner, jid)
+    assert b"<table>" in document and b"<script" not in document
+    assert b"59511155-0034-1" in document
+    response = client.get(job["url"])
+    assert response.status_code == 200 and "script-src 'none'" in response.headers["content-security-policy"]
+    assert "frame-ancestors 'self'" in response.headers["content-security-policy"]
+    with db.transaction() as tx:
+        row = tx.get(PrintJob, jid)
+        assert document not in row.encrypted_document
+        assert row.label_id is None and not row.product_codes and not row.assignments
+    other = identity.create_user(owner, "no-pack", PASSWORD, "packer", frozenset({"returns"}))
+    with pytest.raises(Forbidden):
+        printing.document(other, uuid4(), "pack:sheet", snapshot["basis"])
+    with pytest.raises(NotFound):
+        printing.html_file(other, jid)
+    with pytest.raises(Conflict):
+        printing.document(owner, uuid4(), "pack:sheet", "0" * 64)
+    first = printing.start(owner, jid, UUID(job["dispatch_token"]))
+    assert first["dispatch"] and not printing.start(owner, jid, UUID(job["dispatch_token"]))["dispatch"]
+    printing.finish(owner, jid, UUID(first["delivery_token"]), "submitted")
+
+
+def test_return_act_pdf_checks_revision_and_reports_permission(printing, operations, owner, identity, db):
+    aid = act(operations, printing, owner)
+    with db.transaction() as tx:
+        row = tx.get(ReturnAct, aid)
+        row.confirmed_at, row.confirmed_by = datetime.now(UTC), owner.id
+        row.revision += 1
+    detail = operations[0].detail(owner, aid)
+    basis = document_basis([detail["id"], detail["revision"]])
+    reporter = identity.create_user(owner, "reports-a4", PASSWORD, "packer", frozenset({"reports"}))
+    with pytest.raises(Forbidden):
+        printing.document(reporter, uuid4(), "returns:act", basis, act_id=aid)
+    job = printing.document(reporter, uuid4(), "returns:act", basis, act_id=aid, report=True)
+    content = printing.file(reporter, UUID(job["id"]))
+    document = PdfReader(io.BytesIO(content))
+    assert "Акт №" in document.pages[0].extract_text()
+    assert abs(float(document.pages[0].mediabox.width) - 595.28) < 1
+    assert abs(float(document.pages[0].mediabox.height) - 841.89) < 1
+    with db.transaction() as tx:
+        tx.get(ReturnAct, aid).revision += 1
+    with pytest.raises(Conflict, match="Акт изменился"):
+        printing.start(reporter, UUID(job["id"]), UUID(job["dispatch_token"]))
+
+
+def test_expiry_discards_content_without_discarding_dispatch_receipt(printing, owner, db):
+    snap = printing.assembly.sheet(owner)
+    request = uuid4()
+    job = printing.document(owner, request, "pack:sheet", snap["basis"])
+    jid = UUID(job["id"])
+    token = printing.start(owner, jid, UUID(job["dispatch_token"]))["delivery_token"]
+    printing.finish(owner, jid, UUID(token), "uncertain")
+    with db.transaction() as tx:
+        tx.get(PrintJob, jid).expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    printing.cleanup_documents(db)
+    with db.transaction() as tx:
+        row = tx.get(PrintJob, jid)
+        assert row.encrypted_document is None and row.state == "uncertain"
+    assert printing.document(owner, request, "pack:sheet", snap["basis"])["state"] == "uncertain"
+
+
+def test_a4_profiles_are_single_and_reject_label_paper():
+    for kind in profiles.A4_KINDS:
+        with pytest.raises(DomainError):
+            profiles.profile(kind, size="58x40")
+    rows = profiles.default_profiles()
+    assert len(rows) == 7
+    assert len(profiles.validate([r for r in rows if r["kind"] not in profiles.A4_KINDS])) == 7
+    with pytest.raises(DomainError):
+        profiles.validate(rows + [profiles.profile("pack:sheet", size="a4")])
+
+
+def test_qz_a4_preserves_photos_and_does_not_repeat_after_reload(printing, owner, print_page):
+    setup_a4(printing, owner)
+    page, calls = print_page
+    page.goto("/pack/orders-sheet")
+    expect(page.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
+    assert len(calls) == 1 and calls[0][0]["printer"] == "Labels"
+    assert calls[0][0]["options"]["size"] == {"width": 210, "height": 297}
+    assert calls[0][1][0]["format"] == "html" and "<img " in calls[0][1][0]["data"]
+    page.reload()
+    expect(page.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
+    assert len(calls) == 1
+    page.locator("[data-print-sheet]").click()
+    expect(page.locator("html")).to_have_attribute("data-qz-calls", "1")
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("missing,fail", [(True, False), (False, True)])
+def test_a4_fallback_only_before_dispatch(printing, owner, print_page, missing, fail):
+    setup_a4(printing, owner)
+    page, calls = print_page
+    page.add_init_script(f"window.__qzMissing={str(missing).lower()};window.__qzFail={str(fail).lower()}")
+    page.goto("/pack/orders-sheet")
+    expect(page.locator("[data-a4-status]")).to_contain_text(
+        "Открыто окно печати" if missing else "Результат печати не подтверждён"
+    )
+    assert len(calls) == 1 and calls[0][0]["printer"] == ("browser" if missing else "Labels")
+    page.reload()
+    expect(page.locator("[data-a4-status]")).to_contain_text(
+        "Открыто окно печати" if missing else "Результат печати не подтверждён"
+    )
+    assert len(calls) == 1
+
+
+def test_return_act_qz_uses_own_a4_profile(printing, operations, owner, print_page):
+    setup_a4(printing, owner)
+    aid = act(operations, printing, owner)
+    page, calls = print_page
+    page.goto(f"/returns/acts/{aid}")
+    assert not calls
+    page.locator("[data-a4-button]").click()
+    expect(page.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
+    assert len(calls) == 1 and calls[0][1][0]["format"] == "pdf"
+
+
+def test_multipage_return_trip_uses_separate_printer(printing, operations, owner, print_page):
+    setup_a4(printing, owner)
+    printing.returns = operations[0]
+    operations[2][2].return_rows = [return_raw(str(i), "ArrivedAtReturnPlace") for i in range(100, 180)]
+    sync_returns(operations, owner)
+    page, calls = print_page
+    page.goto("/returns/trip/print")
+    expect(page.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
+    assert len(calls) == 1 and calls[0][0]["printer"] == "CZ"
+    import base64
+
+    document = PdfReader(io.BytesIO(base64.b64decode(calls[0][1][0]["data"])))
+    assert len(document.pages) >= 2
+    assert "Лист получения возвратов" in document.pages[0].extract_text()
+
+
+def test_storage_failure_requires_explicit_print_click(printing, owner, print_page):
+    setup_a4(printing, owner)
+    page, calls = print_page
+    page.add_init_script("Storage.prototype.getItem = () => { throw Error('Storage disabled'); }")
+    page.goto("/pack/orders-sheet")
+    expect(page.locator("[data-a4-status]")).to_contain_text("вручную")
+    assert not calls
+    page.locator("[data-print-sheet]").click()
+    expect(page.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
+    assert len(calls) == 1
+    page.reload()
+    expect(page.locator("[data-a4-status]")).to_contain_text("вручную")
+    assert len(calls) == 1
+
+
+def test_document_api_requires_csrf_and_rejects_arbitrary_sources(printing, owner, client):
+    spec = {
+        "request_id": str(uuid4()),
+        "kind": "pack:sheet",
+        "basis": printing.assembly.sheet(owner)["basis"],
+    }
+    url = "/api/v2/printing/document"
+    assert client.post(url, json=spec).status_code == 403
+    csrf = client.get("/api/v2/me").json()["csrf"]
+    headers = {"x-csrf-token": csrf}
+    assert (
+        client.post(url, json={**spec, "url": "https://localhost/private"}, headers=headers).status_code
+        == 422
+    )
+    assert client.post(url, json={**spec, "report": True}, headers=headers).status_code == 400
+    assert client.post(url, json=spec, headers=headers).status_code == 200
+
+
+def test_status_does_not_load_document_contents(printing, owner, db):
+    job = printing.document(owner, uuid4(), "pack:sheet", printing.assembly.sheet(owner)["basis"])
+    statements = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(db.engine, "before_cursor_execute", capture)
+    try:
+        assert printing.status(owner, UUID(job["id"]))["state"] == "prepared"
+    finally:
+        event.remove(db.engine, "before_cursor_execute", capture)
+    assert statements and all("encrypted_document" not in s for s in statements)
+
+
+def test_upgrade_preserves_existing_label_printer_settings(printing, owner, settings, db):
+    setup = printing.settings(owner)
+    setup["profiles"][0].update(printer="Existing Label Printer", x=2, gap=1)
+    printing.save(owner, setup["revision"], True, True, setup["profiles"])
+    config = migration_config(settings)
+    command.downgrade(config, "0024_operation_retries")
+    try:
+        with db.transaction() as tx:
+            old = tx.scalar(text("SELECT profiles FROM pack_v2.print_settings WHERE id=1"))
+            assert len(old) == 4
+    finally:
+        command.upgrade(config, "head")
+    current = printing.settings(owner)
+    assert current["profiles"][0]["printer"] == "Existing Label Printer"
+    assert current["profiles"][0]["x"] == 2 and current["profiles"][0]["gap"] == 1
+    assert current["marking_duplicates"] and current["product_barcodes"]
+    a4 = [r for r in current["profiles"] if r["kind"] in profiles.A4_KINDS]
+    assert len(a4) == 3 and all(r["size"] == "a4" and not r["printer"] for r in a4)
+
+
+def test_trip_sync_metadata_does_not_create_a_new_document(printing, operations, owner, db):
+    service = operations[0]
+    printing.returns = service
+    operations[2][2].return_rows = [return_raw("100", "ArrivedAtReturnPlace")]
+    rows = sync_returns(operations, owner)
+    original = service.trip_snapshot(owner)
+    request = uuid4()
+    job = printing.document(owner, request, "returns:sheet", original["basis"])
+    with db.transaction() as tx:
+        row = tx.get(ReturnRecord, UUID(rows[0]["id"]))
+        row.observed_at = datetime.now(UTC) + timedelta(minutes=5)
+        row.reason = "Неизменённый печатный документ"
+    current = service.trip_snapshot(owner)
+    assert current["basis"] == original["basis"]
+    assert printing.document(owner, request, "returns:sheet", current["basis"])["id"] == job["id"]
+
+
+def test_landscape_picking_sheet_uses_matching_html_and_printer_size(printing, owner, print_page):
+    setup_a4(printing, owner)
+    setup = printing.settings(owner)
+    for row in setup["profiles"]:
+        if row["kind"] == "pack:sheet":
+            row.update(orientation="landscape", x=2, y=-1)
+    printing.save(owner, setup["revision"], False, False, setup["profiles"])
+    page, calls = print_page
+    page.goto("/pack/orders-sheet")
+    expect(page.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
+    config, packets = calls[0]
+    assert config["options"]["size"] == {"width": 297, "height": 210}
+    assert config["options"]["orientation"] == "landscape"
+    assert "size: 297mm 210mm" in packets[0]["data"]
+    assert "left: 2.0mm" in packets[0]["data"] and "top: 1.0mm" in packets[0]["data"]

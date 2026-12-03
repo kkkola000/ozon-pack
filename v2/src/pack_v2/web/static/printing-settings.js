@@ -3,6 +3,7 @@
   const api = window.PackPrinting, body = root.querySelector('[data-printer-rows]');
   let setup = JSON.parse(root.dataset.setup), rows = structuredClone(setup.profiles), names = [], busy = false;
   const sizes = {'58x40':'58×40 мм','75x120':'75×120 мм','100x150':'100×150 мм',a4:'A4',custom:'Свой размер…'};
+  const titles = {'ozon:label':'Ozon: стикеры','yandex:label':'Яндекс Маркет: ярлыки','avito:label':'Авито: этикетки','marking:duplicate':'Дубликаты «Честный знак»','pack:sheet':'Лист заказов А4','returns:sheet':'Лист возвратов А4','returns:act':'Акт возврата А4'};
   const papers = {'58x40':[58,40],'75x120':[75,120],'100x150':[100,150],a4:[210,297]};
   const make = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
   const report = (text, state='') => { const n = root.querySelector('[data-print-settings-notice]'); n.hidden = !text; n.textContent = text; n.className = `notice ${state}`; };
@@ -20,9 +21,10 @@
     body.replaceChildren(); const labelNumbers = {};
     rows.forEach((row, index) => {
       const line = make('tr'), doc = make('td');
-      doc.append(make('b','',row.kind === 'ozon:label' ? 'Ozon: стикеры' : row.kind === 'yandex:label' ? 'Яндекс Маркет: ярлыки' : row.kind === 'avito:label' ? 'Авито: этикетки' : 'Дубликаты «Честный знак»'));
+      doc.append(make('b','',titles[row.kind] || row.kind));
+      const isA4 = ['pack:sheet','returns:sheet','returns:act'].includes(row.kind);
       if (row.kind === 'marking:duplicate') doc.append(make('div','muted small','Один общий принтер для всех площадок.'));
-      const paper = make('td'); paper.append(select(Object.entries(sizes),row.size,value => {
+      const paper = make('td'); paper.append(select(Object.entries(isA4 ? {a4:'A4'} : sizes),row.size,value => {
         row.size = value; if (papers[value]) [row.width,row.height] = papers[value]; render();
       }, 'Бумага для печати'));
       if (row.size === 'custom') { const custom = make('div','printing-custom'); custom.append(number(row,'width','Ширина, мм',30,500),number(row,'height','Высота, мм',30,500)); paper.append(custom); }
@@ -34,7 +36,7 @@
       const test = make('button','btn small','Пробная печать'); test.type = 'button'; test.disabled = busy;
       test.addEventListener('click',async () => { if (busy) return; test.disabled = true; await api.test(row,report); test.disabled = false; }); buttons.append(test);
       const calibration = make('details','printing-calibration'); calibration.append(make('summary','btn small','⚙ Подгонка'));
-      const fields = make('div','printing-calibration-fields'); fields.append(number(row,'gap','Зазор, мм',0,20),number(row,'x','Сдвиг X, мм',-30,30),number(row,'y','Сдвиг Y, мм',-30,30)); calibration.append(fields);
+      const fields = make('div','printing-calibration-fields'); if (!isA4) fields.append(number(row,'gap','Зазор, мм',0,20)); fields.append(number(row,'x','Сдвиг X, мм',-30,30),number(row,'y','Сдвиг Y, мм',-30,30)); calibration.append(fields);
       if (row.kind.endsWith(':label')) {
         labelNumbers[row.kind] = (labelNumbers[row.kind] || 0) + 1;
         if (labelNumbers[row.kind] > 1) { const remove = make('button','btn small','Убрать размер'); remove.type = 'button'; remove.addEventListener('click',() => { rows.splice(index,1); render(); }); buttons.append(remove); }

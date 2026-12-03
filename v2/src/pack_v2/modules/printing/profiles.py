@@ -8,12 +8,16 @@ KINDS = {
     "marking:duplicate": "Дубликаты «Честный знак» — все площадки",
     "yandex:label": "Яндекс Маркет: ярлыки",
     "avito:label": "Авито: этикетки",
+    "pack:sheet": "Лист заказов А4",
+    "returns:sheet": "Лист возвратов А4",
+    "returns:act": "Акт возврата А4",
 }
+A4_KINDS = ("pack:sheet", "returns:sheet", "returns:act")
 
 
 def default_profiles():
     sizes = {"yandex:label": "75x120", "avito:label": "100x150"}
-    return [profile(kind, size=sizes.get(kind, "58x40")) for kind in KINDS]
+    return [profile(kind, size="a4" if kind in A4_KINDS else sizes.get(kind, "58x40")) for kind in KINDS]
 
 
 def number(value, low, high):
@@ -37,6 +41,8 @@ def profile(kind, *, size="58x40", printer="", orientation="", width=58, height=
         raise DomainError("Проверьте документ, бумагу и ориентацию")
     if not isinstance(printer, str) or len(printer) > 200 or any(ord(c) < 32 for c in printer):
         raise DomainError("Проверьте имя принтера")
+    if kind in A4_KINDS and (size != "a4" or number(gap, 0, 20) != 0):
+        raise DomainError("Для листов и актов используется бумага А4 без межэтикеточного зазора")
     width, height = PAPER[size] if size != "custom" else (number(width, 30, 500), number(height, 30, 500))
     return {
         "kind": kind,
@@ -52,7 +58,7 @@ def profile(kind, *, size="58x40", printer="", orientation="", width=58, height=
 
 
 def validate(values):
-    if not isinstance(values, list) or not 2 <= len(values) <= 13:
+    if not isinstance(values, list) or not 2 <= len(values) <= 16:
         raise DomainError("Настройте стикеры Ozon и один общий принтер Честного знака")
     try:
         rows = [profile(**value) for value in values]
@@ -64,6 +70,12 @@ def validate(values):
         rows.append(profile("yandex:label", size="75x120"))
     if not any(r["kind"] == "avito:label" for r in rows):
         rows.append(profile("avito:label", size="100x150"))
+    for kind in A4_KINDS:
+        found = [r for r in rows if r["kind"] == kind]
+        if len(found) > 1:
+            raise DomainError("Для каждого документа А4 укажите один принтер")
+        if not found:
+            rows.append(profile(kind, size="a4"))
     for kind in ("ozon:label", "yandex:label", "avito:label"):
         labels = [r for r in rows if r["kind"] == kind]
         if not 1 <= len(labels) <= 4 or len({(r["width"], r["height"]) for r in labels}) != len(labels):

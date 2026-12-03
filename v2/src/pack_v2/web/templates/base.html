@@ -8,9 +8,9 @@
   <script src="/static-v2/app.js?v={{ version }}" defer></script>
   {% if user and (active_tab=='pack' or selected|default('') == 'printing') %}<script src="/static-v2/downloads.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab in ('returns','reports') %}<script src="/static-v2/returns.js?v={{ version }}" defer></script>{% endif %}
-  {% if printing|default(false) == true %}<script src="/static-v2/document-print.js?v={{ version }}" defer></script>{% endif %}
   {% if selected|default('') == 'staff' %}<script src="/static-v2/staff.js?v={{ version }}" defer></script>{% endif %}
-  {% if user and (active_tab in ('pack','stickers') or selected|default('') == 'printing') %}<script src="/static-v2/printing.js?v={{ version }}" defer></script>{% endif %}
+  {% if user and (active_tab in ('pack','stickers','returns','reports') or selected|default('') == 'printing') %}<script src="/static-v2/printing.js?v={{ version }}" defer></script>{% endif %}
+  {% if printing|default(false) == true or active_tab in ('returns','reports') %}<script src="/static-v2/document-print.js?v={{ version }}" defer></script>{% endif %}
   {% if selected|default('') == 'printing' %}<script src="/static-v2/report-settings.js?v={{ version }}" defer></script>{% endif %}
   {% if selected|default('') == 'printing' %}<script src="/static-v2/printing-settings.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab=='orders' %}<script src="/static-v2/order-operations.js?v={{ version }}" defer></script>{% endif %}
