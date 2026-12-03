@@ -1,0 +1,253 @@
+"""Assembly filters/counts, read-only A4 sheet and packer-scoped refresh."""
+
+import re
+from datetime import datetime, time, timedelta
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
+
+import pytest
+from conftest import PASSWORD, login
+from sqlalchemy import select
+from test_assembly import assembly as assembly
+from test_assembly import call, complete, opened
+from test_instance_data import pipeline as pipeline
+from test_orders import execute, posting
+from test_orders import setup_orders as setup_orders
+from test_readiness import all_scans, run_ready
+from test_readiness import ready_pipeline as ready_pipeline
+
+from pack_v2.modules.assembly.board import sheet_rows
+from pack_v2.modules.assembly.models import AssemblySession
+from pack_v2.shared.errors import Forbidden, NotFound
+
+
+def bind(client, assembly):
+    client.app.state.assembly = assembly
+    client.app.state.connections = assembly.connections
+
+
+def test_board_has_both_market_statuses_products_and_no_fifty_order_limit(assembly, owner, db):
+    remote = assembly.connections.reader_factory.__self__
+    remote.postings = [posting()] + [
+        posting(
+            f"SYNTH-{n:04d}",
+            status="awaiting_deliver" if n % 2 else "awaiting_packaging",
+            substatus="awaiting_deliver" if n % 2 else "awaiting_packaging",
+            tracking_number=f"TRACK{n}",
+            scanit=f"iiSYNTH{n}",
+            barcodes={"upper_barcode": f"SYNTH-{n:04d}", "lower_barcode": f"TRACK{n}"},
+            parent_posting_number=None,
+            related_postings={"related_posting_numbers": []},
+        )
+        for n in range(54)
+    ]
+    account = assembly.connections.account_labels(owner, section="pack")[0].id
+    execute(assembly.orders, owner, account, db)
+    before = len(remote.calls)
+    board = assembly.board(owner)
+    assert board["count"] == board["all_count"] == len(board["queue"]) == 55
+    assert board["accounts"][0]["count"] == 55
+    assert {row["state"] for row in board["queue"]} == {"awaiting_assembly", "awaiting_dispatch"}
+    assert all(len(row["items"]) == 2 and row["quantity"] == 3 for row in board["queue"])
+    assert len(remote.calls) == before  # Viewing does not call marketplaces.
+
+
+def test_product_verification_and_cancel_are_not_completed_orders(assembly, owner):
+    view = opened(assembly, owner)
+    assert assembly.board(owner)["count"] == 1
+    call(assembly, owner, view, "cancel")
+    assert assembly.board(owner)["assembled"] == 0
+    view = opened(assembly, owner)
+    complete(assembly, owner, view)
+    board = assembly.board(owner)
+    assert board["count"] == 1 and board["assembled"] == 0  # Mere product verification is not completion.
+
+
+def test_ready_is_removed_and_counted_once_today(ready_pipeline, owner, db):
+    assembly = ready_pipeline[0]
+    view = all_scans(ready_pipeline, owner)
+    result = call(assembly, owner, view, "complete")
+    assert assembly.board(owner)["count"] == 1
+    run_ready(ready_pipeline)
+    run_ready(ready_pipeline)
+    board = assembly.board(owner)
+    assert board["assembled"] == 1 and board["count"] == 0 and not board["queue"]
+    assert not sheet_rows(board["queue"])
+    with db.transaction() as tx:
+        row = tx.get(AssemblySession, UUID(result["session"]["id"]))
+        start = datetime.combine(
+            datetime.now(ZoneInfo("Europe/Moscow")).date(), time.min, ZoneInfo("Europe/Moscow")
+        )
+        row.finished_at = start - timedelta(seconds=1)
+    assert assembly.board(owner)["assembled"] == 0
+    assert assembly.board(owner)["count"] == 0  # Yesterday's completion stays excluded.
+
+
+def test_scope_counts_and_sheet_do_not_mix_accounts(assembly, owner, db):
+    connections = assembly.connections
+    from pydantic import SecretStr
+
+    second = connections.create(owner, "Second cabinet", "987654", SecretStr("synthetic-second-key"))
+    execute(assembly.orders, owner, second, db)
+    first = next(a.id for a in connections.account_labels(owner, section="pack") if a.id != second)
+    board = assembly.board(owner, first)
+    assert board["all_count"] == 2 and board["count"] == 1
+    assert len(board["queue"]) == 1 and board["queue"][0]["account_id"] == str(first)
+    sheet = sheet_rows(assembly.board(owner)["queue"])
+    assert len(sheet) == 4  # Each cabinet's goods remain separate.
+    with pytest.raises(NotFound):
+        assembly.board(owner, uuid4())
+    with pytest.raises(NotFound):
+        assembly.refresh(owner, uuid4())
+
+
+def test_page_and_sheet_follow_same_scope_and_escape_marketplace_text(assembly, owner, client, db):
+    bind(client, assembly)
+    login(client)
+    from pack_v2.modules.orders.models import ShipmentItem
+
+    with db.transaction() as tx:
+        item = tx.scalar(select(ShipmentItem))
+        item.name = "<script>window.bad = true</script>"
+    response = client.get("/pack")
+    assert response.status_code == 200, response.text
+    assert "&lt;script&gt;" in response.text and "<script>window.bad" not in response.text
+    assert "<h1>Сборка</h1>" not in response.text
+    assert "Повторить проверку" not in response.text
+    assert "assembly-scan-icon" not in response.text and "Сканер готов" not in response.text
+    assert re.findall(r"<th>([^<]+)</th>", response.text) == [
+        "Фото",
+        "Товары",
+        "Отправление",
+        "Кабинет / Склад",
+        "Статус площадки",
+    ]
+    board = client.get("/api/v2/assembly/board").json()
+    assert board["count"] == 1 and board["queue"][0]["items"]
+    sheet = client.get("/pack/orders-sheet")
+    assert sheet.status_code == 200 and sheet.headers["cache-control"] == "no-store"
+    assert "59511155-0034-1" in sheet.text and "Печать А4" in sheet.text
+    assert "document-print.js" in sheet.text and "ANEX" in sheet.text
+    assert "&lt;script&gt;" in sheet.text and "<script>window.bad" not in sheet.text
+    assert client.get("/api/v2/assembly/board?account_id=" + str(uuid4())).status_code == 404
+
+
+def test_only_pack_permission_can_refresh_but_not_change_connections(assembly, owner, client):
+    identity = client.app.state.identity
+    packer = identity.create_user(owner, "packer", PASSWORD, "packer", frozenset({"pack"}))
+    bind(client, assembly)
+    login(client, "packer")
+    page = client.get("/pack")
+    csrf = re.search(r'name="csrf-token" content="([^"]+)"', page.text).group(1)
+    assert client.post("/api/v2/assembly/refresh", json={}).status_code == 403
+    before = len(assembly.connections.reader_factory.__self__.calls)
+    response = client.post("/api/v2/assembly/refresh", json={}, headers={"x-csrf-token": csrf})
+    assert response.status_code == 202 and len(response.json()["run_ids"]) == 1
+    assert len(assembly.connections.reader_factory.__self__.calls) == before
+    repeated = client.post("/api/v2/assembly/refresh", json={}, headers={"x-csrf-token": csrf})
+    assert repeated.json()["run_ids"] == response.json()["run_ids"]
+    assert client.get("/pack/orders-sheet").status_code == 200
+    assert client.get("/settings").status_code in (403, 303)
+    no_pack = identity.create_user(owner, "orders-only", PASSWORD, "packer", frozenset({"orders"}))
+    with pytest.raises(Forbidden):
+        assembly.refresh(no_pack)
+    assert packer.can("pack")
+
+
+def test_same_goods_aggregate_only_within_one_cabinet(assembly, owner, db):
+    remote = assembly.connections.reader_factory.__self__
+    remote.postings.append(
+        posting(
+            "90000000-0002-1",
+            tracking_number="TRACK2",
+            scanit="iiSYNTH2",
+            barcodes={"upper_barcode": "90000000-0002-1", "lower_barcode": "TRACK2"},
+            parent_posting_number=None,
+            related_postings={"related_posting_numbers": []},
+        )
+    )
+    account = assembly.connections.account_labels(owner, section="pack")[0].id
+    execute(assembly.orders, owner, account, db)
+    rows = sheet_rows(assembly.board(owner)["queue"])
+    assert len(rows) == 2
+    assert sorted(row["quantity"] for row in rows) == [2, 4]
+    assert all(len(row["postings"]) == 2 for row in rows)
+
+
+def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client):
+    import shutil
+
+    from playwright.sync_api import expect, sync_playwright
+    from test_assembly import MUFT, work
+
+    if not shutil.which("chromium"):
+        pytest.skip("System Chromium required")
+    bind(client, assembly)
+    login(client)
+    errors = []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def request(route):
+            req = route.request
+            response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
+            route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+
+        page.route("http://testserver/**", request)
+        page.route("https://**", lambda route: route.abort())
+        page.goto("http://testserver/pack")
+        expect(page.locator("[data-queue-count]")).to_have_text("1")
+        expect(page.locator(".assembly-accounts [aria-current=page]")).to_contain_text("Все заказы")
+        expect(page.get_by_role("heading", name="Сборка", exact=True)).to_have_count(0)
+        refresh = page.get_by_role("button", name="Обновить заказы", exact=True)
+        refresh.click()
+        expect(page.get_by_role("button", name="Обновляем заказы…", exact=True)).to_be_disabled()
+        work(assembly)
+        expect(refresh).to_be_enabled(timeout=15000)
+        expect(page.locator("[data-refresh-message]")).to_have_text("Заказы обновлены")
+        row = page.get_by_role("button", name="Открыть отправление 59511155-0034-1", exact=True)
+        row.focus()
+        with page.expect_response(lambda response: "/api/v2/assembly/board" in response.url):
+            page.locator("[data-assembly]").evaluate(
+                "node => node.dispatchEvent(new Event('assembly-board-change'))"
+            )
+        expect(row).to_be_focused()
+        page.screenshot(path="/tmp/ozon-pack-v2-assembly-board-desktop.png", full_page=True)
+        page.get_by_role("button", name="Открыть отправление 59511155-0034-1", exact=True).click()
+        expect(page.locator("[data-assembly-message]")).to_contain_text("Получаем актуальный состав")
+        work(assembly)
+        expect(page.locator("[data-assembly-count]")).to_have_text("0 из 3", timeout=15000)
+        expect(
+            page.locator("[data-assembly-stage], [data-scanner-state], .assembly-scan-icon")
+        ).to_have_count(0)
+        expect(page.get_by_role("button", name="Повторить проверку", exact=True)).to_have_count(0)
+        scanner = page.locator("#assembly-code")
+        scanner.fill(MUFT)
+        scanner.press("Enter")
+        expect(page.locator("[data-assembly-count]")).to_have_text("1 из 3")
+        scanner.fill("SYNTHETIC-NOT-IN-ORDER")
+        scanner.press("Enter")
+        expect(page.locator("[data-assembly-message]")).to_contain_text("не входит")
+        expect(page.locator("[data-assembly-count]")).to_have_text("1 из 3")
+        assert page.locator("[data-assembly-message]").evaluate(
+            '(node) => node.getBoundingClientRect().top > document.querySelector("#assembly-code").getBoundingClientRect().bottom'
+        )
+        page.screenshot(path="/tmp/ozon-pack-v2-assembly-modal-desktop.png", full_page=True)
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.screenshot(path="/tmp/ozon-pack-v2-assembly-modal-mobile.png", full_page=True)
+        page.get_by_role("button", name="Отменить сборку", exact=True).click()
+        page.get_by_role("link", name="К очереди", exact=True).click()
+        expect(page.locator("[data-assembled-count]")).to_have_text("0")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.add_init_script("""document.addEventListener('load', event => {
+            if(event.target.matches?.('iframe.printing-frame')) event.target.contentWindow.print = () => { window.__printed = (window.__printed || 0) + 1; };
+        }, true);""")
+        page.goto("http://testserver/pack/orders-sheet")
+        expect(page.locator("[data-a4-status]")).to_contain_text("Открыто окно печати", timeout=15000)
+        expect(page.locator("tbody tr")).to_have_count(2)
+        page.pdf(path="/tmp/ozon-pack-v2-assembly-orders-a4.pdf", prefer_css_page_size=True)
+        assert not errors
+        browser.close()

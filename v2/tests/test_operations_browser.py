@@ -1,0 +1,178 @@
+import json
+import shutil
+from uuid import uuid4
+
+import pytest
+from conftest import PASSWORD, login
+from playwright.sync_api import expect, sync_playwright
+from test_instance_data import pipeline as pipeline
+from test_operations import operations as operations
+from test_operations import sync_returns
+from test_orders import execute
+from test_readiness import ready_pipeline as ready_pipeline
+
+
+@pytest.fixture
+def page(operations, client):
+    if not shutil.which("chromium"):
+        pytest.skip("System Chromium required")
+    login(client)
+    errors = []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
+        context = browser.new_context(viewport={"width": 1440, "height": 1000})
+        page = context.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def request(route):
+            req = route.request
+            response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
+            route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+
+        page.route("https://**", lambda route: route.abort())
+        page.route("http://testserver/**", request)
+        page.route("https://testserver/**", request)
+        yield page, errors
+        assert not errors
+        context.close()
+        browser.close()
+
+
+def test_staff_ui_creates_and_updates_without_losing_sections(page, client):
+    browser, _ = page
+    browser.goto("http://testserver/settings?tab=staff")
+    browser.get_by_role("button", name="Добавить сотрудника", exact=True).click()
+    dialog = browser.locator("[data-staff-dialog]")
+    dialog.get_by_label("Логин", exact=True).fill("browser-operator")
+    dialog.get_by_label("Пароль", exact=True).fill(PASSWORD)
+    dialog.get_by_role("button", name="Сохранить", exact=True).click()
+    row = browser.get_by_role("row").filter(has_text="browser-operator")
+    expect(row).to_be_visible()
+    row.get_by_role("button", name="Изменить", exact=True).click()
+    dialog.get_by_role("checkbox", name="Журнал", exact=True).check()
+    dialog.get_by_role("checkbox", name="Активен", exact=True).uncheck()
+    dialog.get_by_role("button", name="Сохранить", exact=True).click()
+    expect(browser.get_by_role("row").filter(has_text="browser-operator")).to_contain_text("Отключён")
+    browser.screenshot(path="/tmp/ozon-pack-v2-staff.png", full_page=True)
+
+
+def test_bulk_ui_recovers_refusal_and_preserves_command_after_network_loss(page, operations, owner):
+    browser, _ = page
+    assembly, _, _, account = operations[2]
+    execute(assembly.orders, owner, account, assembly.db)
+    attempts = []
+    operation_id = str(uuid4())
+
+    def intercept(route):
+        if route.request.url.endswith("/status"):
+            route.fulfill(json=[{"status": "succeeded", "id": operation_id}])
+        elif route.request.url.endswith("/recheck"):
+            route.fulfill(json={"ok": True})
+        else:
+            attempts.append(json.loads(route.request.post_data))
+            if len(attempts) == 1:
+                route.fulfill(status=409, json={"detail": "Заказ уже обрабатывается"})
+            elif len(attempts) == 2:
+                route.abort()
+            else:
+                route.fulfill(json={"operation_ids": [operation_id]})
+
+    browser.route("**/api/v2/order-operations**", intercept)
+    browser.goto("http://testserver/orders")
+    browser.locator("[data-operation-shipment]").first.check()
+    run = browser.locator("[data-operation-run]")
+    run.click()
+    expect(browser.locator("[data-operation-notice]")).to_have_text("Заказ уже обрабатывается")
+    expect(run).to_have_text("Выполнить для выбранных")
+    run.click()
+    expect(run).to_have_text("Проверить результат")
+    run.click()
+    expect(browser.locator("[data-operation-notice]")).to_contain_text("Готово: 1 из 1")
+    expect(run).to_have_text("Выполнить для выбранных")
+    assert attempts[0]["command_id"] != attempts[1]["command_id"]
+    assert attempts[1]["command_id"] == attempts[2]["command_id"]
+
+
+def test_received_return_scan_confirmation_report_and_print(operations, owner, page):
+    sync_returns(operations, owner)
+    browser, _ = page
+    browser.goto("http://testserver/returns?state=received")
+    browser.locator("[data-return-select]").check()
+    browser.get_by_role("button", name="Создать акт по выбранным", exact=True).click()
+    expect(browser.locator("[data-return-act]")).to_be_visible()
+    scanner = browser.locator("#return-scan")
+    scanner.fill("OZN634662543")
+    scanner.press("Enter")
+    expect(browser.locator("[data-return-message]")).to_have_text("Товар принят")
+    confirm = browser.get_by_role("button", name="Подтвердить акт", exact=True)
+    expect(confirm).to_be_enabled()
+    browser.screenshot(path="/tmp/ozon-pack-v2-return-act.png", full_page=True)
+    confirm.click()
+    expect(browser.locator("[data-return-act]")).to_have_attribute("data-readonly", "true")
+    browser.goto("http://testserver/reports/returns")
+    expect(browser.get_by_role("link").filter(has_text="№1")).to_have_count(1)
+    browser.get_by_role("link").filter(has_text="№1").click()
+    expect(browser.locator("[data-return-save]")).to_have_count(0)
+    browser.set_viewport_size({"width": 390, "height": 844})
+    assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    browser.screenshot(path="/tmp/ozon-pack-v2-return-mobile.png", full_page=True)
+
+
+def test_folder_handle_persists_and_is_isolated_between_users(page, client, owner):
+    browser, _ = page
+    browser.add_init_script(
+        "window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('Стикеры',{create:true})"
+    )
+    browser.goto("https://testserver/settings?tab=printing")
+    chooser = browser.get_by_role("button", name="Выбрать папку", exact=True)
+    expect(chooser).to_be_enabled()
+    chooser.click()
+    expect(browser.locator("[data-download-folder]")).to_have_value("Стикеры")
+    browser.reload()
+    expect(browser.locator("[data-download-folder]")).to_have_value("Стикеры")
+    assert browser.evaluate(
+        "window.PackDownloads.save(new Blob(['%PDF-test-file'],{type:'application/pdf'}),'TEST-LABEL.pdf')"
+    )
+    assert (
+        browser.evaluate(
+            "(async () => { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('Стикеры'); return (await (await dir.getFileHandle('TEST-LABEL.pdf')).getFile()).text(); })()"
+        )
+        == "%PDF-test-file"
+    )
+    client.app.state.identity.create_user(owner, "different-user", PASSWORD, "packer", frozenset({"pack"}))
+    client.cookies.clear()
+    login(client, "different-user")
+    browser.goto("https://testserver/settings/printing")
+    expect(browser.locator("[data-download-folder]")).to_have_value("Загрузки браузера")
+    assert browser.evaluate("window.PackDownloads.save(new Blob(['%PDF-test-file']),'OTHER.pdf')") is False
+
+
+def test_return_scan_lost_ack_recovers_receipt_without_second_unit(operations, owner, page, client):
+    sync_returns(operations, owner)
+    browser, _ = page
+    browser.goto("http://testserver/returns?state=received")
+    browser.locator("[data-return-select]").check()
+    browser.get_by_role("button", name="Создать акт по выбранным", exact=True).click()
+    expect(browser.locator("[data-return-act]")).to_be_visible()
+    dropped = False
+
+    def lose_ack(route):
+        nonlocal dropped
+        req = route.request
+        response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
+        if req.method == "POST" and not dropped:
+            dropped = True
+            route.abort("failed")
+        else:
+            route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+
+    browser.route("http://testserver/api/v2/returns/acts/*", lose_ack)
+    scanner = browser.locator("#return-scan")
+    scanner.fill("OZN634662543")
+    scanner.press("Enter")
+    expect(browser.locator("[data-return-message]")).to_contain_text("Не удалось подтвердить сохранение")
+    assert "OZN634662543" not in browser.evaluate("JSON.stringify(sessionStorage)")
+    browser.reload()
+    expect(browser.locator("[data-return-message]")).to_have_text("Товар принят")
+    expect(browser.locator("[data-return-line] td").nth(2)).to_have_text("1 / 1")
+    expect(browser.get_by_role("button", name="Подтвердить акт", exact=True)).to_be_enabled()

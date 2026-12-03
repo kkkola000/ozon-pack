@@ -1,0 +1,208 @@
+from typing import Annotated
+from urllib.parse import urlencode
+from uuid import UUID
+
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from pack_v2.web.deps import check_csrf, current
+from pack_v2.web.query import SHIPMENT_STATES as STATES
+from pack_v2.web.query import AccountFilter, DayFilter, msk
+from pack_v2.web.views import render
+
+LABELS = {
+    "assembly_completed": "Сборка завершена",
+    "instance_submission_rejected": "Дополнительные данные отклонены",
+    "instance_submission_accepted": "Дополнительные данные приняты",
+    "yandex_instance_data_not_written": "Данные не записаны в Яндекс Маркете",
+    "orders_sync_failed": "Ошибка загрузки заказов",
+    "returns_sync_failed": "Ошибка загрузки возвратов",
+    "returns_missing": "Статус возвратов требует сверки",
+    "assembly_unit_scanned": "Товар отсканирован",
+    "assembly_error": "Ошибка сборки",
+    "assembly_readiness_confirmed": "Готовность подтверждена площадкой",
+    "assembly_products_verified": "Товары проверены",
+    "assembly_cancelled": "Сборка отменена",
+    "return_act_created": "Создан акт возврата",
+    "return_act_mark": "Отметка возврата",
+    "return_act_scan": "Приёмка сканированием",
+    "return_act_confirm": "Акт возврата подтверждён",
+    "marking_released_return": "Честный знак отвязан по акту",
+    "marking_released_admin": "Честный знак отвязан администратором",
+    "staff_updated": "Изменён сотрудник",
+    "user_created": "Добавлен сотрудник",
+    "login_succeeded": "Вход в панель",
+    "login_failed": "Неудачный вход",
+    "logout": "Выход из панели",
+    "report_cutoff_set": "Изменено закрытие дня",
+    "orders_sync_requested": "Запрошены заказы",
+    "orders_sync_succeeded": "Заказы загружены",
+    "returns_sync_requested": "Запрошены возвраты",
+    "returns_sync_succeeded": "Возвраты загружены",
+    "catalog_sync_requested": "Запрошен каталог",
+    "catalog_sync_succeeded": "Каталог загружен",
+}
+
+for dataset, title in (("orders", "Заказы"), ("catalog", "Каталог"), ("returns", "Возвраты")):
+    for state, label in (
+        ("retrying", "повтор загрузки"),
+        ("stale", "загрузка требует обновления"),
+        ("failed", "ошибка загрузки"),
+    ):
+        LABELS.setdefault(f"{dataset}_sync_{state}", f"{title}: {label}")
+
+
+class Cutoff(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    cutoff: str = Field(min_length=5, max_length=5)
+    revision: int = Field(ge=0, strict=True)
+
+
+def build_router():
+    router = APIRouter()
+
+    @router.get("/reports")
+    def page(
+        request: Request,
+        day: DayFilter = None,
+        account_id: AccountFilter = None,
+        page: Annotated[int, Query(ge=1, le=10000)] = 1,
+    ):
+        saved = current(request)
+        saved.user.require("reports")
+        return render(
+            request,
+            "reports.html",
+            saved=saved,
+            title="Отчёты",
+            active_tab="reports",
+            result=request.app.state.reports.listing(saved.user, day=day, account_id=account_id, page=page),
+            accounts=request.app.state.connections.account_labels(saved.user, section="reports"),
+            selected_account=account_id,
+            page_url=lambda number: "/reports?" + urlencode(dict(request.query_params, page=number)),
+            states=STATES,
+            msk=msk,
+        )
+
+    @router.get("/reports/export.csv")
+    def export(request: Request, day: DayFilter = None, account_id: AccountFilter = None):
+        blob = request.app.state.reports.csv(current(request).user, day=day, account_id=account_id)
+        return Response(
+            blob,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": 'attachment; filename="shipments.csv"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @router.get("/reports/returns")
+    def return_acts(
+        request: Request,
+        account_id: AccountFilter = None,
+        day: DayFilter = None,
+        page: Annotated[int, Query(ge=1, le=10000)] = 1,
+    ):
+        saved = current(request)
+        saved.user.require("reports")
+        return render(
+            request,
+            "return_reports.html",
+            saved=saved,
+            title="Акты возвратов",
+            active_tab="reports",
+            history=request.app.state.returns.act_history(
+                saved.user, account_id=account_id, day=day, page=page
+            ),
+            accounts=request.app.state.connections.account_labels(saved.user, section="reports"),
+            selected_account=account_id,
+            day=day,
+            page_url=lambda number: "/reports/returns?" + urlencode(dict(request.query_params, page=number)),
+            msk=msk,
+        )
+
+    @router.get("/reports/returns/{act_id}")
+    def return_act(request: Request, act_id: UUID):
+        saved = current(request)
+        saved.user.require("reports")
+        return render(
+            request,
+            "return_act.html",
+            saved=saved,
+            title="Акт возврата",
+            active_tab="reports",
+            act=request.app.state.returns.detail(saved.user, act_id, section="reports"),
+            msk=msk,
+            readonly=True,
+            printing=False,
+        )
+
+    @router.get("/reports/returns/{act_id}/print")
+    def print_act(request: Request, act_id: UUID):
+        saved = current(request)
+        saved.user.require("reports")
+        return render(
+            request,
+            "return_act.html",
+            saved=saved,
+            title="Акт возврата",
+            active_tab="reports",
+            act=request.app.state.returns.detail(saved.user, act_id, section="reports"),
+            msk=msk,
+            readonly=True,
+            printing=True,
+        )
+
+    @router.get("/reports/returns/{act_id}/document.pdf")
+    def act_pdf(request: Request, act_id: UUID):
+        saved = current(request)
+        content = request.app.state.returns.act_pdf(saved.user, act_id, section="reports")
+        return Response(
+            content,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": 'attachment; filename="return-act.pdf"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @router.get("/logs")
+    def logs(
+        request: Request,
+        account_id: AccountFilter = None,
+        kind: Annotated[str, Query(max_length=80)] = "",
+        q: Annotated[str, Query(max_length=256)] = "",
+        page: Annotated[int, Query(ge=1, le=10000)] = 1,
+    ):
+        saved = current(request)
+        saved.user.require("logs")
+        return render(
+            request,
+            "logs.html",
+            saved=saved,
+            title="Журнал",
+            active_tab="logs",
+            result=request.app.state.reports.logs(
+                saved.user, account_id=account_id, kind=kind, query=q, page=page
+            ),
+            accounts=request.app.state.connections.account_labels(saved.user, section="logs"),
+            selected_account=account_id,
+            kind=kind,
+            q=q,
+            labels=LABELS,
+            page_url=lambda number: "/logs?" + urlencode(dict(request.query_params, page=number)),
+            msk=msk,
+        )
+
+    @router.get("/api/v2/reports/settings")
+    def settings(request: Request):
+        return request.app.state.reports.settings(current(request).user)
+
+    @router.put("/api/v2/reports/settings")
+    def save(request: Request, payload: Cutoff):
+        saved = current(request)
+        check_csrf(saved, request.headers.get("x-csrf-token", ""))
+        return request.app.state.reports.set_cutoff(saved.user, payload.cutoff, payload.revision)
+
+    return router

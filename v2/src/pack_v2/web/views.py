@@ -1,0 +1,107 @@
+from zoneinfo import ZoneInfo
+
+from fastapi import Request
+
+from pack_v2.modules.identity.public import ROLES, Authenticated
+from pack_v2.shared.document_basis import document_basis
+
+NAV = (
+    ("pack", "Сборка", "/pack"),
+    ("orders", "Заказы", "/orders"),
+    ("returns", "Возвраты", "/returns"),
+    ("products", "Товары", "/products"),
+)
+REPORTS = (
+    ("reports", "Отчёты", "/reports"),
+    ("logs", "Журнал", "/logs"),
+    ("stickers", "Стикеры", "/reports/stickers"),
+)
+TABS = {
+    "printing": (
+        "Сборка и печать",
+        "",
+    ),
+    "accounts": ("Кабинеты", ""),
+    "returns": ("Возвраты", "Синхронизация и приёмка доступны в разделе «Возвраты»."),
+    "staff": ("Сотрудники", ""),
+}
+ACCOUNT_STATUSES = {
+    "unverified": ("Не проверен", ""),
+    "checking": ("Проверяется", "accent"),
+    "passed": ("Чтение доступно", "ok"),
+    "partial": ("Доступ частичный", "warn"),
+    "failed": ("Нет доступа", "err"),
+    "unavailable": ("Повторите проверку", "warn"),
+}
+NOTICES = {
+    "saved": "Кабинет сохранён",
+    "updated": "Настройки кабинета сохранены",
+    "checked": "Проверка завершена. Результат указан под кабинетом",
+    "active": "Состояние кабинета изменено",
+}
+
+
+def render(request: Request, template: str, *, saved: Authenticated | None = None, **context):
+    user = saved.user if saved else None
+    return request.app.state.templates.TemplateResponse(
+        request=request,
+        name=template,
+        context={
+            "user": user,
+            "csrf": saved.csrf_token if saved else "",
+            "roles": ROLES,
+            "nav": [v for v in NAV if user and user.can(v[0])],
+            "reports_nav": [v for v in REPORTS if user and user.can(v[0])],
+            "active_tab": "",
+            "document_basis": document_basis,
+            **context,
+        },
+    )
+
+
+def settings_page(
+    request: Request,
+    saved: Authenticated,
+    tab: str = "printing",
+    *,
+    error: str | None = None,
+    form: dict | None = None,
+    status: int = 200,
+    printing_only: bool = False,
+):
+    saved.user.require("printing" if printing_only else "settings")
+    selected = "printing" if printing_only else tab if tab in TABS else "printing"
+    accounts = request.app.state.connections.list_accounts(saved.user) if selected == "accounts" else []
+    response = render(
+        request,
+        "settings.html",
+        saved=saved,
+        tabs={"printing": TABS["printing"]} if printing_only else TABS,
+        printing=request.app.state.printing.settings(saved.user) if selected == "printing" else None,
+        report_settings=request.app.state.reports.settings(saved.user)
+        if selected == "printing" and saved.user.can("settings")
+        else None,
+        selected=selected,
+        staff=request.app.state.identity.list_users(saved.user) if selected == "staff" else [],
+        sections={
+            "pack": "Сборка",
+            "orders": "Заказы",
+            "returns": "Возвраты",
+            "products": "Товары",
+            "reports": "Отчёты",
+            "logs": "Журнал",
+            "stickers": "Стикеры",
+        },
+        title="Настройки",
+        active_tab="settings",
+        accounts=accounts,
+        account_statuses=ACCOUNT_STATUSES,
+        notice=NOTICES.get(request.query_params.get("notice")) if not error else None,
+        error=error,
+        form=form or {},
+        msk=lambda value: (
+            value.astimezone(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M") if value else ""
+        ),
+    )
+    response.status_code = status
+    return response
