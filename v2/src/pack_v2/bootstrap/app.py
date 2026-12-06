@@ -66,7 +66,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0025_a4_printing"
+SCHEMA_REVISION = "0026_assembly_refresh"
 
 
 def create_app(

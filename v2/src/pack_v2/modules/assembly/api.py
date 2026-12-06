@@ -109,8 +109,12 @@ def build_router():
         )
 
     @router.get("/api/v2/assembly/board")
-    def board(request: Request, account_id: AccountFilter = None):
-        return request.app.state.assembly.board(_actor(request).user, account_id)
+    def board(
+        request: Request,
+        account_id: AccountFilter = None,
+        run_id: Annotated[list[UUID] | None, Query(max_length=100)] = None,
+    ):
+        return request.app.state.assembly.board(_actor(request).user, account_id, run_ids=run_id)
 
     @router.post("/api/v2/assembly/refresh", status_code=202)
     def refresh(request: Request, payload: SyncRequest):

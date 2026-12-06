@@ -23,7 +23,7 @@ def accounts(service, actor, account_id=None):
     return labels
 
 
-def board(service, actor, account_id=None):
+def board(service, actor, account_id=None, *, run_ids=None):
     labels = accounts(service, actor, account_id)
     now = datetime.now(UTC)
     day = now.astimezone(ZoneInfo("Europe/Moscow")).date()
@@ -97,7 +97,9 @@ def board(service, actor, account_id=None):
             "count": sum(counts[aid] for aid in selected),
             "assembled": len({sid for sid, aid in today.items() if aid in selected}),
             "queue": queue,
-            "syncs": service.orders.packing_syncs(tx, {aid: labels[aid] for aid in selected}),
+            "syncs": service.orders.packing_syncs(
+                tx, {aid: labels[aid] for aid in selected}, run_ids=run_ids
+            ),
         }
 
 

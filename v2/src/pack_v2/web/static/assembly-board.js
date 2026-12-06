@@ -5,9 +5,8 @@
   const csrf = document.querySelector('meta[name=csrf-token]').content;
   const refresh = root.querySelector('[data-orders-refresh]');
   const message = root.querySelector('[data-refresh-message]');
-  const scope = root.dataset.account ? '?account_id=' + encodeURIComponent(root.dataset.account) : '';
   let loading = false, posting = false, tracked = new Set(), pendingReload = false, submissionErrors = [], lastRows = null;
-  let pollTimer = null, generation = 0;
+  let pollTimer = null, successTimer = null, successUntil = 0, generation = 0;
   const element = (tag, text, cls) => {
     const node = document.createElement(tag);
     if (text !== undefined) node.textContent = text;
@@ -16,7 +15,23 @@
   };
   function note(text, error = false) {
     message.textContent = text; message.hidden = !text;
-    message.className = 'notice' + (error ? ' error' : '');
+    message.className = 'assembly-refresh-message small ' + (error ? 'access-error' : 'muted');
+  }
+  function refreshButton() {
+    const waiting = posting || tracked.size > 0;
+    refresh.disabled = waiting;
+    refresh.classList.toggle('is-pending', waiting);
+    refresh.textContent = waiting ? 'Обновляем заказы…' : successUntil > Date.now() ? 'Обновлено' : 'Обновить заказы';
+  }
+  function finishRefresh(errors) {
+    tracked.clear(); submissionErrors = [];
+    note(errors.join('. '), errors.length > 0);
+    if (!errors.length) {
+      successUntil = Date.now() + 2000;
+      clearTimeout(successTimer);
+      successTimer = setTimeout(() => { successUntil = 0; refreshButton(); }, 2000);
+    }
+    refreshButton();
   }
   function render(board) {
     for (const badge of root.querySelectorAll('[data-account-count]')) {
@@ -65,34 +80,32 @@
       lastRows = signature;
       if (focused) [...root.querySelectorAll('[data-open-shipment]')].find(row => row.dataset.openShipment === focused)?.focus();
     }
-    const active = board.syncs.filter(s => ['queued', 'running', 'retrying'].includes(s.status));
-    if (!tracked.size && active.length) tracked = new Set(active.map(s => s.id));
     const jobs = board.syncs.filter(s => tracked.has(s.id));
-    const waiting = active.length > 0;
-    refresh.disabled = posting || waiting;
-    refresh.classList.toggle('is-pending', posting || waiting);
-    refresh.textContent = posting || waiting ? 'Обновляем заказы…' : 'Обновить заказы';
-    if (tracked.size && waiting && !posting) {
-      const progress = jobs.map(run => {
-        const account = board.accounts.find(a => a.id === run.account_id)?.title || 'Кабинет';
-        const state = run.status === 'queued' ? 'ожидает очереди' : run.status === 'retrying' ? 'повтор после ошибки площадки' : run.status === 'running' ? `загружено ${run.items || 0}, страниц ${run.pages || 0}` : run.status === 'succeeded' ? 'обновлён' : run.error || 'не обновлён';
-        return `${account}: ${state}`;
-      });
-      note([...submissionErrors, ...progress].join('. '), submissionErrors.length > 0 || jobs.some(run => ['failed', 'stale'].includes(run.status)));
+    if (tracked.size && !posting) {
+      if (jobs.length !== tracked.size) {
+        finishRefresh([...submissionErrors, 'Не удалось подтвердить обновление. Проверьте доступность кабинетов и повторите запрос']);
+      } else if (jobs.every(run => ['succeeded', 'failed', 'stale'].includes(run.status))) {
+        finishRefresh([...submissionErrors, ...jobs.filter(run => run.status !== 'succeeded').map(run => run.error || 'Не удалось обновить заказы кабинета')]);
+      } else {
+        const progress = jobs.map(run => {
+          const account = board.accounts.find(a => a.id === run.account_id)?.title || 'Кабинет';
+          const state = run.status === 'queued' ? 'ожидает очереди' : run.status === 'retrying' ? 'повтор после ошибки площадки' : run.status === 'running' ? `загружено ${run.items || 0}, страниц ${run.pages || 0}` : run.status === 'succeeded' ? 'обновлён' : run.error || 'не обновлён';
+          return `${account}: ${state}`;
+        });
+        note([...submissionErrors, ...progress].join('. '), submissionErrors.length > 0 || jobs.some(run => ['failed', 'stale'].includes(run.status)));
+      }
     }
-    if (tracked.size && !waiting && !posting) {
-      const errors = [...submissionErrors, ...jobs.filter(s => ['failed', 'stale'].includes(s.status)).map(s => s.error || 'Не удалось обновить заказы кабинета')];
-      note(errors.length ? errors.join('. ') : 'Заказы обновлены', errors.length > 0);
-      submissionErrors = [];
-      tracked.clear();
-    }
+    refreshButton();
   }
   async function reload() {
     if (loading) { pendingReload = true; return; }
     loading = true;
     const requestedGeneration = generation;
     try {
-      const response = await fetch('/api/v2/assembly/board' + scope, {signal:AbortSignal.timeout(15000)});
+      const query = new URLSearchParams();
+      if (root.dataset.account) query.set('account_id', root.dataset.account);
+      for (const id of tracked) query.append('run_id', id);
+      const response = await fetch('/api/v2/assembly/board?' + query, {signal:AbortSignal.timeout(15000)});
       if (!response.ok) throw new Error('Не удалось обновить список заказов');
       const board = await response.json();
       if (requestedGeneration === generation) render(board);
@@ -107,7 +120,8 @@
   refresh.addEventListener('click', async () => {
     if (posting || refresh.disabled) return;
     generation++;
-    posting = true; refresh.disabled = true; refresh.classList.add('is-pending'); refresh.textContent = 'Обновляем заказы…';
+    clearTimeout(successTimer); successUntil = 0;
+    posting = true; refreshButton();
     note('Запрашиваем свежие заказы у площадок…');
     try {
       const response = await fetch('/api/v2/assembly/refresh', {
@@ -118,9 +132,9 @@
       const result = await response.json();
       if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Не удалось запросить заказы');
       tracked = new Set(result.run_ids); submissionErrors = result.errors;
-      note(result.errors.length ? result.errors.join('. ') : tracked.size ? 'Заказы загружаются…' : 'Нет активных кабинетов для обновления', result.errors.length > 0);
+      note(result.errors.length ? result.errors.join('. ') : tracked.size ? 'Заказы загружаются…' : 'Нет активных кабинетов для обновления', result.errors.length > 0 || !tracked.size);
     } catch (error) { note(error.message || 'Не удалось запросить заказы', true); }
-    finally { generation++; posting = false; refresh.disabled = false; refresh.classList.remove('is-pending'); refresh.textContent = 'Обновить заказы'; reload(); }
+    finally { generation++; posting = false; refreshButton(); reload(); }
   });
   root.addEventListener('assembly-board-change', reload);
   function schedulePoll() { clearTimeout(pollTimer); pollTimer = setTimeout(poll, tracked.size ? 1000 : 15000); }

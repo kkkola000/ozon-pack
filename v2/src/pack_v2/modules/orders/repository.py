@@ -332,7 +332,7 @@ def apply_page(tx, run, snapshots, catalog):
     tx.flush()
 
 
-def candidates(tx, account_id, run_id, after=None):
+def candidates(tx, account_id, run_id, after=None, *, states=None):
     query = (
         select(Shipment.id, ShipmentRef.value)
         .join(ShipmentRef, ShipmentRef.shipment_id == Shipment.id)
@@ -344,6 +344,8 @@ def candidates(tx, account_id, run_id, after=None):
             ShipmentRef.authoritative.is_(True),
         )
     )
+    if states is not None:
+        query = query.where(Shipment.state.in_(states))
     if after:
         query = query.where(Shipment.id > after)
     return tx.execute(query.order_by(Shipment.id).limit(100)).all()
@@ -419,6 +421,10 @@ def complete(tx, run, order_id=None):
 
 def relink_batch(tx, run, catalog, after=None):
     query = select(ShipmentItem).where(ShipmentItem.account_id == run.account_id)
+    if run.mode == "assembly":
+        query = query.join(Shipment, Shipment.id == ShipmentItem.shipment_id).where(
+            Shipment.last_seen_run_id == run.id
+        )
     if after:
         query = query.where(ShipmentItem.id > after)
     items = tx.scalars(query.order_by(ShipmentItem.id).limit(200)).all()

@@ -607,8 +607,12 @@ body.assembly-is-open { overflow: hidden; }
 .assembly-home-scanner { display: block; border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
 .assembly-home-scanner form, .assembly-modal-scanner form { width: 100%; padding: 10px 14px; }
 .assembly-home-scanner input, .assembly-modal-scanner input { min-height: 48px; }
-.assembly-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); }
+.assembly-summary { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); }
 .assembly-counters, .assembly-summary-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.assembly-summary-actions { align-items: flex-start; }
+.assembly-refresh { width: 220px; max-width: 100%; }
+.assembly-refresh > .btn { width: 100%; }
+.assembly-refresh-message { margin: 8px 0 0; overflow-wrap: anywhere; }
 .assembly-counter { display: inline-flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--surface-2); border-radius: 12px; color: var(--muted); }
 .assembly-counter b { font-size: 24px; color: var(--text); }
 .assembly-counter b.access-ok { color: var(--ok); }

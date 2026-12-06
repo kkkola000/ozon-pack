@@ -459,24 +459,28 @@ def test_automatic_sync_uses_working_list_then_periodic_full_refresh(setup_order
     assert "statuses" not in calls[0]["filter"] and "statuses" in calls[1]["filter"]
 
 
-def test_assembly_refresh_uses_working_orders_after_full_baseline_and_keeps_daily_full(
+def test_assembly_refresh_is_scoped_and_does_not_postpone_background_full_sync(
     setup_orders, owner, db
 ):
     orders, _, _, account, remote = setup_orders
     first = UUID(orders.packing_request_sync(owner, [account])["run_ids"][0])
-    assert saved_run(db, first).mode == "full"
+    assert saved_run(db, first).mode == "assembly"
     orders.perform(Queue(db).claim())
     second = UUID(orders.packing_request_sync(owner, [account])["run_ids"][0])
-    assert saved_run(db, second).mode == "working"
+    assert saved_run(db, second).mode == "assembly"
     assert orders.packing_request_sync(owner, [account])["run_ids"] == [str(second)]
     orders.perform(Queue(db).claim())
+    orders.schedule(5)
     with db.transaction() as tx:
-        tx.get(OrderSync, first).finished_at -= timedelta(days=2)
-    third = UUID(orders.packing_request_sync(owner, [account])["run_ids"][0])
-    assert saved_run(db, third).mode == "full"
+        third = tx.scalar(select(OrderSync.id).where(OrderSync.mode == "full"))
+    assert third is not None
     orders.perform(Queue(db).claim())
     filters = [body["filter"] for path, body, _ in remote.calls if path == "/v4/posting/fbs/list"]
-    assert ["statuses" in value for value in filters] == [False, True, False]
+    assert [value.get("statuses") for value in filters] == [
+        ["awaiting_deliver", "awaiting_packaging"],
+        ["awaiting_deliver", "awaiting_packaging"],
+        None,
+    ]
 
 
 def test_rotation_and_expired_lease_cannot_publish_old_results(setup_orders, owner, db):

@@ -211,23 +211,23 @@ class Orders:
         ids, errors = [], []
         for account_id in account_ids:
             try:
-                ids.append(str(self.sync._enqueue(account_id, actor.id, prefer_incremental=True)))
+                ids.append(str(self.packing_sync._enqueue(account_id, actor.id)))
             except DomainError as error:
                 errors.append(str(error))
         return {"run_ids": ids, "errors": errors}
 
     @staticmethod
-    def packing_syncs(tx, accounts):
+    def packing_syncs(tx, accounts, run_ids=None):
         from pack_v2.infrastructure.models import Job
 
-        runs = list(
-            tx.scalars(
-                select(OrderSync)
-                .where(OrderSync.account_id.in_(accounts), OrderSync.mode != "point")
-                .distinct(OrderSync.account_id)
-                .order_by(OrderSync.account_id, OrderSync.created_at.desc(), OrderSync.id.desc())
+        query = select(OrderSync).where(OrderSync.account_id.in_(accounts), OrderSync.mode == "assembly")
+        if run_ids:
+            query = query.where(OrderSync.id.in_(run_ids)).order_by(OrderSync.created_at, OrderSync.id)
+        else:
+            query = query.distinct(OrderSync.account_id).order_by(
+                OrderSync.account_id, OrderSync.created_at.desc(), OrderSync.id.desc()
             )
-        )
+        runs = list(tx.scalars(query))
         jobs = {j.id: j for j in tx.scalars(select(Job).where(Job.id.in_([r.job_id for r in runs])))}
         result, now = [], datetime.now(UTC)
         for run in runs:
@@ -311,17 +311,12 @@ class Orders:
         connections.avito_resolver = self.avito_identity
         self.lookback_days = lookback_days
         self.on_observed = None
-        self.sync = AccountSync(
-            db,
-            connections,
-            OrderSync,
+        options = dict(
             kind="orders.sync",
             dataset="shipments",
             section="orders",
             complete=self._complete,
-            scope=lambda model: model.mode != "point",
             begin=self._begin,
-            prepare_run=self._prepare,
             context_values=lambda run: {
                 "since": run.since,
                 "until": run.until,
@@ -329,6 +324,22 @@ class Orders:
                 "target": run.target_shipment_id,
                 "expected_revision": run.expected_shipment_revision,
             },
+        )
+        self.sync = AccountSync(
+            db,
+            connections,
+            OrderSync,
+            **options,
+            scope=lambda model: model.mode.in_(("full", "working")),
+            prepare_run=self._prepare,
+        )
+        self.packing_sync = AccountSync(
+            db,
+            connections,
+            OrderSync,
+            **options,
+            scope=lambda model: model.mode == "assembly",
+            prepare_run=lambda tx, source, automatic, now: self._prepare_window(tx, source, now, "assembly"),
         )
 
     def _prepare(self, tx, source, prefer_incremental, now):
@@ -343,13 +354,43 @@ class Orders:
             .order_by(OrderSync.finished_at.desc())
             .limit(1)
         )
-        mode = "working" if prefer_incremental and last_full and last_full > now - timedelta(days=1) else "full"
+        mode = (
+            "working" if prefer_incremental and last_full and last_full > now - timedelta(days=1) else "full"
+        )
+        return self._prepare_window(tx, source, now, mode)
+
+    @staticmethod
+    def _retry_until(tx, account_id, credential_revision, now):
+        return tx.scalar(
+            select(OrderSync.retry_at)
+            .where(
+                OrderSync.account_id == account_id,
+                OrderSync.credential_revision == credential_revision,
+                OrderSync.mode.in_(("full", "working", "assembly")),
+                OrderSync.retry_at > now,
+            )
+            .order_by(OrderSync.retry_at.desc())
+            .limit(1)
+        )
+
+    def _prepare_window(self, tx, source, now, mode):
+        if self._retry_until(tx, source.account_id, source.credential_revision, now):
+            raise DomainError("Площадка попросила повторить загрузку позже")
         return {"since": now - timedelta(days=self.lookback_days), "until": now, "mode": mode}
 
     def _begin(self, tx, run):
         # A command may have waited for a stopped/busy worker. Read a current window.
         run.until = run.started_at
         run.since = run.until - timedelta(days=self.lookback_days)
+        if run.mode != "point":
+            retry_at = self._retry_until(tx, run.account_id, run.credential_revision, run.until)
+            if retry_at:
+                source = self.connections.source_at_revision(tx, run.account_id, run.credential_revision)
+                raise ReadError(
+                    "rate_limited",
+                    retry_after=(retry_at - run.until).total_seconds(),
+                    marketplace=source.marketplace,
+                )
         if run.mode == "point":
             saved = packing.lock_shipment(tx, run.target_shipment_id)
             if saved.account_id != run.account_id:
@@ -640,8 +681,15 @@ class Orders:
 
             context.write(apply)
             return
+        assembly_only = config["mode"] == "assembly"
         states = (
-            None if config["mode"] == "full" else ("awaiting_assembly", "awaiting_dispatch", "in_delivery")
+            None
+            if config["mode"] == "full"
+            else (
+                ("awaiting_assembly", "awaiting_dispatch")
+                if assembly_only
+                else ("awaiting_assembly", "awaiting_dispatch", "in_delivery")
+            )
         )
         for page in reader.iter_shipments(config["since"], config["until"], states=states):
             if final:
@@ -653,7 +701,9 @@ class Orders:
         after = None
         while True:
             pending = context.write(
-                lambda tx, run, after=after: store.candidates(tx, run.account_id, run.id, after)
+                lambda tx, run, after=after: store.candidates(
+                    tx, run.account_id, run.id, after, states=states if assembly_only else None
+                )
             )
             if not pending:
                 break

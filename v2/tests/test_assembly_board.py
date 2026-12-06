@@ -206,12 +206,36 @@ def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client)
         expect(page.locator("[data-queue-count]")).to_have_text("1")
         expect(page.locator(".assembly-accounts [aria-current=page]")).to_contain_text("Все заказы")
         expect(page.get_by_role("heading", name="Сборка", exact=True)).to_have_count(0)
-        refresh = page.get_by_role("button", name="Обновить заказы", exact=True)
+        refresh = page.locator("[data-orders-refresh]")
+        expect(page.locator("[data-refresh-message]")).to_be_hidden()
         refresh.click()
         expect(page.get_by_role("button", name="Обновляем заказы…", exact=True)).to_be_disabled()
+        message = page.locator("[data-refresh-message]")
+        expect(message).to_be_visible()
+        button_box, message_box = refresh.bounding_box(), message.bounding_box()
+        assert message_box["y"] >= button_box["y"] + button_box["height"]
+        assert abs(message_box["x"] - button_box["x"]) < 2
+        page.screenshot(path="/tmp/ozon-pack-v2-refresh-progress.png", full_page=True)
+        remote = assembly.connections.reader_factory.__self__
+        remote.fbs_mode = "denied"
+        work(assembly)
+        expect(refresh).to_have_text("Обновить заказы", timeout=15000)
+        expect(message).to_be_visible()
+        expect(message).to_have_class(re.compile("access-error"))
+        remote.fbs_mode = "ok"
+        refresh.click()
         work(assembly)
         expect(refresh).to_be_enabled(timeout=15000)
-        expect(page.locator("[data-refresh-message]")).to_have_text("Заказы обновлены")
+        expect(refresh).to_have_text("Обновлено")
+        expect(message).to_be_hidden()
+        with page.expect_response(lambda response: "/api/v2/assembly/board" in response.url):
+            page.locator("[data-assembly]").evaluate(
+                "node => node.dispatchEvent(new Event('assembly-board-change'))"
+            )
+        expect(refresh).to_have_text("Обновлено")
+        page.wait_for_timeout(900)
+        expect(refresh).to_have_text("Обновлено")
+        expect(refresh).to_have_text("Обновить заказы", timeout=2000)
         row = page.get_by_role("button", name="Открыть отправление 59511155-0034-1", exact=True)
         row.focus()
         with page.expect_response(lambda response: "/api/v2/assembly/board" in response.url):
@@ -263,3 +287,19 @@ def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client)
         page.pdf(path="/tmp/ozon-pack-v2-assembly-orders-a4.pdf", prefer_css_page_size=True)
         assert not errors
         browser.close()
+
+
+def test_board_reads_the_requested_receipt_even_after_another_refresh(assembly, owner, client):
+    from test_assembly import work
+
+    bind(client, assembly)
+    login(client)
+    first = assembly.refresh(owner)["run_ids"][0]
+    work(assembly)
+    second = assembly.refresh(owner)["run_ids"][0]
+    assert first != second
+    response = client.get("/api/v2/assembly/board", params={"run_id": first})
+    assert response.status_code == 200
+    assert [(r["id"], r["status"]) for r in response.json()["syncs"]] == [(first, "succeeded")]
+    assert client.get("/api/v2/assembly/board", params={"run_id": "invalid"}).status_code == 422
+    assert client.get("/api/v2/assembly/board", params=[("run_id", first)] * 101).status_code == 422

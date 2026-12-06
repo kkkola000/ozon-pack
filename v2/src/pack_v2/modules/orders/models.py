@@ -281,17 +281,30 @@ class OrderSync(Record, Base):
         CheckConstraint(
             "expected_shipment_revision IS NULL OR expected_shipment_revision >= 0", name="target_revision"
         ),
-        CheckConstraint("mode IN ('full','working','point')", name="mode"),
+        CheckConstraint("mode IN ('full','working','point','assembly')", name="mode"),
         CheckConstraint(
             "status IN ('queued','running','retrying','succeeded','failed','stale')", name="status"
         ),
         CheckConstraint("pages >= 0 AND items >= 0 AND credential_revision >= 0", name="progress"),
         Index("ix_order_syncs_history", "account_id", "created_at"),
         Index(
+            "ix_order_syncs_retry",
+            "account_id",
+            "credential_revision",
+            "retry_at",
+            postgresql_where=text("retry_at IS NOT NULL"),
+        ),
+        Index(
             "uq_order_syncs_active",
             "account_id",
             unique=True,
-            postgresql_where=text("status IN ('queued','running','retrying') AND mode <> 'point'"),
+            postgresql_where=text("status IN ('queued','running','retrying') AND mode IN ('full','working')"),
+        ),
+        Index(
+            "uq_order_syncs_assembly",
+            "account_id",
+            unique=True,
+            postgresql_where=text("status IN ('queued','running','retrying') AND mode='assembly'"),
         ),
     )
 

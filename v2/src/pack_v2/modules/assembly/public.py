@@ -104,10 +104,10 @@ class Assembly:
         if row:
             raise Conflict("Заказ ещё собирается. Отвязка по акту будет повторена после завершения")
 
-    def board(self, actor, account_id=None):
+    def board(self, actor, account_id=None, *, run_ids=None):
         from .board import board
 
-        return board(self, actor, account_id)
+        return board(self, actor, account_id, run_ids=run_ids)
 
     def sheet(self, actor, account_id=None):
         from pack_v2.shared.document_basis import document_basis
