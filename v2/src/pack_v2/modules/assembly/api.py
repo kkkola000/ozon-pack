@@ -1,7 +1,7 @@
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -136,6 +136,31 @@ def build_router():
         )
         response.headers["Cache-Control"] = "no-store"
         return response
+
+    @router.get("/pack/orders-sheet.pdf")
+    def sheet_pdf(
+        request: Request,
+        basis: Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")],
+        account_id: AccountFilter = None,
+    ):
+        from datetime import UTC, datetime
+
+        from pack_v2.shared.errors import Conflict
+
+        from .sheet import pdf
+
+        saved = _actor(request)
+        snapshot = request.app.state.assembly.sheet(saved.user, account_id)
+        if snapshot["basis"] != basis:
+            raise Conflict("Лист заказов изменился. Обновите страницу перед сохранением")
+        return Response(
+            pdf(snapshot, saved.user, msk(datetime.now(UTC))),
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": 'attachment; filename="orders-sheet.pdf"',
+                "Cache-Control": "no-store",
+            },
+        )
 
     @router.get("/api/v2/assembly/current")
     def active(request: Request):

@@ -2,14 +2,16 @@
 
 import io
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
-from conftest import PASSWORD
+from conftest import PASSWORD, login
 from playwright.sync_api import expect
 from pypdf import PdfReader
-from sqlalchemy import event, text
+from sqlalchemy import event, select, text
 from test_documents import labels as labels
 from test_instance_data import pipeline as pipeline
 from test_operations import operations as operations
@@ -21,6 +23,7 @@ from test_sticker_archive import archive as archive
 from test_sticker_archive_browser import archive_page as archive_page
 
 from pack_v2.cli import migration_config
+from pack_v2.modules.assembly.sheet import pdf as picking_pdf
 from pack_v2.modules.printing import profiles
 from pack_v2.modules.printing.models import PrintJob
 from pack_v2.modules.returns.models import ReturnAct, ReturnRecord
@@ -130,16 +133,73 @@ def test_qz_a4_preserves_photos_and_does_not_repeat_after_reload(printing, owner
     setup_a4(printing, owner)
     page, calls = print_page
     page.goto("/pack/orders-sheet")
+    expect(page.get_by_role("button", name="Печать", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Сохранить", exact=True)).to_be_visible()
+    assert not calls
+    page.locator("[data-print-sheet]").click()
     expect(page.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
     assert len(calls) == 1 and calls[0][0]["printer"] == "Labels"
     assert calls[0][0]["options"]["size"] == {"width": 210, "height": 297}
     assert calls[0][1][0]["format"] == "html" and "<img " in calls[0][1][0]["data"]
     page.reload()
-    expect(page.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
+    expect(page.locator("[data-a4-status]")).to_be_hidden()
     assert len(calls) == 1
     page.locator("[data-print-sheet]").click()
     expect(page.locator("html")).to_have_attribute("data-qz-calls", "1")
     assert len(calls) == 2
+
+
+def test_picking_list_save_downloads_pdf_without_dispatch_or_print_job(printing, owner, print_page, db):
+    page, calls = print_page
+    page.goto("/pack/orders-sheet")
+    with page.expect_download() as saved:
+        page.get_by_role("button", name="Сохранить", exact=True).click()
+    assert saved.value.suggested_filename == "orders-sheet.pdf"
+    document = PdfReader(io.BytesIO(Path(saved.value.path()).read_bytes()))
+    text = "\n".join(p.extract_text() for p in document.pages)
+    assert "Лист заказов" in text and "59511155-0034-1" in text
+    assert not calls
+    expect(page.locator("[data-a4-status]")).to_have_text("PDF сохранён")
+    with db.transaction() as tx:
+        assert not list(tx.scalars(select(PrintJob.id)))
+
+
+def test_picking_pdf_checks_permissions_scope_and_changed_snapshot(printing, owner, client, identity):
+    snapshot = printing.assembly.sheet(owner)
+    response = client.get("/pack/orders-sheet.pdf", params={"basis": snapshot["basis"]})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["cache-control"] == "no-store"
+    assert "attachment" in response.headers["content-disposition"]
+    assert client.get("/pack/orders-sheet.pdf", params={"basis": "0" * 64}).status_code == 409
+    assert client.get("/pack/orders-sheet.pdf", params={"basis": "not-a-basis"}).status_code == 422
+    identity.create_user(owner, "reports-only-pdf", PASSWORD, "packer", frozenset({"reports"}))
+    client.cookies.clear()
+    login(client, "reports-only-pdf")
+    assert client.get("/pack/orders-sheet.pdf", params={"basis": snapshot["basis"]}).status_code == 403
+
+
+def test_picking_pdf_keeps_all_postings_of_a_large_group():
+    postings = [f"SYNTH-{n:04}" for n in range(600)]
+    snapshot = {
+        "scope": "Кабинет ANEX",
+        "count": len(postings),
+        "rows": [
+            {
+                "name": "Муфты-рукавицы Анекс",
+                "article": "PF-M02",
+                "postings": postings,
+                "quantity": len(postings),
+                "marketplace": "ozon",
+                "account_title": "ANEX",
+                "warehouses": ["Реутов"],
+            }
+        ],
+    }
+    document = PdfReader(io.BytesIO(picking_pdf(snapshot, SimpleNamespace(login="admin"), "06.12.2026")))
+    text = "\n".join(page.extract_text() for page in document.pages)
+    assert len(document.pages) > 1 and "Муфты-рукавицы" in text and "Кол-во" in text
+    assert all(number in text for number in postings)
 
 
 @pytest.mark.parametrize("missing,fail", [(True, False), (False, True)])
@@ -148,14 +208,14 @@ def test_a4_fallback_only_before_dispatch(printing, owner, print_page, missing, 
     page, calls = print_page
     page.add_init_script(f"window.__qzMissing={str(missing).lower()};window.__qzFail={str(fail).lower()}")
     page.goto("/pack/orders-sheet")
+    assert not calls
+    page.locator("[data-print-sheet]").click()
     expect(page.locator("[data-a4-status]")).to_contain_text(
         "Открыто окно печати" if missing else "Результат печати не подтверждён"
     )
     assert len(calls) == 1 and calls[0][0]["printer"] == ("browser" if missing else "Labels")
     page.reload()
-    expect(page.locator("[data-a4-status]")).to_contain_text(
-        "Открыто окно печати" if missing else "Результат печати не подтверждён"
-    )
+    expect(page.locator("[data-a4-status]")).to_be_hidden()
     assert len(calls) == 1
 
 
@@ -191,13 +251,13 @@ def test_storage_failure_requires_explicit_print_click(printing, owner, print_pa
     page, calls = print_page
     page.add_init_script("Storage.prototype.getItem = () => { throw Error('Storage disabled'); }")
     page.goto("/pack/orders-sheet")
-    expect(page.locator("[data-a4-status]")).to_contain_text("вручную")
+    expect(page.locator("[data-a4-status]")).to_be_hidden()
     assert not calls
     page.locator("[data-print-sheet]").click()
     expect(page.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
     assert len(calls) == 1
     page.reload()
-    expect(page.locator("[data-a4-status]")).to_contain_text("вручную")
+    expect(page.locator("[data-a4-status]")).to_be_hidden()
     assert len(calls) == 1
 
 
@@ -280,6 +340,7 @@ def test_landscape_picking_sheet_uses_matching_html_and_printer_size(printing, o
     printing.save(owner, setup["revision"], False, False, setup["profiles"])
     page, calls = print_page
     page.goto("/pack/orders-sheet")
+    page.locator("[data-print-sheet]").click()
     expect(page.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
     config, packets = calls[0]
     assert config["options"]["size"] == {"width": 297, "height": 210}

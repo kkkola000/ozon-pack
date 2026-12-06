@@ -126,7 +126,8 @@ def test_page_and_sheet_follow_same_scope_and_escape_marketplace_text(assembly, 
     assert board["count"] == 1 and board["queue"][0]["items"]
     sheet = client.get("/pack/orders-sheet")
     assert sheet.status_code == 200 and sheet.headers["cache-control"] == "no-store"
-    assert "59511155-0034-1" in sheet.text and "Печать А4" in sheet.text
+    assert "59511155-0034-1" in sheet.text and "data-print-sheet>Печать</button>" in sheet.text
+    assert 'data-a4-auto="true"' not in sheet.text and "data-a4-download=" in sheet.text
     assert "document-print.js" in sheet.text and "ANEX" in sheet.text
     assert "&lt;script&gt;" in sheet.text and "<script>window.bad" not in sheet.text
     assert client.get("/api/v2/assembly/board?account_id=" + str(uuid4())).status_code == 404
@@ -198,6 +199,10 @@ def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client)
         page.route("http://testserver/**", request)
         page.route("https://**", lambda route: route.abort())
         page.goto("http://testserver/pack")
+        home = page.locator("#assembly-home-code")
+        expect(home).to_be_focused()
+        page.mouse.click(2, 500)
+        expect(home).to_be_focused()
         expect(page.locator("[data-queue-count]")).to_have_text("1")
         expect(page.locator(".assembly-accounts [aria-current=page]")).to_contain_text("Все заказы")
         expect(page.get_by_role("heading", name="Сборка", exact=True)).to_have_count(0)
@@ -224,8 +229,13 @@ def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client)
         ).to_have_count(0)
         expect(page.get_by_role("button", name="Повторить проверку", exact=True)).to_have_count(0)
         scanner = page.locator("#assembly-code")
-        scanner.fill(MUFT)
-        scanner.press("Enter")
+        expect(scanner).to_be_focused()
+        page.locator("[data-assembly-footer]").click()
+        expect(scanner).to_be_focused()
+        page.mouse.click(2, 500)
+        expect(scanner).to_be_focused()
+        page.keyboard.type(MUFT)
+        page.keyboard.press("Enter")
         expect(page.locator("[data-assembly-count]")).to_have_text("1 из 3")
         scanner.fill("SYNTHETIC-NOT-IN-ORDER")
         scanner.press("Enter")
@@ -246,6 +256,8 @@ def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client)
             if(event.target.matches?.('iframe.printing-frame')) event.target.contentWindow.print = () => { window.__printed = (window.__printed || 0) + 1; };
         }, true);""")
         page.goto("http://testserver/pack/orders-sheet")
+        expect(page.locator("[data-a4-status]")).to_be_hidden()
+        page.get_by_role("button", name="Печать", exact=True).click()
         expect(page.locator("[data-a4-status]")).to_contain_text("Открыто окно печати", timeout=15000)
         expect(page.locator("tbody tr")).to_have_count(2)
         page.pdf(path="/tmp/ozon-pack-v2-assembly-orders-a4.pdf", prefer_css_page_size=True)

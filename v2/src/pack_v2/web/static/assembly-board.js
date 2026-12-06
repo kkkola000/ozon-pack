@@ -72,6 +72,14 @@
     refresh.disabled = posting || waiting;
     refresh.classList.toggle('is-pending', posting || waiting);
     refresh.textContent = posting || waiting ? 'Обновляем заказы…' : 'Обновить заказы';
+    if (tracked.size && waiting && !posting) {
+      const progress = jobs.map(run => {
+        const account = board.accounts.find(a => a.id === run.account_id)?.title || 'Кабинет';
+        const state = run.status === 'queued' ? 'ожидает очереди' : run.status === 'retrying' ? 'повтор после ошибки площадки' : run.status === 'running' ? `загружено ${run.items || 0}, страниц ${run.pages || 0}` : run.status === 'succeeded' ? 'обновлён' : run.error || 'не обновлён';
+        return `${account}: ${state}`;
+      });
+      note([...submissionErrors, ...progress].join('. '), submissionErrors.length > 0 || jobs.some(run => ['failed', 'stale'].includes(run.status)));
+    }
     if (tracked.size && !waiting && !posting) {
       const errors = [...submissionErrors, ...jobs.filter(s => ['failed', 'stale'].includes(s.status)).map(s => s.error || 'Не удалось обновить заказы кабинета')];
       note(errors.length ? errors.join('. ') : 'Заказы обновлены', errors.length > 0);

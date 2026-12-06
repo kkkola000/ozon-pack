@@ -28,6 +28,25 @@
       finally { busy = false; button.disabled = false; }
     }
     button.addEventListener('click', () => print(true));
+    const download = root.querySelector('[data-a4-download]');
+    download?.addEventListener('click', async () => {
+      if (download.disabled) return;
+      download.disabled = true;
+      try {
+        const response = await fetch(download.dataset.a4Download, {signal:AbortSignal.timeout(30000)});
+        if (!response.ok) {
+          let message = response.status === 409 ? 'Лист заказов изменился. Обновите страницу перед сохранением' : [401, 403].includes(response.status) ? 'Проверьте вход и доступ к разделу «Сборка»' : 'Не удалось сохранить PDF';
+          try { const data = await response.json(); if (typeof data.detail === 'string') message = data.detail; } catch (_) {}
+          throw new Error(message);
+        }
+        if (!response.headers.get('content-type')?.startsWith('application/pdf')) throw new Error('Не удалось получить PDF. Проверьте вход в панель');
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a'); link.href = url; link.download = 'orders-sheet.pdf'; link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        report('PDF сохранён');
+      } catch (error) { report(error.message || 'Не удалось сохранить PDF', 'error'); }
+      finally { download.disabled = false; }
+    });
     if (root.dataset.a4Auto === 'true' && (spec.kind !== 'pack:sheet' || root.querySelector('tbody tr'))) print(false);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup, {once:true});

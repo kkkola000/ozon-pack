@@ -211,7 +211,7 @@ class Orders:
         ids, errors = [], []
         for account_id in account_ids:
             try:
-                ids.append(str(self.sync._enqueue(account_id, actor.id)))
+                ids.append(str(self.sync._enqueue(account_id, actor.id, prefer_incremental=True)))
             except DomainError as error:
                 errors.append(str(error))
         return {"run_ids": ids, "errors": errors}
@@ -242,7 +242,14 @@ class Orders:
             ):
                 status, error = "failed", "Загрузка прервана. Обновите заказы повторно"
             result.append(
-                {"id": str(run.id), "account_id": str(run.account_id), "status": status, "error": error}
+                {
+                    "id": str(run.id),
+                    "account_id": str(run.account_id),
+                    "status": status,
+                    "error": error,
+                    "pages": run.pages,
+                    "items": run.items,
+                }
             )
         return result
 
@@ -324,7 +331,7 @@ class Orders:
             },
         )
 
-    def _prepare(self, tx, source, automatic, now):
+    def _prepare(self, tx, source, prefer_incremental, now):
         last_full = tx.scalar(
             select(OrderSync.finished_at)
             .where(
@@ -336,7 +343,7 @@ class Orders:
             .order_by(OrderSync.finished_at.desc())
             .limit(1)
         )
-        mode = "working" if automatic and last_full and last_full > now - timedelta(days=1) else "full"
+        mode = "working" if prefer_incremental and last_full and last_full > now - timedelta(days=1) else "full"
         return {"since": now - timedelta(days=self.lookback_days), "until": now, "mode": mode}
 
     def _begin(self, tx, run):

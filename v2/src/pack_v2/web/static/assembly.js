@@ -43,7 +43,22 @@
     if (text !== undefined && text !== null) node.textContent = text;
     return node;
   };
-  const focus = () => { if (!document.activeElement?.closest('.assembly-gtd') && !input().readOnly && !document.hidden) input().focus(); };
+  const interactive = node => node?.closest?.('input:not([data-scan-input]), textarea, select, button, a[href], summary, [contenteditable]:not([contenteditable="false"]), [tabindex]');
+  const focus = (preserveControls = false) => {
+    const scanner = input();
+    const editing = document.activeElement?.closest('input:not([data-scan-input]), textarea, select, .assembly-gtd, [contenteditable]:not([contenteditable="false"])');
+    if (scanner && !scanner.readOnly && !document.hidden && !document.querySelector('dialog[open]') && !editing && !(preserveControls && interactive(document.activeElement))) scanner.focus({preventScroll:true});
+  };
+  // A click on the page/background must not strand keyboard-wedge scans on <body>.
+  // Keep intentional focus in GTD/extra fields, controls and keyboard navigation.
+  document.addEventListener('click', event => {
+    if (!interactive(event.target) && window.getSelection()?.isCollapsed !== false) focus();
+  });
+  root.addEventListener('focusout', event => {
+    if (event.target.matches('[data-scan-input]')) setTimeout(() => focus(true), 0);
+  });
+  window.addEventListener('focus', () => focus());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) focus(); });
   function notice(message, error = false) {
     const target = session ? find('assembly-message') : find('home-message');
     target.hidden = !message;

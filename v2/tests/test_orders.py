@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
@@ -456,6 +457,26 @@ def test_automatic_sync_uses_working_list_then_periodic_full_refresh(setup_order
         assert tx.scalar(select(OrderSync.mode).where(OrderSync.job_id == next_job.id)) == "full"
     calls = [data for path, data, _ in remote.calls if path == "/v4/posting/fbs/list"]
     assert "statuses" not in calls[0]["filter"] and "statuses" in calls[1]["filter"]
+
+
+def test_assembly_refresh_uses_working_orders_after_full_baseline_and_keeps_daily_full(
+    setup_orders, owner, db
+):
+    orders, _, _, account, remote = setup_orders
+    first = UUID(orders.packing_request_sync(owner, [account])["run_ids"][0])
+    assert saved_run(db, first).mode == "full"
+    orders.perform(Queue(db).claim())
+    second = UUID(orders.packing_request_sync(owner, [account])["run_ids"][0])
+    assert saved_run(db, second).mode == "working"
+    assert orders.packing_request_sync(owner, [account])["run_ids"] == [str(second)]
+    orders.perform(Queue(db).claim())
+    with db.transaction() as tx:
+        tx.get(OrderSync, first).finished_at -= timedelta(days=2)
+    third = UUID(orders.packing_request_sync(owner, [account])["run_ids"][0])
+    assert saved_run(db, third).mode == "full"
+    orders.perform(Queue(db).claim())
+    filters = [body["filter"] for path, body, _ in remote.calls if path == "/v4/posting/fbs/list"]
+    assert ["statuses" in value for value in filters] == [False, True, False]
 
 
 def test_rotation_and_expired_lease_cannot_publish_old_results(setup_orders, owner, db):

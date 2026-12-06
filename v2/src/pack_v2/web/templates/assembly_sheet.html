@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ru"><head><meta name="csrf-token" content="{{ csrf }}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Лист заказов · {{ scope }}</title><link rel="stylesheet" href="/static-v2/assembly-sheet.css?v={{ version }}"><script src="/static-v2/printing.js?v={{ version }}" defer></script><script src="/static-v2/document-print.js?v={{ version }}" defer></script></head>
-<body data-a4-auto="true" data-a4-print='{{ print_spec|tojson }}'>
-<div class="sheet-actions"><button type="button" data-print-sheet>Печать А4</button><span>Лист по текущей очереди к сборке</span></div><p data-a4-status role="status" hidden></p>
+<body data-a4-print='{{ print_spec|tojson }}'>
+<div class="sheet-actions"><button type="button" data-print-sheet>Печать</button><button type="button" data-a4-download="/pack/orders-sheet.pdf?basis={{ basis }}{{ '&account_id=' ~ print_spec.account_id if print_spec.account_id else '' }}">Сохранить</button></div><p data-a4-status role="status" hidden></p>
 {% include 'assembly_sheet_content.html' %}
 </body></html>

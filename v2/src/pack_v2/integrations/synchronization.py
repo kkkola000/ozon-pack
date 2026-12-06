@@ -150,7 +150,16 @@ class AccountSync:
             except DomainError:
                 continue
 
-    def _enqueue(self, account_id: UUID, actor_id: UUID | None, *, interval: timedelta | None = None) -> UUID:
+    def _enqueue(
+        self,
+        account_id: UUID,
+        actor_id: UUID | None,
+        *,
+        interval: timedelta | None = None,
+        prefer_incremental: bool = False,
+    ) -> UUID:
+        # Interactive reads may prefer the same incremental preparation as a timer.
+        # The dataset policy still requires its baseline and periodic full refresh.
         now = datetime.now(UTC)
         with self.db.transaction() as tx:
             source = self.connections.source_for_sync(tx, account_id)
@@ -194,7 +203,7 @@ class AccountSync:
                     credential_revision=source.credential_revision,
                     job_id=job_id,
                     requested_by=actor_id,
-                    **self.prepare_run(tx, source, interval is not None, now),
+                    **self.prepare_run(tx, source, interval is not None or prefer_incremental, now),
                 )
             )
             tx.add(
