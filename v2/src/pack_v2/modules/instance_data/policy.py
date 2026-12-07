@@ -128,6 +128,8 @@ def compatible(fresh, baseline, old_requirements, new_requirements):
 
 
 def to_request(context, details, marks):
+    if context.get("requirements_only"):
+        raise Conflict("Перед передачей данных нужно получить экземпляры Ozon")
     data = {"posting_number": context["posting_number"], "products": []}
     if context.get("multi_box_qty") is not None:
         data["multi_box_qty"] = context["multi_box_qty"]

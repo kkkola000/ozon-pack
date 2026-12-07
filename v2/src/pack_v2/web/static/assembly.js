@@ -178,6 +178,7 @@
           const form=make('form','assembly-gtd'), field=make('input');
           const title={rnpt:'Указать РНПТ',weight:'Вес, г',imei:'Указать IMEI'}[entry.field];
           field.type=entry.field==='weight'?'number':'text';field.value=entry.value;field.placeholder=title;field.setAttribute('aria-label',title);field.autocomplete='off';field.maxLength=100;
+          if(entry.field==='weight')field.step=session.marketplace==='ozon'?'any':'1';
           field.disabled=!unit.scanned||paused||session.status!=='scanning'||['prepared','checking','uncertain'].includes(session.data?.status);
           const save=make('button','btn small','Сохранить');save.type='submit';save.disabled=field.disabled;
           form.append(field,save,make('span','small muted',entry.status==='accepted'?'Принято площадкой':entry.status==='rejected'?'Площадка отклонила значение':''));

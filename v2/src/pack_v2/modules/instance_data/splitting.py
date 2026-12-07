@@ -43,6 +43,8 @@ def thaw(service, sealed):
 
 
 def expected_units(evidence):
+    if evidence["baseline"].get("requirements_only"):
+        return evidence["untracked_units"]
     return {
         evidence["unit_ids"][str(p["product_id"]), str(e["exemplar_id"])]: {
             "product_id": str(p["product_id"]),
@@ -53,7 +55,7 @@ def expected_units(evidence):
     }
 
 
-def match_group(group, expected, snapshot):
+def match_group(group, expected, snapshot, *, requirements_only=False):
     remaining = set(group)
     mapping = []
     if Counter(expected[uid]["product_id"] for uid in group) != Counter(
@@ -67,7 +69,7 @@ def match_group(group, expected, snapshot):
                 uid
                 for uid in remaining
                 if expected[uid]["product_id"] == key
-                and policy.same_unit(slot, expected[uid]["value"], check_id=False)
+                and (requirements_only or policy.same_unit(slot, expected[uid]["value"], check_id=False))
             )
             if not candidates:
                 return None
@@ -82,6 +84,7 @@ def match_group(group, expected, snapshot):
 
 def prove(service, client, evidence, groups, snapshots):
     expected = expected_units(evidence)
+    requirements_only = evidence["baseline"].get("requirements_only", False)
     left = list(groups)
     result = {}
     for observed in sorted(snapshots, key=lambda s: s.source_id):
@@ -90,7 +93,10 @@ def prove(service, client, evidence, groups, snapshots):
             raise Conflict("Данные новых отправлений относятся к другому кабинету")
         if observed.state != "awaiting_dispatch" or observed.transition_failed:
             raise Conflict("Ozon ещё не подтвердил готовность всех новых отправлений")
-        candidates = [(group, match_group(group, expected, fresh)) for group in left]
+        candidates = [
+            (group, match_group(group, expected, fresh, requirements_only=requirements_only))
+            for group in left
+        ]
         candidates = [(group, mapping) for group, mapping in candidates if mapping is not None]
         if not candidates:
             raise Conflict(
@@ -127,6 +133,15 @@ def prove(service, client, evidence, groups, snapshots):
             )
         )
         req = policy.requirements(lines, fresh)
+        if requirements_only and (
+            any(r["cis"] or r["gtd"] or r["extra"] or r["unsupported_missing"] for r in req.values())
+            or any(
+                e.get("marks") or e.get("gtd") or e.get("rnpt") or e.get("weight")
+                for p in fresh.products
+                for e in p["exemplars"]
+            )
+        ):
+            raise Conflict("Ozon изменил дополнительные данные новых отправлений. Нужна сверка")
         for key, fields in req.items():
             previous = evidence["requirements"][key]
             fields["cis"] = fields["cis"] or previous["cis"]
@@ -186,6 +201,7 @@ def prove(service, client, evidence, groups, snapshots):
             "fresh": fresh,
             "requirements": req,
             "results": results,
+            "untracked": requirements_only,
         }
     if left:
         raise Conflict("Ozon не подтвердил все новые отправления")
@@ -238,7 +254,21 @@ def accept(service, tx, children, proofs, source):
             uid = UUID(entry["unit_id"])
             detail = tx.get(UnitDetail, uid)
             if detail is None:
-                raise Conflict("Не найдены исходные данные физической единицы")
+                if not proof.get("untracked"):
+                    raise Conflict("Не найдены исходные данные физической единицы")
+                detail = UnitDetail(
+                    unit_id=uid,
+                    account_id=child.account_id,
+                    order_id=child.order_id,
+                    shipment_id=child.id,
+                    allocation_id=UUID(entry["allocation_id"]),
+                    item_id=UUID(entry["item_id"]),
+                    product_id=entry["product_id"],
+                    exemplar_id=entry["exemplar_id"],
+                    revision=0,
+                    encrypted_values=service._seal({}),
+                )
+                tx.add(detail)
             slot = next(
                 e
                 for p in fresh.products

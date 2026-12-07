@@ -10,7 +10,7 @@ import pytest
 from conftest import login
 from playwright.sync_api import expect, sync_playwright
 from test_assembly import call
-from test_instance_data import KONVERT, MUFT, finish_data, job, open_window, state
+from test_instance_data import KONVERT, MUFT, finish_data, input_data, job, open_window, state
 from test_instance_data import pipeline as pipeline
 from test_instance_parity import gtd_only
 from test_readiness import ready_pipeline as ready_pipeline
@@ -18,6 +18,47 @@ from test_readiness import run_ready
 
 from pack_v2.cli import worker
 from pack_v2.infrastructure.jobs import Queue
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+def test_decimal_ozon_weight_can_be_submitted_through_the_assembly_form(pipeline, owner, client):
+    assembly, _, remote, _ = pipeline
+    product = next(
+        p
+        for p in remote.contexts[remote.postings[0]["posting_number"]]["products"]
+        if p["product_id"] == 634662543
+    )
+    product.update(is_weight_needed=True, weight_min=1000.5, weight_max=2000.5)
+    view = input_data(pipeline, owner)
+    client.app.state.assembly = assembly
+    client.app.state.connections = assembly.connections
+    login(client)
+    sent = []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1360, "height": 960})
+
+        def request(route):
+            req = route.request
+            response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
+            if req.method == "POST" and req.url.endswith("/extra"):
+                sent.append(response.status_code)
+            route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+
+        page.route("http://testserver/**", request)
+        page.route("https://**", lambda route: route.abort())
+        page.goto("http://testserver/pack")
+        weight = page.get_by_role("spinbutton", name="Вес, г", exact=True)
+        weight.fill("1500.25")
+        assert weight.evaluate("node => node.validity.valid")
+        weight.press("Enter")
+        expect(page.locator("[data-assembly-message]")).to_have_text(
+            "Проверяем данные экземпляров на площадке"
+        )
+        assert sent == [200]
+        view = finish_data(pipeline, owner, view)
+        assert view["data"]["can_verify"]
+        browser.close()
 
 
 @pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")

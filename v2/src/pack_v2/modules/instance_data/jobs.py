@@ -112,15 +112,32 @@ class InstanceJobs:
                 and observation.snapshot.source_id == manifest.posting_number
                 and self.s.orders.packing_observation_current(tx, observation)
             )
-            return source, manifest, reusable
-
-        source, manifest, reusable = self.write(job, begin, adopt=True)
-        with self.s.connections.instance_client(source) as client:
-            snapshot = (
-                client.discover(manifest.posting_number, posting_snapshot=observation.snapshot)
-                if reusable
-                else client.discover(manifest.posting_number)
+            untracked = (
+                source.marketplace == "ozon"
+                and tx.scalar(
+                    select(UnitDetail.unit_id).where(UnitDetail.shipment_id == row.shipment_id).limit(1)
+                )
+                is None
             )
+            if untracked:
+                previous = tx.scalars(
+                    select(InstanceContext).where(
+                        InstanceContext.shipment_id == row.shipment_id,
+                        InstanceContext.id != row.id,
+                        InstanceContext.encrypted_snapshot.is_not(None),
+                    )
+                )
+                untracked = all(
+                    self.s._open(old.encrypted_snapshot).get("requirements_only") for old in previous
+                )
+            return source, manifest, reusable, untracked
+
+        source, manifest, reusable, untracked = self.write(job, begin, adopt=True)
+        with self.s.connections.instance_client(source) as client:
+            options = {"allow_requirements_only": untracked} if source.marketplace == "ozon" else {}
+            if reusable:
+                options["posting_snapshot"] = observation.snapshot
+            snapshot = client.discover(manifest.posting_number, **options)
             if snapshot.source != source or snapshot.posting_number != manifest.posting_number:
                 raise ReadError("invalid_response")
             if snapshot.posting:
@@ -131,6 +148,8 @@ class InstanceJobs:
                 "products": snapshot.products,
                 "multi_box_qty": snapshot.multi_box_qty,
             }
+            if snapshot.requirements_only:
+                payload["requirements_only"] = True
 
         if source.marketplace in ("yandex", "avito"):
             payload.update(marketplace=source.marketplace, native=snapshot.posting[source.marketplace])
@@ -140,6 +159,14 @@ class InstanceJobs:
                 raise SourceChanged("Проверка требований устарела")
             # Match again in the transaction where the result is saved.
             policy.requirements(manifest, snapshot)
+            if (
+                snapshot.requirements_only
+                and tx.scalar(
+                    select(UnitDetail.unit_id).where(UnitDetail.shipment_id == row.shipment_id).limit(1)
+                )
+                is not None
+            ):
+                raise SourceChanged("Данные экземпляров появились во время проверки. Повторите сверку")
             previous = tx.scalars(
                 select(InstanceContext)
                 .where(

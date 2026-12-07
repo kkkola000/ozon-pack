@@ -213,7 +213,7 @@ class OzonReadAdapter:
                             "barcodes": True,
                             "financial_data": False,
                             "legal_info": False,
-                            "product_exemplars": False,
+                            "product_exemplars": True,
                             "related_postings": True,
                         },
                     },

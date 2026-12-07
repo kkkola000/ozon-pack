@@ -241,6 +241,32 @@ def _money(item: dict) -> tuple[Decimal | None, str | None]:
     return number, currency.upper() if currency else None
 
 
+def _empty_instance_data(data, quantities):
+    if not isinstance(data, dict) or not isinstance(data.get("products"), list):
+        return False
+    if not data["products"]:
+        return True  # Explicit empty result, not an omitted field.
+    seen = set()
+    for product in data["products"]:
+        if not isinstance(product, dict):
+            return False
+        key = str(product.get("sku"))
+        units = product.get("exemplars")
+        if key not in quantities or key in seen or not isinstance(units, list):
+            return False
+        seen.add(key)
+        if len(units) != quantities[key]:
+            return False
+        for unit in units:
+            if not isinstance(unit, dict) or any(
+                value
+                for key, value in unit.items()
+                if key not in ("exemplar_id", "is_gtd_absent", "is_rnpt_absent")
+            ):
+                return False
+    return seen == quantities.keys()
+
+
 def shipment(source: AccountSource, raw: dict, observed: datetime) -> ShipmentSnapshot:
     number = _field("posting_number", identifier, raw.get("posting_number"))
     status = identifier(raw.get("status"), maximum=100)
@@ -271,11 +297,11 @@ def shipment(source: AccountSource, raw: dict, observed: datetime) -> ShipmentSn
         if key in required:
             if not isinstance(required[key], list):
                 raise ReadError("invalid_response", reason="field_format", field="requirements")
-            hints.setdefault(field_name, set()).update(identifier(v) for v in required[key])
+            hints.setdefault(field_name, set()).update(numeric_identifier(v) for v in required[key])
     possible = optional.get("products_with_possible_mandatory_mark", [])
     if not isinstance(possible, list):
         raise ReadError("invalid_response", reason="field_format", field="optional")
-    possible = {identifier(v) for v in possible}
+    possible = {numeric_identifier(v) for v in possible}
     lines, seen = [], set()
     if raw.get("products") is None or raw.get("products") == []:
         raise ReadError("invalid_response", reason="products_missing", field="products")
@@ -288,6 +314,12 @@ def shipment(source: AccountSource, raw: dict, observed: datetime) -> ShipmentSn
         article = identifier(item.get("offer_id"), optional=True)
         if article:
             product_refs.append(ExternalReference("offer_id", article, True))
+        for flag, field_name in (("is_weight_needed", "weight"), ("has_imei", "imei")):
+            value = item.get(flag)
+            if value is not None and type(value) is not bool:
+                raise ReadError("invalid_response", reason="field_format", field=flag)
+            if value:
+                hints.setdefault(field_name, set()).add(sku)
         price, currency = _money(item)
         lines.append(
             LineSnapshot(
@@ -371,6 +403,25 @@ def shipment(source: AccountSource, raw: dict, observed: datetime) -> ShipmentSn
         fields.add("order_identity")
     if raw.get("barcodes") is not None or raw.get("scanit") not in (None, ""):
         fields.add("label_codes")
+    # These are transient, non-sensitive proofs. Never persist raw exemplar data
+    # in orders; a positive/ambiguous response must use the instance-data port.
+    if any(item.get("mandatory_mark") for item in raw["products"]):
+        fields.add("instance_data_present")
+    instance_data = raw.get("product_exemplars")
+    if instance_data is not None:
+        empty = _empty_instance_data(
+            instance_data, {str(item["sku"]): item["quantity"] for item in raw["products"]}
+        )
+        fields.add("empty_instance_data" if empty else "instance_data_present")
+    complete = all("products_requiring_" + key in required for key in REQUIREMENTS) and (
+        "products_with_possible_mandatory_mark" in optional
+    )
+    complete = complete and possible <= seen and all(values <= seen for values in hints.values())
+    complete = complete and not any(
+        value
+        for key, value in required.items()
+        if key not in {"products_requiring_" + k for k in REQUIREMENTS}
+    )
     failed = substatus == "ship_failed"
     state = STATE_MAP.get(status, "unknown")
     if failed and state == "awaiting_dispatch":
@@ -393,7 +444,7 @@ def shipment(source: AccountSource, raw: dict, observed: datetime) -> ShipmentSn
         references(ExternalReference("posting_number", identifier(value), True) for value in related),
         count,
         frozenset(fields),
-        False,
+        complete,
         observed,
         cancelled_before_delivery=status == "cancelled"
         and isinstance(raw.get("cancellation"), dict)

@@ -127,7 +127,7 @@ def test_http_failures_keep_their_reason_after_discovery_context(status, kind):
         with pytest.raises(ReadError) as error:
             client.discover("p")
     assert error.value.kind == kind and error.value.reason is None
-    assert error.value.operation == GET and error.value.status == status
+    assert error.value.operation == POSTING and error.value.status == status
     assert error.value.retryable == (status in (429, 503))
     assert str(status) in str(error.value) and SECRET not in str(error.value)
 
@@ -143,7 +143,7 @@ def test_network_errors_are_distinct_without_request_data(failure, reason):
         with pytest.raises(ReadError) as error:
             client.discover("p")
     assert error.value.kind == "unavailable" and error.value.reason == reason
-    assert error.value.retryable and error.value.operation == GET
+    assert error.value.retryable and error.value.operation == POSTING
     assert SECRET not in repr(error.value)
 
 
@@ -173,6 +173,7 @@ def test_nested_posting_failure_keeps_posting_stage_instead_of_exemplar_stage(fa
             json={
                 "result": {
                     "posting_number": "p",
+                    "status": "awaiting_packaging",
                     "products": [{"sku": 1, "quantity": 1}],
                     "requirements": {"products_requiring_gtd": SECRET},
                 }

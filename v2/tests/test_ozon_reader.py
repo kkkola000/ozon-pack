@@ -253,7 +253,7 @@ def test_direct_reads_and_ii_lookup_use_declared_endpoints(method, arg, path):
         assert request.url.path == path
         data = json.loads(request.content)
         if method == "get_shipment":
-            assert data["posting_number"] == arg and data["with"]["product_exemplars"] is False
+            assert data["posting_number"] == arg and data["with"]["product_exemplars"] is True
         else:
             assert data == {"barcode": arg}
         return httpx.Response(200, json={"result": posting(status="awaiting_deliver")})

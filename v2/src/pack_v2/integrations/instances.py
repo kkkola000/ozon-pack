@@ -24,6 +24,7 @@ class InstanceSnapshot:
     products: tuple[dict, ...] = field(repr=False)
     multi_box_qty: int | None = None
     posting: dict | None = field(default=None, repr=False)
+    requirements_only: bool = False
 
 
 class InstanceClient(Protocol):

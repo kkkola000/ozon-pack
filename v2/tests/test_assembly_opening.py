@@ -132,7 +132,7 @@ def test_restart_uses_normal_fresh_discovery_without_cached_response(pipeline, o
     waiting = call(assembly, owner, opened, "activate")
     job(pipeline)
     assert call(assembly, owner, waiting["session"], "activate")["session"]["scanned"] == 1
-    assert [path for path, _, _ in remote.instance_calls] == [GET, POSTING]
+    assert [path for path, _, _ in remote.instance_calls] == [POSTING, GET]
 
 
 def test_foreign_observation_cannot_replace_this_shipments_checks(pipeline, owner):
@@ -144,7 +144,7 @@ def test_foreign_observation_cannot_replace_this_shipments_checks(pipeline, owne
     waiting = call(assembly, owner, opened, "activate")
     request = Queue(assembly.db).claim(lease_seconds=120)
     pipeline[1].perform(request, observation=other)
-    assert [path for path, _, _ in remote.instance_calls] == [GET, POSTING]
+    assert [path for path, _, _ in remote.instance_calls] == [POSTING, GET]
     assert call(assembly, owner, waiting["session"], "activate")["ok"]
 
 

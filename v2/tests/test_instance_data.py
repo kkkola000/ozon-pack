@@ -119,7 +119,7 @@ def test_open_requires_real_discovery_before_scans_and_flags_are_separate(pipeli
     job(pipeline)
     ready = call(assembly, owner, waiting["session"], "activate")["session"]
     assert ready["scanned"] == 1 and ready["data"]["pending_unit_id"]
-    assert [path for path, _, _ in remote.instance_calls] == [GET, POSTING]
+    assert [path for path, _, _ in remote.instance_calls] == [POSTING, GET]
     assert not ready["data"]["can_verify"]
     with db.transaction() as tx:
         row = tx.scalar(select(InstanceContext))
@@ -469,7 +469,7 @@ def test_unmarked_order_still_requires_discovery_but_does_not_write(pipeline, ow
     for code in (MUFT, KONVERT, KONVERT):
         view = call(assembly, owner, view, "scan", code)["session"]
     assert call(assembly, owner, view, "verify")["ok"]
-    assert [path for path, _, _ in remote.instance_calls] == [GET, POSTING]
+    assert [path for path, _, _ in remote.instance_calls] == [POSTING, GET]
 
 
 def test_existing_confirmed_remote_data_is_imported_without_repeated_set(pipeline, owner):

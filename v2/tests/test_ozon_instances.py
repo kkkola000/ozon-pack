@@ -8,7 +8,7 @@ from pydantic import SecretStr
 
 from pack_v2.integrations.contracts import OzonCredentials
 from pack_v2.integrations.instances import OutcomeUnknown
-from pack_v2.integrations.ozon.instances import GET, SET, UPDATE, OzonInstanceAdapter
+from pack_v2.integrations.ozon.instances import GET, POSTING, SET, UPDATE, OzonInstanceAdapter
 from pack_v2.integrations.public import AccountSource, ReadError
 
 CREDS = OzonCredentials("000123", SecretStr("synthetic-private-api-key"))
@@ -104,9 +104,22 @@ def test_discovery_rejects_incomplete_or_ambiguous_provider_contract(malformed):
         data["posting_number"] = "other"
     else:
         product["is_gtd_needed"] = "false"
-    with OzonInstanceAdapter(
-        SOURCE, CREDS, transport=httpx.MockTransport(lambda r: httpx.Response(200, json=data))
-    ) as client:
+
+    def reply(request):
+        if request.url.path == POSTING:
+            return httpx.Response(
+                200,
+                json={
+                    "result": {
+                        "posting_number": "p",
+                        "status": "awaiting_packaging",
+                        "products": [{"sku": 1, "quantity": 1}],
+                    }
+                },
+            )
+        return httpx.Response(200, json=data)
+
+    with OzonInstanceAdapter(SOURCE, CREDS, transport=httpx.MockTransport(reply)) as client:
         with pytest.raises(ReadError):
             client.discover("p")
 

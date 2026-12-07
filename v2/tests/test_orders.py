@@ -99,7 +99,7 @@ class OrderRemote(OzonMock):
                 },
             )
         assert request.url.path == "/v3/posting/fbs/get"
-        assert data["with"]["product_exemplars"] is False
+        assert data["with"]["product_exemplars"] is True
         raw = self.details_by_number.get(data["posting_number"])
         return (
             httpx.Response(404, json={"message": "not found"})

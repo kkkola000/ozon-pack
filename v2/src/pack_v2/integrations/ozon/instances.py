@@ -4,14 +4,16 @@ Writes are single attempts. Their durable dispatch and reconciliation belong to
 instance_data; the catalog/order read transport remains unable to invoke them.
 """
 
+from datetime import UTC, datetime
 from decimal import Decimal
+from math import isfinite
 
 import httpx
 
 from pack_v2.integrations.instances import InstanceSnapshot, OutcomeUnknown
-from pack_v2.integrations.reading import ReadError
+from pack_v2.integrations.reading import ReadError, SourceChanged
 
-from .normalize import REQUIREMENTS
+from . import normalize
 from .transport import OzonTransport, body_of
 
 ROOT = "/fbs/posting/product/exemplar/"
@@ -50,16 +52,6 @@ def products_of(data):
     return rows
 
 
-def requirement_ids(data, key, field):
-    values = data.get(key, [])
-    if not isinstance(values, list):
-        raise ReadError("invalid_response", operation=POSTING, reason="field_format", field=field)
-    try:
-        return {positive_id(value, field=field) for value in values}
-    except ReadError as error:
-        raise error.at(POSTING) from None
-
-
 class OzonInstanceAdapter:
     def __init__(self, source, credentials, *, transport=None):
         if source.marketplace != "ozon":
@@ -92,15 +84,53 @@ class OzonInstanceAdapter:
                 raise OutcomeUnknown() from None
             raise error.at(path) from None
 
-    def discover(self, posting_number, *, posting_snapshot=None):
+    def discover(self, posting_number, *, posting_snapshot=None, allow_requirements_only=False):
         try:
-            return self._discover(posting_number, posting_snapshot=posting_snapshot)
+            return self._discover(
+                posting_number,
+                posting_snapshot=posting_snapshot,
+                allow_requirements_only=allow_requirements_only,
+            )
         except ReadError as error:
             raise error.at(
                 GET, reason="response_format" if error.kind == "invalid_response" else None
             ) from None
 
-    def _discover(self, posting_number, *, posting_snapshot=None):
+    def _discover(self, posting_number, *, posting_snapshot=None, allow_requirements_only=False):
+        if posting_snapshot is None:
+            raw = self.posting(posting_number)
+            try:
+                posting_snapshot = normalize.shipment(self.source, raw, datetime.now(UTC))
+            except ReadError as error:
+                raise error.at(POSTING) from None
+        if posting_snapshot.source != self.source or posting_snapshot.source_id != posting_number:
+            raise ReadError("invalid_response", reason="posting_mismatch", field="posting_number")
+        if allow_requirements_only and no_instance_data_needed(posting_snapshot):
+            rows = [
+                {
+                    "product_id": next(r.value for r in item.product_references if r.kind == "sku"),
+                    "quantity": item.quantity,
+                    "is_mandatory_mark_needed": False,
+                    "is_mandatory_mark_possible": False,
+                    "is_gtd_needed": False,
+                    "is_rnpt_needed": False,
+                    "is_weight_needed": False,
+                    "has_imei": False,
+                    "exemplars": [],
+                }
+                for item in posting_snapshot.items
+            ]
+            observed = self._with_posting_snapshot(
+                posting_number, rows, posting_snapshot.package_count_hint, posting_snapshot
+            )
+            return InstanceSnapshot(
+                observed.source,
+                observed.posting_number,
+                observed.products,
+                observed.multi_box_qty,
+                observed.posting,
+                requirements_only=True,
+            )
         data = self._call(GET, {"posting_number": posting_number})
         if data.get("posting_number") != posting_number:
             raise ReadError("invalid_response", reason="posting_mismatch", field="posting_number")
@@ -135,12 +165,18 @@ class OzonInstanceAdapter:
                 if value is not None and type(value) is not bool:
                     raise ReadError("invalid_response", reason="field_format", field=flag)
                 row[flag] = value
-            for field in ("weight_min", "weight_max"):
-                value = product.get(field)
-                if value is not None:
-                    if type(value) is not int or not 0 <= value < 10**9:
-                        raise ReadError("invalid_response", reason="field_format", field=field)
-                    row[field] = value
+            weight_needed = row.get("is_weight_needed") or any(
+                "weight" in item.required_fields
+                and any(r.kind == "sku" and r.value == row["product_id"] for r in item.product_references)
+                for item in posting_snapshot.items
+            )
+            if weight_needed:
+                for field in ("weight_min", "weight_max"):
+                    value = product.get(field)
+                    if value is not None:
+                        if type(value) not in (int, float) or not 0 <= value < 10**9 or not isfinite(value):
+                            raise ReadError("invalid_response", reason="field_format", field=field)
+                        row[field] = value
             if row.get("weight_max") and row.get("weight_min", 0) > row["weight_max"]:
                 raise ReadError("invalid_response", reason="weight_range", field="weight_min")
             row["exemplars"] = []
@@ -192,37 +228,7 @@ class OzonInstanceAdapter:
                 row["exemplars"].append(unit)
             row["exemplars"].sort(key=lambda e: int(e["exemplar_id"]))
             rows.append(row)
-        if posting_snapshot is not None:
-            return self._with_posting_snapshot(posting_number, rows, boxes, posting_snapshot)
-        posting = self.posting(posting_number, full=False)
-        required = posting.get("requirements")
-        optional = posting.get("optional")
-        required = {} if required is None else required
-        optional = {} if optional is None else optional
-        if not isinstance(required, dict) or not isinstance(optional, dict):
-            raise ReadError(
-                "invalid_response",
-                operation=POSTING,
-                reason="field_format",
-                field="requirements" if not isinstance(required, dict) else "optional",
-            )
-        required_fields = {}
-        for suffix, field in REQUIREMENTS.items():
-            required_fields.setdefault(field, set()).update(
-                requirement_ids(required, "products_requiring_" + suffix, "requirements")
-            )
-        optional_cis = requirement_ids(optional, "products_with_possible_mandatory_mark", "optional")
-        for product in rows:
-            key = product["product_id"]
-            product["required_fields"] = [field for field, ids in required_fields.items() if key in ids]
-            product["optional_fields"] = ["cis"] if key in optional_cis else []
-        return InstanceSnapshot(
-            self.source,
-            posting_number,
-            tuple(sorted(rows, key=lambda p: int(p["product_id"]))),
-            boxes,
-            posting,
-        )
+        return self._with_posting_snapshot(posting_number, rows, boxes, posting_snapshot)
 
     def _with_posting_snapshot(self, posting_number, rows, boxes, snapshot):
         """Reuse the committed read from this opening, never a previous session's cache."""
@@ -237,7 +243,7 @@ class OzonInstanceAdapter:
         if {p["product_id"]: p["quantity"] for p in rows} != {
             key: item.quantity for key, item in items.items()
         }:
-            raise ReadError("incomplete", reason="composition_mismatch", field="products")
+            raise SourceChanged("Состав экземпляров Ozon изменился. Обновите заказ и повторите сверку")
         for product in rows:
             item = items[product["product_id"]]
             product["required_fields"] = list(item.required_fields)
@@ -295,8 +301,21 @@ class OzonInstanceAdapter:
                 "optional",
                 "related_postings",
                 "parent_posting_number",
+                "multi_box_qty",
             )
         }
+
+
+def no_instance_data_needed(snapshot):
+    """Only an explicit complete negative answer can omit native exemplar reads."""
+    return (
+        snapshot.requirements_complete
+        and snapshot.state in ("awaiting_assembly", "awaiting_dispatch")
+        and not snapshot.transition_failed
+        and "instance_data_present" not in snapshot.fields_present
+        and (snapshot.state == "awaiting_assembly" or "empty_instance_data" in snapshot.fields_present)
+        and all(not item.required_fields and not item.optional_fields for item in snapshot.items)
+    )
 
 
 def _plain(value):

@@ -1,9 +1,11 @@
 """Requirements and immutable submissions; assembly owns scanner sessions only."""
 
 import json
+from collections import Counter
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -264,6 +266,20 @@ class InstanceData:
                 "Площадка требует дополнительные сведения (РНПТ, вес, IMEI или страну). Укажите их в кабинете и повторите сверку"
             )
         snapshot = self._open(row.encrypted_snapshot)
+        if snapshot.get("requirements_only"):
+            if (
+                self._has_fields(row)
+                or tx.scalar(
+                    select(UnitDetail.unit_id).where(UnitDetail.shipment_id == row.shipment_id).limit(1)
+                )
+                is not None
+            ):
+                raise Conflict("Нужна полная сверка экземпляров отправления")
+            if Counter(u.item_id for u in planned) != Counter(
+                {item.item_id: item.quantity for item in manifest.items}
+            ):
+                raise Conflict("Распределение товаров не совпадает с отправлением")
+            return
         if snapshot.get("marketplace") == "yandex" and not snapshot["native"].get("has_layout", True):
             snapshot["layout_requested"] = True
             row.encrypted_snapshot = self._seal(snapshot)
@@ -427,6 +443,8 @@ class InstanceData:
         )
 
     def _complete(self, row, details, marks):
+        if self._open(row.encrypted_snapshot).get("requirements_only"):
+            return not self._has_fields(row) and not details and not marks
         return len(details) == sum(r["quantity"] for r in row.requirements.values()) and all(
             (not row.requirements[d.product_id]["cis"] or d.unit_id in marks)
             and (not row.requirements[d.product_id]["gtd"] or "gtd" in d.values)
@@ -599,15 +617,26 @@ class InstanceData:
             raise Conflict("Для этой единицы не требуется указанное поле")
         value = value.strip()
         if field == "weight":
-            if not value.isascii() or not value.isdigit() or not 1 <= int(value) <= 100000000:
-                raise DomainError("Укажите вес целым числом в граммах")
-            value = int(value)
+            if self._open(row.encrypted_snapshot).get("marketplace") == "yandex":
+                if not value.isascii() or not value.isdigit() or not 1 <= int(value) <= 100000000:
+                    raise DomainError("Укажите вес целым числом в граммах")
+                value = int(value)
+            else:
+                try:
+                    if len(value) > 32 or any(c not in "0123456789.," for c in value):
+                        raise InvalidOperation
+                    number = Decimal(value.replace(",", "."))
+                    if not number.is_finite() or not 0 < number <= 100000000:
+                        raise InvalidOperation
+                except InvalidOperation:
+                    raise DomainError("Укажите положительный вес числом") from None
+                value = int(number) if number == int(number) else float(number)
             req = row.requirements[detail.product_id]
             if (
                 req.get("weight_min")
-                and value < req["weight_min"]
+                and Decimal(str(value)) < Decimal(str(req["weight_min"]))
                 or req.get("weight_max")
-                and value > req["weight_max"]
+                and Decimal(str(value)) > Decimal(str(req["weight_max"]))
             ):
                 raise DomainError("Вес не соответствует диапазону, указанному площадкой")
         elif field == "imei":
@@ -994,10 +1023,20 @@ class InstanceData:
         if not view["can_verify"] and not local_only:
             raise Conflict("Сначала дождитесь подтверждения Честного знака и ГТД")
         fingerprint, details, marks = self._fingerprint(tx, row)
+        snapshot = self._open(row.encrypted_snapshot)
+        requirements_only = snapshot.get("requirements_only", False)
+        untracked_units = {}
+        if requirements_only:
+            items = {item.item_id: policy.product_key(item) for item in manifest.items}
+            untracked_units = {
+                str(unit.unit_id): {"product_id": items[unit.item_id], "value": {}}
+                for unit in self.orders.packing_plan(tx, manifest)
+            }
         return fingerprint, {
-            "baseline": self._open(row.encrypted_snapshot),
+            "baseline": snapshot,
             "requirements": row.requirements,
-            "request": self._request(row, details, marks),
+            "request": None if requirements_only else self._request(row, details, marks),
+            "untracked_units": untracked_units,
             "unit_ids": {(d.product_id, d.exemplar_id): str(d.unit_id) for d in details},
             "has_fields": self._has_fields(row),
             "local_only": local_only,
@@ -1025,8 +1064,6 @@ class InstanceData:
 
     @staticmethod
     def split_products(evidence, groups):
-        from collections import Counter
-
         from .splitting import expected_units
 
         expected = expected_units(evidence)
@@ -1062,6 +1099,28 @@ class InstanceData:
     @staticmethod
     def check_dispatch(client, manifest, evidence):
         """Fresh requirements and exact values are required immediately before ship."""
+        if evidence["baseline"].get("requirements_only"):
+            fresh = client.discover(manifest.posting_number, allow_requirements_only=True)
+            req = policy.requirements(manifest, fresh)
+            if (
+                fresh.posting_number != manifest.posting_number
+                or fresh.source.account_id != manifest.account_id
+                or fresh.source.marketplace != "ozon"
+                or evidence["baseline"].get("multi_box_qty") is not None
+                and fresh.multi_box_qty is not None
+                and evidence["baseline"]["multi_box_qty"] != fresh.multi_box_qty
+                or any(
+                    r["cis"] or r["gtd"] or r["extra"] or r["unknown"] or r["unsupported_missing"]
+                    for r in req.values()
+                )
+                or any(
+                    unit.get("marks") or unit.get("gtd") or unit.get("rnpt") or unit.get("weight")
+                    for product in fresh.products
+                    for unit in product["exemplars"]
+                )
+            ):
+                raise Conflict("Ozon изменил требования или данные экземпляров. Повторите сверку")
+            return fresh.posting
         fresh = client.discover(manifest.posting_number)
         baseline, req, payload = evidence["baseline"], evidence["requirements"], evidence["request"]
         if (
