@@ -67,17 +67,28 @@ def test_late_poll_cannot_restore_cancelled_assembly_over_new_opening(pipeline, 
     client.app.state.assembly = assembly
     client.app.state.connections = assembly.connections
     login(client)
-    held, reads, errors = [], [], []
+    held, held_heartbeat, reads, errors = [], [], [], []
     old_url = f"http://testserver/api/v2/assembly/{previous['id']}"
     hold = True
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
         page = browser.new_page(viewport={"width": 1360, "height": 960})
         page.on("pageerror", lambda error: errors.append(str(error)))
+        page.add_init_script("""(() => {
+            const interval = window.setInterval.bind(window);
+            window.setInterval = (callback, delay, ...args) => {
+                if (delay === 20000) window.__assemblyHeartbeat = callback;
+                return interval(callback, delay, ...args);
+            };
+        })();""")
 
         def request(route):
             req = route.request
             response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
+            if req.method == "POST" and req.url.endswith("/heartbeat") and hold:
+                held_heartbeat.append((route, response))
+                page.evaluate("console.info('assembly-test-held-heartbeat')")
+                return
             if req.method == "GET" and req.url == old_url and hold:
                 held.append((route, response))
                 page.evaluate("console.info('assembly-test-held-read')")
@@ -91,10 +102,19 @@ def test_late_poll_cannot_restore_cancelled_assembly_over_new_opening(pipeline, 
         with page.expect_console_message(lambda message: message.text == "assembly-test-held-read"):
             page.goto("http://testserver/pack")
         assert held
+        with page.expect_console_message(lambda message: message.text == "assembly-test-held-heartbeat"):
+            page.evaluate("() => { window.__heartbeatDone = window.__assemblyHeartbeat(); }")
         page.locator("[data-assembly-action=cancel]").click()
-        expect(page.locator("[data-assembly-queue]")).to_be_visible()
-        page.locator("[data-assembly-queue]").click()
+        expect(page.locator("[data-assembly-modal]")).to_be_hidden()
+        expect(page.locator("[data-assembly-backdrop]")).to_be_hidden()
         scanner = page.locator("#assembly-home-code")
+        expect(scanner).to_be_focused()
+        assert assembly.current(owner) is None
+        route, response = held_heartbeat.pop()
+        route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+        page.evaluate("() => window.__heartbeatDone")
+        expect(page.locator("[data-assembly-modal]")).to_be_hidden()
+        expect(scanner).to_be_focused()
         scanner.fill("ii50082908916")
         scanner.press("Enter")
         expect(page.locator("[data-assembly-count]")).to_have_text("0 из 3")
@@ -107,6 +127,58 @@ def test_late_poll_cannot_restore_cancelled_assembly_over_new_opening(pipeline, 
         expect(page.locator("[data-assembly-count]")).to_have_text("0 из 3")
         expect(page.locator("#assembly-code")).not_to_be_editable()
         assert not errors
+        browser.close()
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+@pytest.mark.parametrize("failure", ["revision_conflict", "lost_response"])
+def test_cancel_closes_only_after_confirmation_and_retry_is_safe(pipeline, owner, client, db, failure):
+    from pack_v2.modules.assembly.models import AssemblySession
+
+    assembly = pipeline[0]
+    previous = open_window(pipeline, owner, code=MUFT)
+    client.app.state.assembly = assembly
+    client.app.state.connections = assembly.connections
+    login(client)
+    first = True
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1360, "height": 960})
+
+        def request(route):
+            nonlocal first
+            req = route.request
+            is_cancel = req.method == "POST" and req.url.endswith("/cancel")
+            failed = is_cancel and first
+            if failed:
+                first = False
+                if failure == "revision_conflict":
+                    with db.transaction() as tx:
+                        tx.get(AssemblySession, UUID(previous["id"])).revision += 1
+            response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
+            if failed and failure == "lost_response":
+                route.abort("failed")
+            else:
+                route.fulfill(
+                    status=response.status_code, headers=dict(response.headers), body=response.content
+                )
+
+        page.route("http://testserver/**", request)
+        page.route("https://**", lambda route: route.abort())
+        page.goto("http://testserver/pack")
+        page.get_by_role("button", name="Отменить сборку", exact=True).click()
+        expect(page.locator("[data-assembly-modal]")).to_be_visible()
+        if failure == "lost_response":
+            expect(page.locator("[data-assembly-message]")).to_contain_text("Связь прервана")
+            page.locator("[data-network-retry]:visible").click()
+        else:
+            expect(page.locator("[data-assembly-message]")).to_contain_text("устарело")
+            assert assembly.current(owner) is not None
+            page.get_by_role("button", name="Отменить сборку", exact=True).click()
+        expect(page.locator("[data-assembly-modal]")).to_be_hidden()
+        expect(page.locator("#assembly-home-code")).to_be_focused()
+        assert assembly.current(owner) is None
+        assert page.evaluate("sessionStorage.length") == 0
         browser.close()
 
 

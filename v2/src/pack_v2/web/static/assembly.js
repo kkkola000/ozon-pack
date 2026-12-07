@@ -6,6 +6,7 @@
   const backdrop = root.querySelector('[data-assembly-backdrop]');
   const storageKey = `pack-v2:assembly:pending:${root.dataset.user}`;
   const queue = [];
+  const closedSessions = new Set();
   const drafts = new Map();
   const omissionDrafts = new Map();
   const queuedValues = new Map();
@@ -296,6 +297,12 @@
   }
   function apply(next) {
     if (next && session?.id === next.id && next.revision < session.revision) return;
+    if (next?.status === 'cancelled') {
+      closedSessions.add(next.id);
+      if (session && session.id !== next.id) return;
+      next = null;
+    }
+    if (next && closedSessions.has(next.id)) return;
     if (session?.id !== next?.id) { drafts.clear(); omissionDrafts.clear(); queuedValues.clear(); }
     if (session?.id !== next?.id || next?.status !== 'scanning') { layoutDraft = null; draggingUnit = null; }
     const previous = session;
