@@ -107,6 +107,7 @@ def worker(
     returns_minutes: int = 5,
     reports: Reports | None = None,
     operations: Operations | None = None,
+    assembly: Assembly | None = None,
 ) -> None:
     # Instance writes use durable dispatch intents and reconcile ambiguous outcomes.
     queue, stopped = Queue(db), threading.Event()
@@ -156,7 +157,9 @@ def worker(
             }.get(job.kind)
             if service:
                 with queue.keep_alive(job):
-                    service.perform(job)
+                    result = service.perform(job)
+                if assembly and job.kind == "orders.sync":
+                    assembly.continue_opening(result)
             elif job.kind != "identity.cleanup":
                 queue.finish(job, failed=True)
             else:
@@ -344,6 +347,7 @@ def main(argv: list[str] | None = None) -> int:
                     returns_minutes=settings.returns_sync_minutes,
                     reports=reports,
                     operations=operations,
+                    assembly=assembly,
                 )
         finally:
             db.close()

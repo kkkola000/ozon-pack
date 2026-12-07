@@ -459,9 +459,7 @@ def test_automatic_sync_uses_working_list_then_periodic_full_refresh(setup_order
     assert "statuses" not in calls[0]["filter"] and "statuses" in calls[1]["filter"]
 
 
-def test_assembly_refresh_is_scoped_and_does_not_postpone_background_full_sync(
-    setup_orders, owner, db
-):
+def test_assembly_refresh_is_scoped_and_does_not_postpone_background_full_sync(setup_orders, owner, db):
     orders, _, _, account, remote = setup_orders
     first = UUID(orders.packing_request_sync(owner, [account])["run_ids"][0])
     assert saved_run(db, first).mode == "assembly"

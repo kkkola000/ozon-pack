@@ -230,7 +230,8 @@ class AccountSync:
             raise SourceChanged("Загрузка уже завершена или устарела")
         return run, source
 
-    def perform(self, job: ClaimedJob, processor) -> None:
+    def perform(self, job: ClaimedJob, processor) -> object | None:
+        """Expose the processor's observation only after the successful fenced commit."""
         try:
             with self.db.transaction() as tx:
                 run, source = self._locked(tx, job)
@@ -239,7 +240,7 @@ class AccountSync:
                 self.begin(tx, run)
                 context = SyncExecution(self, job, source, run.id, self.context_values(run))
             with self.connections.reader_for_sync(source) as reader:
-                processor(context, reader)
+                result = processor(context, reader)
             with self.db.transaction() as tx:
                 run, _ = self._locked(tx, job)
                 self.complete(tx, run)
@@ -252,6 +253,7 @@ class AccountSync:
                         details={"account_id": str(run.account_id), "items": run.items},
                     )
                 )
+            return result
         except LeaseLost:
             return
         except ReadError as error:

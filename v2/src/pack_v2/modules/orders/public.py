@@ -11,6 +11,7 @@ from pack_v2.shared.errors import Conflict, DomainError
 
 from . import packing, queries
 from . import repository as store
+from .contracts import PackingObservation
 from .models import OrderSync
 
 STATES = {
@@ -528,6 +529,11 @@ class Orders:
         return packing.refresh_status(tx, run_id, account_id, shipment_id)
 
     @staticmethod
+    def packing_observation_current(tx, observation):
+        row = packing.lock_shipment(tx, observation.shipment_id)
+        return row.revision == observation.shipment_revision
+
+    @staticmethod
     def packing_label_matches(tx, shipment_id, code):
         from .models import ShipmentRef
 
@@ -657,7 +663,7 @@ class Orders:
         self.sync.schedule(minutes)
 
     def perform(self, job: ClaimedJob):
-        self.sync.perform(job, self._read)
+        return self.sync.perform(job, self._read)
 
     def _read(self, context, reader):
         final = False
@@ -678,9 +684,11 @@ class Orders:
                     self._apply_page(tx, run, (snapshot,))
                     run.items = 1
                 run.pages = 1
+                if snapshot is not None:
+                    tx.flush()
+                    return PackingObservation(run.id, saved.id, saved.revision, snapshot)
 
-            context.write(apply)
-            return
+            return context.write(apply)
         assembly_only = config["mode"] == "assembly"
         states = (
             None
@@ -730,4 +738,4 @@ class Orders:
                 break
 
 
-__all__ = ["Orders"]
+__all__ = ["Orders", "PackingObservation"]

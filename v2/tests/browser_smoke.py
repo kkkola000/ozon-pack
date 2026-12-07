@@ -243,7 +243,9 @@ def check_assembly(page, context, url: str, output: Path) -> None:
     home = page.locator("#assembly-home-code")
     home.fill("OZN634662543")
     home.press("Enter")
-    expect(page.locator("[data-assembly-message]")).to_contain_text("Получаем актуальный состав и состояние отправления")
+    expect(page.locator("[data-assembly-message]")).to_contain_text(
+        "Получаем актуальный состав и состояние отправления"
+    )
     expect(page.locator("[data-assembly-message]")).to_have_class(re.compile("is-loading"))
     page.screenshot(path=str(output / "assembly-opening.png"), full_page=True)
     expect(page.locator("[data-assembly-message]")).to_contain_text("Товар", timeout=20000)
@@ -304,7 +306,9 @@ def check_assembly(page, context, url: str, output: Path) -> None:
     assert "error" not in page.locator("[data-assembly-message]").get_attribute("class")
     page.screenshot(path=str(output / "assembly-waiting-mobile.png"), full_page=True)
     page.reload()
-    expect(page.locator("[data-assembly-message]")).to_contain_text("подтвердил готовность отправления к отгрузке", timeout=45000)
+    expect(page.locator("[data-assembly-message]")).to_contain_text(
+        "подтвердил готовность отправления к отгрузке", timeout=45000
+    )
     page.screenshot(path=str(output / "assembly-ready-mobile.png"), full_page=True)
     after = context.request.get(url + "/api/v2/orders/" + shipment["id"]).json()["shipment"]
     assert after["state"] == "awaiting_dispatch" and not after["requirements_complete"]
@@ -335,7 +339,9 @@ def check_assembly(page, context, url: str, output: Path) -> None:
     )
     complete_instance_data(page, context, url)
     page.locator("[data-assembly-action=complete]").click()
-    expect(page.locator("[data-assembly-message]")).to_contain_text("подтвердил готовность отправления к отгрузке", timeout=45000)
+    expect(page.locator("[data-assembly-message]")).to_contain_text(
+        "подтвердил готовность отправления к отгрузке", timeout=45000
+    )
     page.locator("[data-assembly-queue]").click()
 
 

@@ -25,6 +25,10 @@
   let paused = false;
   let layoutDraft = null;
   let draggingUnit = null;
+  let pollTimer = null;
+  let polling = false;
+  let pollSoon = false;
+  let waitingForRequirements = null;
   const find = (name) => root.querySelector(`[data-${name}]`);
   const uuid = () => {
     if (crypto.randomUUID) return crypto.randomUUID();
@@ -58,7 +62,7 @@
     if (event.target.matches('[data-scan-input]')) setTimeout(() => focus(true), 0);
   });
   window.addEventListener('focus', () => focus());
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) focus(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { focus(); wakePoll(); } });
   function notice(message, error = false) {
     const target = session ? find('assembly-message') : find('home-message');
     target.hidden = !message;
@@ -325,10 +329,12 @@
   }
   async function send(request) {
     busy = true; pending = request; persist(request); render();
+    if (['open', 'retry'].includes(request.action)) waitingForRequirements = null;
     if (!session) notice('Проверяем отправление…');
     try {
       const response = await fetch(request.url, { method: 'POST', signal: AbortSignal.timeout(20000), headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify(request.payload) });
       const result = await decode(response);
+      if (request.action === 'activate') waitingForRequirements = result.pending && result.code === 'waiting_data' ? session?.id : null;
       sessionStorage.removeItem(storageKey); pending = recovery = null;
       lastIssue = result.ok === false && !result.pending ? result.message || result.detail : null;
       if (request.action === 'gtd') {
@@ -345,7 +351,7 @@
     } catch (_) {
       paused = true;
       notice('Связь прервана. Повторите запрос — скан не будет засчитан дважды.', true);
-    } finally { busy = false; render(); if (!paused) { focus(); drain(); } }
+    } finally { busy = false; render(); if (!paused) { focus(); drain(); if (request.action !== 'activate') wakePoll(); } }
   }
   function build(action, code, target) {
     const payload = { command_id: uuid() };
@@ -524,17 +530,33 @@
       else { paused = true; notice('Войдите в панель заново', true); }
     } catch (_) { paused = true; notice('Не удалось проверить предыдущий запрос. Повторите попытку.', true); }
   }
+  function wakePoll() {
+    clearTimeout(pollTimer);
+    if (polling) { pollSoon = true; return; }
+    pollTimer = setTimeout(poll, 0);
+  }
   async function poll() {
-    if (!busy && !paused && session && !document.hidden && (['opening', 'scanning', 'blocked', 'preparing'].includes(session.status) || ['queued', 'checking'].includes(session.readiness?.status) || (session.labels || []).some(l => ['queued', 'processing'].includes(l.status)))) {
-      try {
-        const response = await fetch(`/api/v2/assembly/${session.id}`);
-        if (response.ok) {
-          const next = (await response.json()).session; apply(next);
-          if (session.status === 'opening' && ['succeeded', 'failed', 'stale'].includes(session.refresh_status)) { queue.push({ action: 'activate' }); drain(); }
+    if (polling) return;
+    polling = true;
+    try {
+      if (!busy && !paused && session && !document.hidden && (['opening', 'scanning', 'blocked', 'preparing'].includes(session.status) || ['queued', 'checking'].includes(session.readiness?.status) || (session.labels || []).some(l => ['queued', 'processing'].includes(l.status)))) {
+        const sessionId = session.id;
+        const response = await fetch(`/api/v2/assembly/${sessionId}`);
+        if (response.ok && session?.id === sessionId && !busy) {
+          const next = (await response.json()).session;
+          // A cancelled/replaced assembly must never be restored by an old poll.
+          if (session?.id !== sessionId || busy) return;
+          apply(next);
+          if (session?.status === 'opening' && ['succeeded', 'failed', 'stale'].includes(session.refresh_status) && (waitingForRequirements !== session.id || session.data?.status !== 'pending') && !queue.some(task => task.action === 'activate')) { queue.push({ action: 'activate' }); drain(); }
         }
-      } catch (_) { /* Read failures never advance the product counter. */ }
+      }
+    } catch (_) { /* Read failures never advance the product counter. */ }
+    finally {
+      polling = false;
+      const fast = ['opening', 'preparing'].includes(session?.status) || ['prepared', 'checking'].includes(session?.data?.status) || (session?.labels || []).some(l => ['queued', 'processing'].includes(l.status));
+      pollTimer = setTimeout(poll, pollSoon ? 0 : fast ? 500 : 5000);
+      pollSoon = false;
     }
-    setTimeout(poll, ['opening', 'preparing'].includes(session?.status) || ['prepared', 'checking'].includes(session?.data?.status) || (session?.labels || []).some(l => ['queued', 'processing'].includes(l.status)) ? 1000 : 5000);
   }
   setInterval(async () => {
     if (!session || busy || paused || document.hidden || !['opening', 'scanning', 'blocked', 'preparing'].includes(session.status)) return;
@@ -560,6 +582,6 @@
   window.PackPrinting?.sync(session, printNotice);
   recover().then(() => {
     if (!recovery && root.dataset.open && !session) { queue.push({ action: 'open', target: root.dataset.open }); drain(); }
-    focus(); poll();
+    focus(); wakePoll();
   });
 })();

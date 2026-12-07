@@ -41,7 +41,7 @@ class Queue:
     def __init__(self, db: Database):
         self.db = db
 
-    def claim(self, lease_seconds: int = 60) -> ClaimedJob | None:
+    def claim(self, lease_seconds: int = 60, *, job_id: UUID | None = None) -> ClaimedJob | None:
         now = datetime.now(UTC)
         with self.db.transaction() as tx:
             tx.execute(
@@ -57,7 +57,7 @@ class Queue:
             )
             job = tx.scalar(
                 select(Job)
-                .where(due, Job.attempts < Job.max_attempts)
+                .where(due, Job.attempts < Job.max_attempts, Job.id == job_id if job_id else True)
                 .order_by(Job.available_at, Job.created_at)
                 .with_for_update(skip_locked=True)
                 .limit(1)

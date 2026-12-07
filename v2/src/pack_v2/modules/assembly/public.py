@@ -43,6 +43,11 @@ def _scan_code(value):
 
 
 class Assembly:
+    def continue_opening(self, observation):
+        from .opening import advance
+
+        return advance(self, observation)
+
     def completion_snapshot(self, tx, row):
         if row.status != "ready" or row.finished_at is None:
             return None

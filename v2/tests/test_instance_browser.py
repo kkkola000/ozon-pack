@@ -1,16 +1,162 @@
 """Actual assembly controls against isolated PostgreSQL and contract-shaped Ozon."""
 
 import shutil
+import time
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
 from conftest import login
 from playwright.sync_api import expect, sync_playwright
-from test_instance_data import KONVERT, MUFT, finish_data, open_window, state
+from test_instance_data import KONVERT, MUFT, finish_data, job, open_window, state
 from test_instance_data import pipeline as pipeline
 from test_instance_parity import gtd_only
 from test_readiness import ready_pipeline as ready_pipeline
 from test_readiness import run_ready
+
+from pack_v2.cli import worker
+from pack_v2.infrastructure.jobs import Queue
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+def test_opening_resets_idle_poll_and_activates_without_five_second_wait(pipeline, owner, identity, client):
+    assembly, _, remote, _ = pipeline
+    client.app.state.assembly = assembly
+    client.app.state.connections = assembly.connections
+    login(client)
+    errors, reads = [], []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1360, "height": 960})
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        started = datetime(2026, 12, 7, 12, tzinfo=UTC)
+        page.clock.install(time=started)
+        page.clock.pause_at(started + timedelta(seconds=1))
+
+        def request(route):
+            req = route.request
+            if req.method == "GET" and "/api/v2/assembly/" in req.url and not req.url.endswith("/current"):
+                reads.append(req.url)
+            response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
+            route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+
+        page.route("http://testserver/**", request)
+        page.route("https://**", lambda route: route.abort())
+        page.goto("http://testserver/pack")
+        page.clock.run_for(1)  # The idle scanner has now scheduled a five-second poll.
+        scanner = page.locator("#assembly-home-code")
+        scanner.fill(MUFT)
+        scanner.press("Enter")
+        expect(page.locator("[data-assembly-modal]")).to_be_visible()
+        worker(assembly.db, identity, once=True, orders=assembly.orders, orders_minutes=0, assembly=assembly)
+        page.clock.run_for(600)
+        expect(page.locator("[data-assembly-count]")).to_have_text("1 из 3")
+        expect(page.locator("#assembly-code")).to_be_editable()
+        assert reads and len(reads) < 8
+        assert [path for path, _, _ in remote.instance_calls] == [
+            "/v6/fbs/posting/product/exemplar/create-or-get"
+        ]
+        assert not errors
+        browser.close()
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+def test_late_poll_cannot_restore_cancelled_assembly_over_new_opening(pipeline, owner, client):
+    assembly = pipeline[0]
+    previous = open_window(pipeline, owner, code=MUFT)
+    client.app.state.assembly = assembly
+    client.app.state.connections = assembly.connections
+    login(client)
+    held, reads, errors = [], [], []
+    old_url = f"http://testserver/api/v2/assembly/{previous['id']}"
+    hold = True
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1360, "height": 960})
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def request(route):
+            req = route.request
+            response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
+            if req.method == "GET" and req.url == old_url and hold:
+                held.append((route, response))
+                page.evaluate("console.info('assembly-test-held-read')")
+                return
+            if req.method == "GET" and "/api/v2/assembly/" in req.url:
+                reads.append(req.url)
+            route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+
+        page.route("http://testserver/**", request)
+        page.route("https://**", lambda route: route.abort())
+        with page.expect_console_message(lambda message: message.text == "assembly-test-held-read"):
+            page.goto("http://testserver/pack")
+        assert held
+        page.locator("[data-assembly-action=cancel]").click()
+        expect(page.locator("[data-assembly-queue]")).to_be_visible()
+        page.locator("[data-assembly-queue]").click()
+        scanner = page.locator("#assembly-home-code")
+        scanner.fill("ii50082908916")
+        scanner.press("Enter")
+        expect(page.locator("[data-assembly-count]")).to_have_text("0 из 3")
+        current = assembly.current(owner)
+        assert current["id"] != previous["id"] and current["status"] == "opening"
+        hold = False
+        with page.expect_request(f"http://testserver/api/v2/assembly/{current['id']}"):
+            route, response = held.pop()
+            route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+        expect(page.locator("[data-assembly-count]")).to_have_text("0 из 3")
+        expect(page.locator("#assembly-code")).not_to_be_editable()
+        assert not errors
+        browser.close()
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+def test_pending_discovery_polls_at_bounded_rate_and_never_counts_initial_scan(pipeline, owner, client):
+    assembly = pipeline[0]
+    client.app.state.assembly = assembly
+    client.app.state.connections = assembly.connections
+    login(client)
+    requests, errors, pending_at = [], [], []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1360, "height": 960})
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def request(route):
+            req = route.request
+            if "/api/v2/assembly/" in req.url:
+                requests.append((req.method, req.url))
+            if (
+                req.method == "GET"
+                and "/api/v2/assembly/" in req.url
+                and any(method == "POST" and url.endswith("/activate") for method, url in requests)
+            ):
+                pending_at.append(time.monotonic())
+                if len(pending_at) == 4:
+                    page.evaluate("console.info('assembly-test-activation-pending')")
+            response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
+            route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+
+        page.route("http://testserver/**", request)
+        page.route("https://**", lambda route: route.abort())
+        page.goto("http://testserver/pack")
+        scanner = page.locator("#assembly-home-code")
+        scanner.fill(MUFT)
+        scanner.press("Enter")
+        expect(page.locator("[data-assembly-modal]")).to_be_visible()
+        # Simulate restart/another worker: the point refresh finishes, but discovery
+        # is still pending in the durable queue rather than continued in memory.
+        with page.expect_console_message(lambda message: message.text == "assembly-test-activation-pending"):
+            assembly.orders.perform(Queue(assembly.db).claim(lease_seconds=120))
+        assert pending_at[-1] - pending_at[0] >= 1.2
+        expect(page.locator("[data-assembly-count]")).to_have_text("0 из 3")
+        expect(page.locator("#assembly-code")).not_to_be_editable()
+        assert 2 <= len(requests) <= 16
+        assert sum(method == "POST" and url.endswith("/activate") for method, url in requests) == 1
+        job(pipeline)
+        expect(page.locator("[data-assembly-count]")).to_have_text("1 из 3")
+        assert not errors
+        browser.close()
 
 
 @pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")

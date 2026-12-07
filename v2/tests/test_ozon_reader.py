@@ -25,6 +25,18 @@ def fixture(name):
     return json.loads((FIXTURES / (name + ".json")).read_text())
 
 
+def test_country_and_change_country_requirements_are_combined_without_loss():
+    raw = fixture("posting")
+    keys = [p["sku"] for p in raw["products"]]
+    assert len(keys) >= 2
+    raw["requirements"] = {
+        "products_requiring_country": [keys[0]],
+        "products_requiring_change_country": [keys[1]],
+    }
+    snapshot = normalize.shipment(SOURCE, raw, NOW)
+    assert all("country" in item.required_fields for item in snapshot.items)
+
+
 def adapter(handle, **kwargs):
     return OzonReadAdapter(
         SOURCE, CREDS, transport=httpx.MockTransport(handle), clock=lambda: NOW, wait=lambda _: None, **kwargs

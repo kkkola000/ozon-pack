@@ -218,6 +218,13 @@ class InstanceData:
         session.instance_context_id = existing.id
         return self._effective_status(tx, existing), existing.error
 
+    def opening_job(self, tx, session, manifest):
+        """Prepare discovery without advancing scans or bypassing an in-flight write."""
+        status, _ = self.ensure_context(tx, session, manifest)
+        if status not in ("queued", "reading"):
+            return None
+        return self._context(tx, session.instance_context_id).job_id
+
     def _details(self, tx, row):
         return [
             Detail(
@@ -1129,10 +1136,10 @@ class InstanceData:
         if detail is not None and detail.shipment_id == row.shipment_id:
             detail.input_errors = sorted(set(detail.input_errors) | {field})
 
-    def perform(self, job):
+    def perform(self, job, *, observation=None):
         from .jobs import InstanceJobs
 
-        InstanceJobs(self).perform(job)
+        InstanceJobs(self).perform(job, observation=observation)
 
 
 __all__ = ["InstanceData"]

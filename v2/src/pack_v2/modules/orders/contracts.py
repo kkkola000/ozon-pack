@@ -2,6 +2,18 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
+from pack_v2.integrations.reading import ShipmentSnapshot
+
+
+@dataclass(frozen=True)
+class PackingObservation:
+    """One committed point read, reusable only in the same opening workflow."""
+
+    run_id: UUID
+    shipment_id: UUID
+    shipment_revision: int
+    snapshot: ShipmentSnapshot = field(repr=False)
+
 
 @dataclass(frozen=True)
 class ItemView:

@@ -71,7 +71,7 @@ class OzonInstanceAdapter:
                 raise OutcomeUnknown() from None
             raise
 
-    def discover(self, posting_number):
+    def discover(self, posting_number, *, posting_snapshot=None):
         data = self._call(GET, {"posting_number": posting_number})
         if data.get("posting_number") != posting_number:
             raise ReadError("invalid_response")
@@ -163,6 +163,8 @@ class OzonInstanceAdapter:
                 row["exemplars"].append(unit)
             row["exemplars"].sort(key=lambda e: int(e["exemplar_id"]))
             rows.append(row)
+        if posting_snapshot is not None:
+            return self._with_posting_snapshot(posting_number, rows, boxes, posting_snapshot)
         posting = self.posting(posting_number, full=False)
         required = posting.get("requirements") or {}
         optional = posting.get("optional") or {}
@@ -189,6 +191,38 @@ class OzonInstanceAdapter:
                 if key in {positive_id(v) for v in optional.get("products_with_possible_mandatory_mark", [])}
                 else []
             )
+        return InstanceSnapshot(
+            self.source,
+            posting_number,
+            tuple(sorted(rows, key=lambda p: int(p["product_id"]))),
+            boxes,
+            posting,
+        )
+
+    def _with_posting_snapshot(self, posting_number, rows, boxes, snapshot):
+        """Reuse the committed read from this opening, never a previous session's cache."""
+        if snapshot.source != self.source or snapshot.source_id != posting_number:
+            raise ReadError("invalid_response")
+        items = {}
+        for item in snapshot.items:
+            keys = [r.value for r in item.product_references if r.kind == "sku"]
+            if len(keys) != 1 or keys[0] in items:
+                raise ReadError("invalid_response")
+            items[keys[0]] = item
+        if {p["product_id"]: p["quantity"] for p in rows} != {
+            key: item.quantity for key, item in items.items()
+        }:
+            raise ReadError("incomplete")
+        for product in rows:
+            item = items[product["product_id"]]
+            product["required_fields"] = list(item.required_fields)
+            product["optional_fields"] = list(item.optional_fields)
+        posting = {
+            "posting_number": posting_number,
+            "status": snapshot.source_status,
+            "substatus": snapshot.source_substatus,
+            "products": [{"sku": key, "quantity": item.quantity} for key, item in items.items()],
+        }
         return InstanceSnapshot(
             self.source,
             posting_number,

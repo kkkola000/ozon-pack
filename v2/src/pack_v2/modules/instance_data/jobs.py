@@ -66,10 +66,10 @@ class InstanceJobs:
         with self.s.db.transaction() as tx:
             return callback(tx, *self._locked(tx, job, adopt=adopt))
 
-    def perform(self, job):
+    def perform(self, job, *, observation=None):
         try:
             if job.kind == "instances.discover":
-                self.discover(job)
+                self.discover(job, observation=observation)
             elif job.kind == "instances.submit":
                 self.submit(job)
             else:
@@ -92,16 +92,28 @@ class InstanceJobs:
             logging.error("instance job stopped; job=%s; type=%s", job.id, type(error).__name__)
             self.failed(job, "Проверка данных прервана. Повторите сверку")
 
-    def discover(self, job):
+    def discover(self, job, *, observation=None):
         def begin(tx, row, batch, source, manifest):
             if row.status not in ("queued", "reading"):
                 raise SourceChanged("Проверка требований уже завершена")
             row.status = "reading"
-            return source, manifest
+            reusable = bool(
+                observation
+                and source.marketplace == "ozon"
+                and observation.snapshot.source == source
+                and observation.shipment_id == manifest.shipment_id
+                and observation.snapshot.source_id == manifest.posting_number
+                and self.s.orders.packing_observation_current(tx, observation)
+            )
+            return source, manifest, reusable
 
-        source, manifest = self.write(job, begin, adopt=True)
+        source, manifest, reusable = self.write(job, begin, adopt=True)
         with self.s.connections.instance_client(source) as client:
-            snapshot = client.discover(manifest.posting_number)
+            snapshot = (
+                client.discover(manifest.posting_number, posting_snapshot=observation.snapshot)
+                if reusable
+                else client.discover(manifest.posting_number)
+            )
             if snapshot.source != source or snapshot.posting_number != manifest.posting_number:
                 raise ReadError("invalid_response")
             if snapshot.posting:

@@ -29,6 +29,7 @@ REQUIREMENTS = {
     "imei": "imei",
     "jw_uin": "uin",
     "country": "country",
+    "change_country": "country",
 }
 
 
@@ -261,7 +262,7 @@ def shipment(source: AccountSource, raw: dict, observed: datetime) -> ShipmentSn
         if key in required:
             if not isinstance(required[key], list):
                 raise ReadError("invalid_response")
-            hints[field_name] = {identifier(v) for v in required[key]}
+            hints.setdefault(field_name, set()).update(identifier(v) for v in required[key])
     possible = optional.get("products_with_possible_mandatory_mark", [])
     if not isinstance(possible, list):
         raise ReadError("invalid_response")
