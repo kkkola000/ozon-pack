@@ -17,6 +17,7 @@ LABELS = {
     "instance_submission_accepted": "Дополнительные данные приняты",
     "yandex_instance_data_not_written": "Данные не записаны в Яндекс Маркете",
     "orders_sync_failed": "Ошибка загрузки заказов",
+    "instance_api_error": "Ошибка проверки дополнительных данных площадки",
     "returns_sync_failed": "Ошибка загрузки возвратов",
     "returns_missing": "Статус возвратов требует сверки",
     "assembly_unit_scanned": "Товар отсканирован",

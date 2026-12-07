@@ -33,6 +33,13 @@ REQUIREMENTS = {
 }
 
 
+def _field(name, reader, value, **kwargs):
+    try:
+        return reader(value, **kwargs)
+    except ReadError as error:
+        raise error.at(None, reason="field_format", field=name) from None
+
+
 def identifier(value, *, optional: bool = False, maximum: int = 256) -> str | None:
     if optional and value in (None, ""):
         return None
@@ -235,7 +242,8 @@ def _money(item: dict) -> tuple[Decimal | None, str | None]:
 
 
 def shipment(source: AccountSource, raw: dict, observed: datetime) -> ShipmentSnapshot:
-    number, status = identifier(raw.get("posting_number")), identifier(raw.get("status"), maximum=100)
+    number = _field("posting_number", identifier, raw.get("posting_number"))
+    status = identifier(raw.get("status"), maximum=100)
     substatus = identifier(raw.get("substatus"), optional=True, maximum=100)
     refs = [ExternalReference("posting_number", number, True)]
     tracking = identifier(raw.get("tracking_number"), optional=True)
@@ -255,23 +263,26 @@ def shipment(source: AccountSource, raw: dict, observed: datetime) -> ShipmentSn
         for key in ("order_id", "order_number")
         if raw.get(key) not in (None, "", 0)
     ]
-    required, optional = mapping(raw.get("requirements")), mapping(raw.get("optional"))
+    required = _field("requirements", mapping, raw.get("requirements"))
+    optional = _field("optional", mapping, raw.get("optional"))
     hints = {}
     for suffix, field_name in REQUIREMENTS.items():
         key = "products_requiring_" + suffix
         if key in required:
             if not isinstance(required[key], list):
-                raise ReadError("invalid_response")
+                raise ReadError("invalid_response", reason="field_format", field="requirements")
             hints.setdefault(field_name, set()).update(identifier(v) for v in required[key])
     possible = optional.get("products_with_possible_mandatory_mark", [])
     if not isinstance(possible, list):
-        raise ReadError("invalid_response")
+        raise ReadError("invalid_response", reason="field_format", field="optional")
     possible = {identifier(v) for v in possible}
     lines, seen = [], set()
-    for item in objects(raw.get("products")):
-        sku = numeric_identifier(item.get("sku"))
+    if raw.get("products") is None or raw.get("products") == []:
+        raise ReadError("invalid_response", reason="products_missing", field="products")
+    for item in _field("products", objects, raw.get("products")):
+        sku = _field("product_id", numeric_identifier, item.get("sku"))
         if sku in seen:
-            raise ReadError("invalid_response")
+            raise ReadError("invalid_response", reason="duplicate_product", field="product_id")
         seen.add(sku)
         product_refs = [ExternalReference("sku", sku, True)]
         article = identifier(item.get("offer_id"), optional=True)
@@ -283,7 +294,7 @@ def shipment(source: AccountSource, raw: dict, observed: datetime) -> ShipmentSn
                 "sku:" + sku,
                 references(product_refs),
                 text(item.get("name")),
-                positive_integer(item.get("quantity")),
+                _field("quantity", positive_integer, item.get("quantity")),
                 price,
                 currency,
                 tuple(sorted(k for k, values in hints.items() if sku in values)),

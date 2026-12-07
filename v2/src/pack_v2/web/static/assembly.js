@@ -220,7 +220,7 @@
     root.querySelector('[data-assembly-action=check_ready]').hidden = !session.readiness?.can_recheck;
     find('assembly-queue').hidden = !['ready', 'cancelled', ...(session.shipping_supported === false || session.readiness?.children?.length ? ['verified'] : [])].includes(session.status) && !['uncertain', 'rejected', 'stale'].includes(session.readiness?.status);
     if (!paused) {
-      if (session.status === 'opening') notice(session.refresh_status === 'retrying' ? 'Площадка временно недоступна. Повторяем проверку…' : 'Получаем актуальный состав и состояние отправления…');
+      if (session.status === 'opening') notice(session.refresh_status === 'retrying' ? session.refresh_message || 'Площадка временно недоступна. Повторяем проверку…' : session.refresh_status === 'succeeded' ? session.data?.message || 'Завершаем проверку отправления…' : 'Получаем актуальный состав и состояние отправления…');
       else if (session.data?.can_complete_sticker) notice(session.data.message);
       else if (session.status === 'ready') notice('Сборка завершена.');
       else if (session.readiness?.status === 'accepted') notice(session.message || 'Наклейте и отсканируйте стикер отправления');
@@ -233,7 +233,7 @@
     }
     input().placeholder = session.status === 'scanning' ? session.data?.pending_unit_id ? 'Сканируйте код «Честный знак» этого товара…' : session.scanned === session.need && session.data?.can_verify ? session.shipping_supported === false ? 'Нажмите «Проверить товары»…' : 'Сканируйте стикер отправления или завершите сборку…' : 'Сканируйте товар…' : session.status === 'preparing' ? `${session.market_title} обрабатывает сборку` : stages[session.status];
     find('assembly-message').classList.toggle('is-loading', !paused && (['opening', 'preparing'].includes(session.status) || ['prepared', 'checking'].includes(session.data?.status)));
-    if (session.status === 'blocked' && !paused) notice((session.message || 'Не удалось проверить отправление.') + ' Повторите скан, чтобы запросить проверку заново.', true);
+    if (session.status === 'blocked' && !paused) notice(session.message || 'Не удалось проверить отправление. Повторите скан для проверки.', true);
   }
   function labelReceipt(label) { return `pack-v2:label:${root.dataset.user}:${label.key}`; }
   function wasDownloaded(label) {

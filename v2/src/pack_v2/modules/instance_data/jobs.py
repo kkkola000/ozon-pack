@@ -81,7 +81,14 @@ class InstanceJobs:
         except OutcomeUnknown as error:
             self.failed(job, str(error), retry=True)
         except ReadError as error:
-            self.failed(job, str(error), retry=error.retryable, delay=error.retry_after)
+            error = error.at(job.kind)
+            self.failed(
+                job,
+                str(error),
+                retry=error.retryable,
+                delay=error.retry_after,
+                diagnostic=error.diagnostics(),
+            )
         except Conflict as error:
             self.failed(job, str(error), stale=True)
         except DomainError as error:
@@ -423,7 +430,7 @@ class InstanceJobs:
     def wait(self, job):
         self.failed(job, "Ожидаем подтверждения данных экземпляров Ozon", retry=True)
 
-    def failed(self, job, message, *, retry=False, stale=False, delay=None):
+    def failed(self, job, message, *, retry=False, stale=False, delay=None, diagnostic=None):
         try:
             with self.s.db.transaction() as tx:
                 Queue.owned(tx, job)
@@ -444,6 +451,20 @@ class InstanceJobs:
                     failed=True,
                     retry_at=datetime.now(UTC) + timedelta(seconds=max(10, delay or 0)),
                 )
+                if diagnostic:
+                    tx.add(
+                        AuditEvent(
+                            kind="instance_api_error",
+                            subject_id=batch.id if batch else row.id,
+                            details={
+                                "job_id": str(job.id),
+                                "account_id": str(row.account_id),
+                                "shipment_id": str(row.shipment_id),
+                                "message": message,
+                                "api_error": diagnostic,
+                            },
+                        )
+                    )
                 if batch:
                     if batch.status == "accepted":
                         return

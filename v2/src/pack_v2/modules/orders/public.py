@@ -670,17 +670,32 @@ class Orders:
         config = context.values
         if config["mode"] == "point":
             target = context.write(lambda tx, run: self.packing_manifest(tx, run.target_shipment_id))
-            snapshot = reader.get_shipment(target.posting_number)
+            try:
+                snapshot = reader.get_shipment(target.posting_number)
+            except ReadError as error:
+                raise error.at("shipment.read") from None
 
             def apply(tx, run):
                 saved = packing.lock_shipment(tx, run.target_shipment_id)
                 if saved.revision != config["expected_revision"]:
-                    raise ReadError("incomplete")
+                    raise ReadError(
+                        "incomplete", marketplace=context.source.marketplace, reason="local_changed"
+                    )
                 if snapshot is None:
                     store.missing(tx, run, saved.id)
                 else:
-                    if snapshot.source != context.source or snapshot.source_id != target.posting_number:
-                        raise ReadError("invalid_response")
+                    if snapshot.source != context.source:
+                        raise ReadError(
+                            "invalid_response",
+                            marketplace=context.source.marketplace,
+                            reason="source_mismatch",
+                        )
+                    if snapshot.source_id != target.posting_number:
+                        raise ReadError(
+                            "invalid_response",
+                            marketplace=context.source.marketplace,
+                            reason="posting_mismatch",
+                        )
                     self._apply_page(tx, run, (snapshot,))
                     run.items = 1
                 run.pages = 1
@@ -688,7 +703,15 @@ class Orders:
                     tx.flush()
                     return PackingObservation(run.id, saved.id, saved.revision, snapshot)
 
-            return context.write(apply)
+            observation = context.write(apply)
+            if snapshot is None:
+                raise ReadError(
+                    "not_found",
+                    status=404,
+                    marketplace=context.source.marketplace,
+                    operation="/v3/posting/fbs/get" if context.source.marketplace == "ozon" else None,
+                )
+            return observation
         assembly_only = config["mode"] == "assembly"
         states = (
             None

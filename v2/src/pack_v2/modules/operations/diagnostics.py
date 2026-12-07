@@ -1,6 +1,7 @@
 """Read-only, redacted provider diagnostics. No API keys or CIS values in output."""
 
 from pack_v2 import __version__
+from pack_v2.integrations.public import ReadError
 from pack_v2.shared.errors import Conflict
 
 
@@ -17,6 +18,21 @@ def diagnose(operations, actor, market, order, account_id=None):
         account = accounts[manifest.account_id]
         source = operations.connections.source_at_revision(tx, account.id, account.credential_revision)
         local = operations.instances.diagnostics(tx, shipment_id)
+    try:
+        return _remote(operations, source, manifest, account, market, local)
+    except ReadError as error:
+        error = error.at("instances.discover")
+        return {
+            "version": __version__,
+            "market": market,
+            "account_id": str(account.id),
+            "order_id": manifest.posting_number,
+            "local": local,
+            "remote_error": {"message": str(error), **error.diagnostics()},
+        }
+
+
+def _remote(operations, source, manifest, account, market, local):
     with operations.connections.instance_client(source) as client:
         fresh = client.discover(manifest.posting_number)
         if fresh.source != source:

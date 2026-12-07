@@ -32,7 +32,7 @@ def body_of(data: dict) -> dict:
     if "result" not in data:
         return data
     if not isinstance(data["result"], dict):
-        raise ReadError("invalid_response")
+        raise ReadError("invalid_response", reason="response_format")
     return data["result"]
 
 
@@ -95,9 +95,11 @@ class OzonTransport:
             try:
                 return self._once(path, payload)
             except ReadError as error:
-                last = error
+                last = error.at(path)
+            except httpx.TimeoutException:
+                last = ReadError("unavailable", operation=path, reason="timeout")
             except httpx.HTTPError:
-                last = ReadError("unavailable")
+                last = ReadError("unavailable", operation=path, reason="connection")
             if not last.retryable or attempt + 1 == self.attempts:
                 break
             # A long server delay belongs in a future worker's schedule, not a short sleep.
@@ -119,25 +121,28 @@ class OzonTransport:
                     kind,
                     status=status,
                     retry_after=retry_after(response.headers.get("retry-after"), self.clock()),
+                    operation=path,
                 )
             data = bytearray()
             for chunk in response.iter_bytes(chunk_size=8192):
                 data.extend(chunk)
                 if len(data) > self.response_limit:
-                    raise ReadError("invalid_response")
+                    raise ReadError("invalid_response", operation=path, reason="response_too_large")
             if not data and allow_empty:
                 return {}
+            if not data or not data.strip():
+                raise ReadError("invalid_response", operation=path, reason="empty_response")
             try:
                 parsed = json.loads(data, parse_float=Decimal, parse_constant=_reject_constant)
             except (ValueError, RecursionError):
-                raise ReadError("invalid_response") from None
+                raise ReadError("invalid_response", operation=path, reason="invalid_json") from None
             if not isinstance(parsed, dict):
-                raise ReadError("invalid_response")
+                raise ReadError("invalid_response", operation=path, reason="response_format")
             for envelope in (parsed, parsed.get("result")):
                 if isinstance(envelope, dict) and (
                     envelope.get("error")
                     or envelope.get("errors")
                     or envelope.get("code") not in (None, 0, "0")
                 ):
-                    raise ReadError("invalid_response")
+                    raise ReadError("invalid_response", operation=path, reason="api_error")
             return parsed

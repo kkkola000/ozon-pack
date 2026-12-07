@@ -22,6 +22,17 @@ def _result(ok=True, message="", code="ok", **extra):
     return {"ok": ok, "message": message, "code": code, **extra}
 
 
+def _unavailable_message(manifest, title):
+    state = {
+        "cancelled": "Заказ отменён на площадке",
+        "delivered": "Заказ уже доставлен покупателю",
+        "in_delivery": "Заказ уже передан в доставку",
+    }.get(manifest.state)
+    if state:
+        return f"{title}: {state}. Обновите заказы и выберите другое отправление."
+    return f"Не удалось подтвердить состав или доступность отправления в {title}. Обновите заказы и откройте сборку заново."
+
+
 def _mark_like(code):
     return (
         bool(re.search(r"01[0-9]{14}21", code))
@@ -780,7 +791,10 @@ class Assembly:
             if status != "succeeded" or not manifest.eligible:
                 row.status, row.message = (
                     "blocked",
-                    message or "Ozon не подтвердил доступность отправления для сборки",
+                    message
+                    or _unavailable_message(
+                        manifest, market_title(self.connections.account_label(tx, row.account_id).marketplace)
+                    ),
                 )
                 row.revision += 1
                 return row, _result(False, row.message, "blocked")

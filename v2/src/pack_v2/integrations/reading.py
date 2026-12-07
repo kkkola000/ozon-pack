@@ -10,6 +10,7 @@ from uuid import UUID
 from pack_v2.shared.errors import Conflict, DomainError
 
 from .contracts import OzonCredentials
+from .read_failures import FIELDS, OPERATIONS, REASONS, explain
 
 
 class SourceChanged(Conflict):
@@ -21,7 +22,15 @@ WORKING_STATES = ("awaiting_assembly", "awaiting_dispatch")
 
 class ReadError(DomainError):
     def __init__(
-        self, kind: str, *, status: int | None = None, retry_after: float | None = None, marketplace="ozon"
+        self,
+        kind: str,
+        *,
+        status: int | None = None,
+        retry_after: float | None = None,
+        marketplace="ozon",
+        operation: str | None = None,
+        reason: str | None = None,
+        field: str | None = None,
     ):
         messages = {
             "unauthorized": "Ozon не принял Client-Id или Api-Key (HTTP 401)",
@@ -43,9 +52,51 @@ class ReadError(DomainError):
             message = message.replace("Ozon", "Авито").replace(
                 "Client-Id или Api-Key", "Client ID или Client secret"
             )
-        super().__init__(message)
+        self.marketplace = marketplace if marketplace in ("ozon", "yandex", "avito") else "ozon"
+        self.operation = operation if operation in OPERATIONS else None
+        self.reason = reason if reason in REASONS else None
+        self.field = field if field in FIELDS else None
+        status = status if type(status) is int and 100 <= status <= 599 else None
+        super().__init__(
+            explain(message, kind, self.marketplace, status, self.operation, self.reason, self.field)
+        )
         self.kind, self.status, self.retry_after = kind, status, retry_after
         self.retryable = kind in {"rate_limited", "unavailable", "incomplete", "pagination"}
+
+    def at(self, operation, *, reason=None, field=None):
+        return ReadError(
+            self.kind,
+            status=self.status,
+            retry_after=self.retry_after,
+            marketplace=self.marketplace,
+            operation=self.operation or operation,
+            reason=self.reason or reason,
+            field=self.field or field,
+        )
+
+    def diagnostics(self):
+        return {
+            "kind": self.kind
+            if self.kind
+            in {
+                "unauthorized",
+                "denied",
+                "not_found",
+                "invalid_request",
+                "rate_limited",
+                "unavailable",
+                "invalid_response",
+                "incomplete",
+                "pagination",
+            }
+            else "invalid_response",
+            "marketplace": self.marketplace,
+            "operation": self.operation,
+            "method": self.operation if self.operation and self.operation.startswith("/") else None,
+            "reason": self.reason,
+            "field": self.field,
+            "http_status": self.status,
+        }
 
 
 @dataclass(frozen=True)

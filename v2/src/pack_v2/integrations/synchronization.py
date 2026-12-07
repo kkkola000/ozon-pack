@@ -257,7 +257,13 @@ class AccountSync:
         except LeaseLost:
             return
         except ReadError as error:
-            self._failed(job, str(error), retry=error.retryable, delay=error.retry_after)
+            self._failed(
+                job,
+                str(error),
+                retry=error.retryable,
+                delay=error.retry_after,
+                diagnostic=error.diagnostics(),
+            )
         except SourceChanged as error:
             self._failed(job, str(error), stale=True)
         except DomainError as error:
@@ -278,6 +284,7 @@ class AccountSync:
         retry: bool = False,
         stale: bool = False,
         delay: float | None = None,
+        diagnostic: dict | None = None,
     ) -> None:
         now = datetime.now(UTC)
         retry_at = None
@@ -300,7 +307,11 @@ class AccountSync:
                     AuditEvent(
                         kind=self.kind.replace(".", "_") + "_" + run.status,
                         subject_id=run.id,
-                        details={"account_id": str(run.account_id), "message": message},
+                        details={
+                            "account_id": str(run.account_id),
+                            "message": message,
+                            **({"api_error": diagnostic} if diagnostic else {}),
+                        },
                     )
                 )
                 run.finished_at = None if status == "pending" else now

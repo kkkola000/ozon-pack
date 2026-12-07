@@ -123,26 +123,30 @@ def test_long_server_delay_returned_for_future_worker_without_early_retry():
 
 
 @pytest.mark.parametrize(
-    "body",
+    "body,reason",
     [
-        b"null",
-        b"[]",
-        b"not json",
-        b'{"amount":NaN}',
-        b'{"a":Infinity}',
-        b'{"error":"secret"}',
-        b'{"result":{"errors":["secret"]}}',
-        b'{"code":7}',
-        b"\xff",
+        (b"null", "response_format"),
+        (b"[]", "response_format"),
+        (b"not json", "invalid_json"),
+        (b'{"amount":NaN}', "invalid_json"),
+        (b'{"a":Infinity}', "invalid_json"),
+        (b'{"error":"secret"}', "api_error"),
+        (b'{"result":{"errors":["secret"]}}', "api_error"),
+        (b'{"code":7}', "api_error"),
+        (b"\xff", "invalid_json"),
+        (b"", "empty_response"),
+        (b"  \n", "empty_response"),
     ],
 )
-def test_http_200_does_not_make_invalid_response_successful(body):
+def test_http_200_does_not_make_invalid_response_successful(body, reason):
     with OzonTransport(
         CREDS, transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body))
     ) as client:
-        with pytest.raises(ReadError, match="неожиданный ответ") as error:
+        with pytest.raises(ReadError) as error:
             client.read(PATH, {})
     assert error.value.kind == "invalid_response"
+    assert error.value.reason == reason
+    assert "secret" not in str(error.value)
 
 
 def test_response_limit_applies_to_decoded_stream():

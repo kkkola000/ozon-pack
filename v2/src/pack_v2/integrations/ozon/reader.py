@@ -219,13 +219,15 @@ class OzonReadAdapter:
                     },
                 )
             )
+            result = normalize.shipment(self.source, data, self.clock())
+            if result.source_id != posting_number:
+                raise ReadError("invalid_response", reason="posting_mismatch", field="posting_number")
         except ReadError as error:
             if error.kind == "not_found":
                 return None
-            raise
-        result = normalize.shipment(self.source, data, self.clock())
-        if result.source_id != posting_number:
-            raise ReadError("invalid_response")
+            raise error.at(
+                "/v3/posting/fbs/get", reason="response_format" if error.kind == "invalid_response" else None
+            ) from None
         return result
 
     def find_shipment_by_barcode(self, barcode: str) -> ShipmentSnapshot | None:

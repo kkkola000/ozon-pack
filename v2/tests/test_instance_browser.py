@@ -1,13 +1,15 @@
 """Actual assembly controls against isolated PostgreSQL and contract-shaped Ozon."""
 
+import re
 import shutil
 import time
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from conftest import login
 from playwright.sync_api import expect, sync_playwright
+from test_assembly import call
 from test_instance_data import KONVERT, MUFT, finish_data, job, open_window, state
 from test_instance_data import pipeline as pipeline
 from test_instance_parity import gtd_only
@@ -16,6 +18,57 @@ from test_readiness import run_ready
 
 from pack_v2.cli import worker
 from pack_v2.infrastructure.jobs import Queue
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+@pytest.mark.parametrize("failure", ["posting_denied", "exemplars_denied", "field_format", "rate_limited"])
+def test_opening_comment_identifies_stage_without_generic_rescan_suffix(pipeline, owner, client, failure):
+    assembly, _, remote, _ = pipeline
+    opened = assembly.open(owner, uuid4(), code=MUFT)["session"]
+    if failure in ("posting_denied", "rate_limited"):
+        remote.fbs_mode = "denied" if failure == "posting_denied" else "rate"
+    observation = assembly.orders.perform(Queue(assembly.db).claim())
+    if failure in ("exemplars_denied", "field_format"):
+        if failure == "exemplars_denied":
+            remote.instance_mode = "denied"
+        else:
+            remote.contexts[opened["posting_number"]]["products"][0]["is_gtd_needed"] = "false"
+        assembly.continue_opening(observation)
+    if failure != "rate_limited":
+        call(assembly, owner, opened, "activate")
+    current = assembly.session(owner, UUID(opened["id"]))
+    expected = current["refresh_message"] if failure == "rate_limited" else current["message"]
+    client.app.state.assembly = assembly
+    client.app.state.connections = assembly.connections
+    login(client)
+    errors = []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1360, "height": 960})
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def request(route):
+            req = route.request
+            response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
+            route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+
+        page.route("http://testserver/**", request)
+        page.route("https://**", lambda route: route.abort())
+        page.goto("http://testserver/pack")
+        message = page.locator("[data-assembly-message]")
+        expect(message).to_have_text(expected)
+        expect(page.locator("[data-assembly-count]")).to_have_text("0 из 3")
+        assert message.evaluate(
+            "node => node.getBoundingClientRect().top > document.querySelector('#assembly-code').getBoundingClientRect().bottom"
+        )
+        assert "Повторите скан, чтобы запросить проверку заново" not in message.inner_text()
+        if failure == "rate_limited":
+            expect(message).to_have_class(re.compile("is-loading"))
+            assert "429" in expected
+        elif failure == "field_format":
+            assert "Нужна ГТД" in expected
+        assert not errors
+        browser.close()
 
 
 @pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
