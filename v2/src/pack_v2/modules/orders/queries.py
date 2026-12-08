@@ -1,3 +1,6 @@
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
+
 from sqlalchemy import exists, func, or_, select
 
 from pack_v2.shared.errors import NotFound
@@ -83,14 +86,15 @@ def views(tx, rows, catalog, *, history=False):
     return tuple(result)
 
 
-def listing(tx, catalog, *, account_id, query, state, page):
+def filters(tx, catalog, *, account_id, query, since=None, until=None):
     conditions = []
     if account_id:
         conditions.append(Shipment.account_id == account_id)
-    if state == "review":
-        conditions.append(Shipment.needs_review.is_(True))
-    elif state != "all":
-        conditions += [Shipment.state == state, Shipment.needs_review.is_(False)]
+    started = func.coalesce(Shipment.processing_started_at, Shipment.created_at)
+    if since:
+        conditions.append(started >= datetime.combine(since, time.min, ZoneInfo("Europe/Moscow")))
+    if until:
+        conditions.append(started <= datetime.combine(until, time.max, ZoneInfo("Europe/Moscow")))
     if query:
         escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         matched = catalog.code_offers(tx, query, account_id)
@@ -120,6 +124,29 @@ def listing(tx, catalog, *, account_id, query, state, page):
                 ),
             )
         )
+    return conditions
+
+
+def counts(tx, catalog, *, account_id, query, since=None, until=None):
+    conditions = filters(tx, catalog, account_id=account_id, query=query, since=since, until=until)
+    rows = tx.execute(
+        select(Shipment.state, func.count())
+        .where(
+            *conditions,
+            Shipment.needs_review.is_(False),
+            Shipment.state.in_(("awaiting_assembly", "awaiting_dispatch")),
+        )
+        .group_by(Shipment.state)
+    )
+    return {"awaiting_assembly": 0, "awaiting_dispatch": 0, **dict(rows.all())}
+
+
+def listing(tx, catalog, *, account_id, query, state, page, since=None, until=None):
+    conditions = filters(tx, catalog, account_id=account_id, query=query, since=since, until=until)
+    if state == "review":
+        conditions.append(Shipment.needs_review.is_(True))
+    elif state != "all":
+        conditions += [Shipment.state == state, Shipment.needs_review.is_(False)]
     total = tx.scalar(select(func.count()).select_from(Shipment).where(*conditions))
     order = [
         Shipment.processing_started_at.desc().nulls_last(),

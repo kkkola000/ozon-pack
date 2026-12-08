@@ -1,23 +1,49 @@
 {% extends 'base.html' %}
 {% block content %}
-<div class="section-heading"><h1>Заказы</h1>{% if user.can('orders') %}<form action="/orders/sync" method="post" data-pending><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="account_id" value="{{ selected_account or '' }}"><button class="btn primary" type="submit" data-pending-text="Ставим в очередь…">Обновить заказы</button></form>{% endif %}</div>
+<section class="orders-page">
+<div class="section-heading orders-heading">
+  <div><p class="eyebrow">Работа с отправлениями</p><h1>Заказы</h1></div>
+  <div class="orders-heading-actions"><span class="muted small">Обновлено {{ msk(latest_sync) if latest_sync else '—' }}</span>
+  <form action="/orders/sync" method="post" data-pending>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="account_id" value="{{ selected_account or '' }}">
+    <input type="hidden" name="state" value="{{ state }}"><input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="since" value="{{ since or '' }}"><input type="hidden" name="until" value="{{ until or '' }}">
+    <button class="btn" type="submit" data-pending-text="Ставим в очередь…">{{ icon('refresh') }} Обновить заказы</button>
+  </form></div>
+</div>
+<nav class="tabs orders-tabs" aria-label="Статусы заказов">
+{% for value,label in {'all':'Все','awaiting_assembly':'Ожидает сборки','awaiting_dispatch':'Ожидают отгрузки','in_delivery':'В доставке','delivered':'Доставлены','cancelled':'Отменены'}.items() %}
+  <a class="tab {{ 'active' if state == value }}" href="{{ url(state=value,page=1) }}" {% if state == value %}aria-current="page"{% endif %}>{{ label }}{% if value in state_counts %}<span class="orders-tab-count" data-order-state-count="{{ value }}">{{ state_counts[value] }}</span>{% endif %}</a>
+{% endfor %}
+<details class="dropdown orders-more"><summary class="tab {{ 'active' if state in ('split','unknown','review') }}">{{ states[state][0] if state in ('split','unknown','review') else 'Ещё' }} {{ icon('chevron') }}</summary><div class="menu-list">{% for value in ('split','unknown','review') %}<a href="{{ url(state=value,page=1) }}" {% if state == value %}aria-current="page"{% endif %}>{{ states[value][0] }}</a>{% endfor %}</div></details>
+</nav>
 {% if queued %}<p class="notice success" role="status">{% if queued == '0' %}Новых заданий нет. Проверьте кабинеты и состояние загрузки.{% else %}Загрузка запрошена. Состояние показано ниже.{% endif %}</p>{% endif %}
-{% include '_sync_status.html' %}
-<section class="panel">
-<form action="/orders" method="get" class="catalog-filters">
-<label>Кабинет<select name="account_id"><option value="">Все кабинеты</option>{% for account in accounts %}<option value="{{ account.id }}" {% if account.id == selected_account %}selected{% endif %}>{{ account.title }}{% if not account.active %} · отключён{% endif %}</option>{% endfor %}</select></label>
-<label>Состояние<select name="state">{% for value,label in states.items() %}<option value="{{ value }}" {% if value == state %}selected{% endif %}>{{ label[0] }}</option>{% endfor %}</select></label>
-<label class="catalog-search">Поиск<input type="text" name="q" value="{{ q }}" maxlength="512" placeholder="Номер, стикер ii…, товар или штрихкод"></label><button class="btn" type="submit">Найти</button><a class="btn" href="/orders">Сбросить</a>
+<section class="panel orders-filter-panel">
+<form action="/orders" method="get" class="catalog-filters orders-filters">
+  <input type="hidden" name="state" value="{{ state }}">
+  <label>Кабинет<select name="account_id"><option value="">Все кабинеты</option>{% for account in accounts %}<option value="{{ account.id }}" {% if account.id == selected_account %}selected{% endif %}>{{ account.title }}{% if not account.active %} · отключён{% endif %}</option>{% endfor %}</select></label>
+  <fieldset class="orders-period"><legend>Период · МСК</legend><div><input type="date" name="since" aria-label="Дата с" value="{{ since or '' }}"><span aria-hidden="true">—</span><input type="date" name="until" aria-label="Дата по" value="{{ until or '' }}"></div></fieldset>
+  <label class="catalog-search">Поиск<input type="search" name="q" value="{{ q }}" maxlength="512" placeholder="Номер отправления, стикер ii…, товар, артикул или ШК"></label>
+  <button class="btn primary" type="submit">Найти</button>{% if q or selected_account or since or until %}<a class="btn" href="{{ url(q='',account_id=None,since=None,until=None,page=1) }}">Сбросить</a>{% endif %}
 </form>
-<div class="catalog-filters" data-order-operations><select data-operation-action aria-label="Действие с заказами"><option value="ready">Собрать на площадке</option><option value="labels">Получить стикеры</option><option value="dispatch">Авито: передать в доставку</option>{% if user.role in ('owner','admin') %}<option value="reset">Сбросить локальную сборку</option>{% endif %}</select><button class="btn small" type="button" data-operation-run>Выполнить для выбранных</button><button class="btn small" type="button" data-operation-pdf>Скачать стикеры PDF</button><p class="notice" data-operation-notice hidden></p></div>
-<p class="muted small">Отправлений: {{ result.total }}</p>
-<div class="table-scroll"><table class="orders-table"><thead><tr><th>Отправление</th><th>Товары</th><th>Кабинет / склад</th><th>Отгрузка до</th><th>Состояние</th><th></th></tr></thead><tbody>
-{% for shipment in result.items %}<tr data-shipment-id="{{ shipment.id }}"><td><input type="checkbox" data-operation-shipment="{{ shipment.id }}" aria-label="Выбрать отправление {{ shipment.posting_number }}"> <a class="shipment-number" href="/orders/{{ shipment.id }}">{{ shipment.posting_number }}</a><div class="muted small">Заказ {{ shipment.order_number or '—' }}</div>{% for kind,value in shipment.references if kind == 'label_barcode' and value.startswith('ii') %}<div class="muted small code-value">{{ value }}</div>{% endfor %}</td>
-<td>{% for item in shipment.items %}<div class="order-line-preview"><b>{{ item.name }}</b> · {{ item.quantity }} шт.<div class="muted small">{{ item.article or '—' }}{% if item.match_state != 'matched' %} · {{ 'Проверьте сопоставление' if item.match_state == 'conflict' else 'Нет в каталоге' }}{% endif %}</div></div>{% endfor %}</td>
-<td>{{ account_names.get(shipment.account_id,'—') }}<div class="muted small">{{ account_markets.get(shipment.account_id, '—') }} · {{ shipment.warehouse_name or '—' }}</div></td><td>{{ msk(shipment.deadline) }}</td>
-{% set status = 'review' if shipment.needs_review else shipment.state %}<td><span class="badge {{ states.get(status,states['unknown'])[1] }}">{{ states.get(status,states['unknown'])[0] }}</span>{% if shipment.transition_failed %}<div class="muted small">Готовность не подтверждена</div>{% endif %}</td><td><a class="btn" href="/orders/{{ shipment.id }}">Открыть</a></td></tr>
-{% else %}<tr><td colspan="6" class="muted">{% if not accounts %}Добавьте кабинет площадки в настройках.{% elif q or state != 'all' %}Отправления по выбранным условиям не найдены.{% else %}Заказы появятся после загрузки.{% endif %}</td></tr>{% endfor %}
-</tbody></table></div>
-<div class="catalog-pagination"><span>Страница {{ result.page }} из {{ result.pages }}</span><div>{% if result.page > 1 %}<a class="btn" href="{{ page_url(result.page-1) }}">Назад</a>{% endif %}{% if result.page < result.pages %}<a class="btn" href="{{ page_url(result.page+1) }}">Ещё</a>{% endif %}</div></div>
+</section>
+{% if accounts %}<details class="orders-sync-details" {% if sync_attention or queued %}open{% endif %}><summary>Состояние синхронизации{% if sync_attention %} · требует внимания{% endif %}</summary>{% include '_sync_status.html' %}</details>{% endif %}
+<section class="panel orders-results">
+  <div class="orders-bulk" data-order-operations hidden>
+    <span class="muted small" data-operation-count></span>
+    <select data-operation-action aria-label="Действие с заказами"><option value="ready">Собрать на площадке</option><option value="labels">Получить стикеры</option><option value="dispatch">Авито: передать в доставку</option>{% if user.role in ('owner','admin') %}<option value="reset">Сбросить локальную сборку</option>{% endif %}</select>
+    <button class="btn small" type="button" data-operation-run>Выполнить для выбранных</button><button class="btn small" type="button" data-operation-pdf>{{ icon('download') }} Скачать стикеры PDF</button><p class="notice" data-operation-notice role="status" hidden></p>
+  </div>
+  <div class="table-scroll"><table class="orders-table"><thead><tr><th class="orders-selection"><input type="checkbox" data-operation-select-all aria-label="Выбрать все отправления на странице" {% if not result.items %}disabled{% endif %}></th><th>Отправление / заказ</th><th>Товары</th><th>Кабинет / склад</th><th>Статус площадки</th><th class="orders-open" aria-label="Открыть отправление"></th></tr></thead><tbody>
+{% for shipment in result.items %}<tr data-shipment-id="{{ shipment.id }}">
+  <td class="orders-selection"><input type="checkbox" data-operation-shipment="{{ shipment.id }}" aria-label="Выбрать отправление {{ shipment.posting_number }}"></td>
+  <td><a class="shipment-number" href="/orders/{{ shipment.id }}">{{ shipment.posting_number }}</a><div class="muted small">Заказ {{ shipment.order_number or '—' }}</div>{% for kind,value in shipment.references if kind == 'label_barcode' and value.startswith('ii') %}<div class="muted small code-value">{{ value }}</div>{% endfor %}<div class="muted small">Отгрузка до {{ msk(shipment.deadline) }}</div></td>
+  <td>{% for item in shipment.items %}<div class="order-line-preview product-name">{% if item.image_url and item.image_url.startswith('https://') %}<img src="{{ item.image_url }}" width="48" height="64" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="orders-photo-placeholder" aria-hidden="true">—</span>{% endif %}<div><b>{{ item.name }}</b><div class="muted small">{{ item.article or '—' }} · {{ item.quantity }} шт.{% if item.match_state != 'matched' %} · {{ 'Проверьте сопоставление' if item.match_state == 'conflict' else 'Нет в каталоге' }}{% endif %}</div></div></div>{% endfor %}</td>
+  <td><b>{{ account_names.get(shipment.account_id,'—') }}</b><div class="muted small">{{ account_markets.get(shipment.account_id, '—') }} · {{ shipment.warehouse_name or '—' }}</div></td>
+  {% set status = 'review' if shipment.needs_review else shipment.state %}<td><span class="badge {{ states.get(status,states['unknown'])[1] }}">{{ states.get(status,states['unknown'])[0] }}</span>{% if shipment.transition_failed %}<div class="muted small">Готовность не подтверждена</div>{% endif %}</td>
+  <td class="orders-open"><a class="btn icon-only" href="/orders/{{ shipment.id }}" aria-label="Открыть отправление {{ shipment.posting_number }}">{{ icon('arrow') }}</a></td>
+</tr>{% else %}<tr><td colspan="6" class="muted">{% if not accounts %}Добавьте кабинет площадки в настройках.{% else %}Отправления по выбранным условиям не найдены.{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="catalog-pagination"><span>Отправлений: {{ result.total }} · Страница {{ result.page }} из {{ result.pages }}</span><div>{% if result.page > 1 %}<a class="btn" href="{{ page_url(result.page-1) }}">Назад</a>{% endif %}{% if result.page < result.pages %}<a class="btn" href="{{ page_url(result.page+1) }}">Ещё</a>{% endif %}</div></div>
+</section>
 </section>
 {% endblock %}

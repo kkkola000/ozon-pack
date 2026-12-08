@@ -23,6 +23,7 @@ STATES = {
     "cancelled",
     "unknown",
     "review",
+    "split",
 }
 
 
@@ -639,13 +640,33 @@ class Orders:
                 )
             )
 
-    def list_shipments(self, actor: Principal, *, account_id=None, query="", state="all", page=1):
+    def list_shipments(
+        self, actor: Principal, *, account_id=None, query="", state="all", page=1, since=None, until=None
+    ):
         actor.require("orders")
         if state not in STATES or not 1 <= page <= 10000 or len(query) > 512:
             raise DomainError("Проверьте фильтры заказов")
+        if since and until and since > until:
+            raise DomainError("Начало периода не может быть позже окончания")
         with self.db.transaction() as tx:
             return queries.listing(
-                tx, self.catalog, account_id=account_id, query=query.strip(), state=state, page=page
+                tx,
+                self.catalog,
+                account_id=account_id,
+                query=query.strip(),
+                state=state,
+                page=page,
+                since=since,
+                until=until,
+            )
+
+    def shipment_counts(self, actor: Principal, *, account_id=None, query="", since=None, until=None):
+        actor.require("orders")
+        if len(query) > 512 or since and until and since > until:
+            raise DomainError("Проверьте фильтры заказов")
+        with self.db.transaction() as tx:
+            return queries.counts(
+                tx, self.catalog, account_id=account_id, query=query.strip(), since=since, until=until
             )
 
     def shipment(self, actor: Principal, shipment_id: UUID):

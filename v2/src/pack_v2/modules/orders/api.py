@@ -7,9 +7,10 @@ from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import RedirectResponse
 
 from pack_v2.integrations.contracts import market_title
+from pack_v2.shared.errors import DomainError
 from pack_v2.web.deps import check_csrf, current
 from pack_v2.web.query import SHIPMENT_STATES as STATES
-from pack_v2.web.query import SYNC_STATUSES, AccountFilter, SyncRequest, money, msk
+from pack_v2.web.query import SYNC_STATUSES, AccountFilter, DayFilter, SyncRequest, money, msk
 from pack_v2.web.views import render
 
 FIELDS = {
@@ -30,20 +31,29 @@ def build_router():
         request: Request,
         account_id: AccountFilter = None,
         q: Annotated[str, Query(max_length=512)] = "",
-        state: str = "all",
+        state: str = "awaiting_assembly",
         page: Annotated[int, Query(ge=1, le=10000)] = 1,
+        since: DayFilter = None,
+        until: DayFilter = None,
     ):
         saved = current(request)
         saved.user.require("orders")
         service = request.app.state.orders
-        result = service.list_shipments(saved.user, account_id=account_id, query=q, state=state, page=page)
+        result = service.list_shipments(
+            saved.user, account_id=account_id, query=q, state=state, page=page, since=since, until=until
+        )
         accounts = request.app.state.connections.account_labels(saved.user, section="orders")
+        counts = service.shipment_counts(saved.user, account_id=account_id, query=q, since=since, until=until)
+        syncs = service.sync_status(saved.user)
+        selected_syncs = [s for s in syncs if not account_id or s.account_id == account_id]
+        latest = max((s.last_success_at for s in selected_syncs if s.last_success_at), default=None)
 
-        def page_url(number):
-            params = {"q": q, "state": state, "page": number}
+        def url(**changes):
+            params = {"q": q, "state": state, "page": page, "since": since, "until": until}
             if account_id:
                 params["account_id"] = str(account_id)
-            return "/orders?" + urlencode(params)
+            params.update(changes)
+            return "/orders?" + urlencode({k: v for k, v in params.items() if v is not None and v != ""})
 
         return render(
             request,
@@ -58,11 +68,19 @@ def build_router():
             selected_account=account_id,
             q=q,
             state=state,
+            since=since,
+            until=until,
+            state_counts=counts,
+            url=url,
+            latest_sync=latest,
+            sync_attention=any(
+                s.status in ("failed", "stale", "retrying", "running", "queued") for s in selected_syncs
+            ),
             states=STATES,
-            page_url=page_url,
+            page_url=lambda number: url(page=number),
             msk=msk,
             queued=request.query_params.get("queued"),
-            syncs=service.sync_status(saved.user),
+            syncs=syncs,
             sync_statuses=SYNC_STATUSES,
             sync_endpoint="/api/v2/orders/sync",
             sync_refresh="orders-refresh",
@@ -97,10 +115,18 @@ def build_router():
         q: Annotated[str, Query(max_length=512)] = "",
         state: str = "all",
         page: Annotated[int, Query(ge=1, le=10000)] = 1,
+        since: DayFilter = None,
+        until: DayFilter = None,
     ):
         return asdict(
             request.app.state.orders.list_shipments(
-                current(request).user, account_id=account_id, query=q, state=state, page=page
+                current(request).user,
+                account_id=account_id,
+                query=q,
+                state=state,
+                page=page,
+                since=since,
+                until=until,
             )
         )
 
@@ -121,15 +147,27 @@ def build_router():
 
     @router.post("/orders/sync")
     def sync_form(
-        request: Request, csrf: Annotated[str, Form()], account_id: Annotated[AccountFilter, Form()] = None
+        request: Request,
+        csrf: Annotated[str, Form()],
+        account_id: Annotated[AccountFilter, Form()] = None,
+        state: Annotated[str, Form()] = "awaiting_assembly",
+        q: Annotated[str, Form(max_length=512)] = "",
+        since: Annotated[DayFilter, Form()] = None,
+        until: Annotated[DayFilter, Form()] = None,
     ):
         saved = current(request)
         saved.user.require("orders")
         check_csrf(saved, csrf)
+        if state not in STATES or since and until and since > until:
+            raise DomainError("Проверьте фильтры заказов")
         ids = request.app.state.orders.request_sync(saved.user, account_id)
-        params = {"queued": str(len(ids))}
+        params = {"queued": str(len(ids)), "state": state, "q": q}
         if account_id:
             params["account_id"] = str(account_id)
+        if since:
+            params["since"] = since.isoformat()
+        if until:
+            params["until"] = until.isoformat()
         return RedirectResponse("/orders?" + urlencode(params), 303)
 
     return router
