@@ -281,7 +281,7 @@ class OrderSync(Record, Base):
         CheckConstraint(
             "expected_shipment_revision IS NULL OR expected_shipment_revision >= 0", name="target_revision"
         ),
-        CheckConstraint("mode IN ('full','working','point','assembly')", name="mode"),
+        CheckConstraint("mode IN ('full','working','point','assembly','recent','period')", name="mode"),
         CheckConstraint(
             "status IN ('queued','running','retrying','succeeded','failed','stale')", name="status"
         ),
@@ -305,6 +305,12 @@ class OrderSync(Record, Base):
             "account_id",
             unique=True,
             postgresql_where=text("status IN ('queued','running','retrying') AND mode='assembly'"),
+        ),
+        Index(
+            "uq_order_syncs_refresh",
+            "account_id",
+            unique=True,
+            postgresql_where=text("status IN ('queued','running','retrying') AND mode IN ('recent','period')"),
         ),
     )
 

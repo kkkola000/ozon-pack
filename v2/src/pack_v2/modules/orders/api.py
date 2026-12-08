@@ -23,6 +23,11 @@ FIELDS = {
 }
 
 
+class OrderSyncRequest(SyncRequest):
+    since: DayFilter = None
+    until: DayFilter = None
+
+
 def build_router():
     router = APIRouter()
 
@@ -139,11 +144,15 @@ def build_router():
         return asdict(request.app.state.orders.shipment(current(request).user, shipment_id))
 
     @router.post("/api/v2/orders/sync", status_code=202)
-    def sync(request: Request, payload: SyncRequest):
+    def sync(request: Request, payload: OrderSyncRequest):
         saved = current(request)
         saved.user.require("orders")
         check_csrf(saved, request.headers.get("x-csrf-token", ""))
-        return {"run_ids": request.app.state.orders.request_sync(saved.user, payload.account_id)}
+        return {
+            "run_ids": request.app.state.orders.request_refresh(
+                saved.user, payload.account_id, since=payload.since, until=payload.until
+            )
+        }
 
     @router.post("/orders/sync")
     def sync_form(
@@ -160,7 +169,7 @@ def build_router():
         check_csrf(saved, csrf)
         if state not in STATES or since and until and since > until:
             raise DomainError("Проверьте фильтры заказов")
-        ids = request.app.state.orders.request_sync(saved.user, account_id)
+        ids = request.app.state.orders.request_refresh(saved.user, account_id, since=since, until=until)
         params = {"queued": str(len(ids)), "state": state, "q": q}
         if account_id:
             params["account_id"] = str(account_id)

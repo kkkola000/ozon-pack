@@ -11,6 +11,7 @@ from test_orders import execute, posting, saved_run
 from test_orders import setup_orders as setup_orders
 from test_yandex import pipeline as pipeline
 
+from pack_v2.bootstrap.app import SCHEMA_REVISION
 from pack_v2.cli import migration_config
 from pack_v2.infrastructure.jobs import Queue
 from pack_v2.modules.orders.models import OrderSync
@@ -100,7 +101,7 @@ def test_refresh_history_blocks_lossy_schema_downgrade(setup_orders, owner, db, 
     with pytest.raises(RuntimeError, match="Assembly refresh history exists"):
         command.downgrade(migration_config(settings), "0025_a4_printing")
     with db.transaction() as tx:
-        assert tx.scalar(text("SELECT version_num FROM pack_v2.alembic_version")) == "0027_bulk_preparation"
+        assert tx.scalar(text("SELECT version_num FROM pack_v2.alembic_version")) == SCHEMA_REVISION
 
 
 def test_manual_refresh_does_not_bypass_background_retry_after(setup_orders, owner, db):

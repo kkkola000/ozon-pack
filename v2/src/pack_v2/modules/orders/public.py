@@ -9,7 +9,7 @@ from pack_v2.modules.catalog.public import Catalog
 from pack_v2.modules.identity.public import Principal
 from pack_v2.shared.errors import Conflict, DomainError
 
-from . import packing, queries
+from . import packing, queries, refresh
 from . import repository as store
 from .contracts import PackingObservation
 from .models import OrderSync
@@ -327,7 +327,16 @@ class Orders:
                 "expected_revision": run.expected_shipment_revision,
             },
         )
+        self._sync_options = options
         self.sync = AccountSync(
+            db,
+            connections,
+            OrderSync,
+            **options,
+            scope=lambda model: model.mode.in_(("full", "working", *refresh.MODES)),
+            prepare_run=self._prepare,
+        )
+        self.background_sync = AccountSync(
             db,
             connections,
             OrderSync,
@@ -368,7 +377,7 @@ class Orders:
             .where(
                 OrderSync.account_id == account_id,
                 OrderSync.credential_revision == credential_revision,
-                OrderSync.mode.in_(("full", "working", "assembly")),
+                OrderSync.mode.in_(("full", "working", "assembly", *refresh.MODES)),
                 OrderSync.retry_at > now,
             )
             .order_by(OrderSync.retry_at.desc())
@@ -382,15 +391,17 @@ class Orders:
 
     def _begin(self, tx, run):
         # A command may have waited for a stopped/busy worker. Read a current window.
-        run.until = run.started_at
-        run.since = run.until - timedelta(days=self.lookback_days)
+        # Explicit calendar periods are durable and stay unchanged on retries.
+        if run.mode != "period":
+            run.until = run.started_at
+            run.since = run.until - timedelta(days=7 if run.mode == "recent" else self.lookback_days)
         if run.mode != "point":
-            retry_at = self._retry_until(tx, run.account_id, run.credential_revision, run.until)
+            retry_at = self._retry_until(tx, run.account_id, run.credential_revision, run.started_at)
             if retry_at:
                 source = self.connections.source_at_revision(tx, run.account_id, run.credential_revision)
                 raise ReadError(
                     "rate_limited",
-                    retry_after=(retry_at - run.until).total_seconds(),
+                    retry_after=(retry_at - run.started_at).total_seconds(),
                     marketplace=source.marketplace,
                 )
         if run.mode == "point":
@@ -691,16 +702,35 @@ class Orders:
         return self.sync.sync_status(actor)
 
     def request_sync(self, actor, account_id=None):
-        return self.sync.request_sync(actor, account_id, section_access=True)
+        return self.background_sync.request_sync(actor, account_id, section_access=True)
+
+    def request_refresh(self, actor, account_id=None, *, since=None, until=None):
+        actor.require("orders")
+        period = refresh.window(since, until)
+
+        def prepare(tx, source, automatic, now):
+            values = self._prepare_window(tx, source, now, "period" if period else "recent")
+            values["since"], values["until"] = period or (now - timedelta(days=7), now)
+            return values
+
+        coordinator = AccountSync(
+            self.db,
+            self.connections,
+            OrderSync,
+            **self._sync_options,
+            scope=lambda model: model.mode.in_(refresh.MODES),
+            prepare_run=prepare,
+            validate_reuse=lambda run: refresh.validate_reuse(run, period),
+        )
+        return coordinator.request_sync(actor, account_id, section_access=True, strict=True)
 
     def schedule(self, minutes):
-        self.sync.schedule(minutes)
+        self.background_sync.schedule(minutes)
 
     def perform(self, job: ClaimedJob):
         return self.sync.perform(job, self._read)
 
     def _read(self, context, reader):
-        final = False
         config = context.values
         if config["mode"] == "point":
             target = context.write(lambda tx, run: self.packing_manifest(tx, run.target_shipment_id))
@@ -749,25 +779,37 @@ class Orders:
         assembly_only = config["mode"] == "assembly"
         states = (
             None
-            if config["mode"] == "full"
+            if config["mode"] in ("full", *refresh.MODES)
             else (
                 ("awaiting_assembly", "awaiting_dispatch")
                 if assembly_only
                 else ("awaiting_assembly", "awaiting_dispatch", "in_delivery")
             )
         )
-        for page in reader.iter_shipments(config["since"], config["until"], states=states):
-            if final:
-                raise ReadError("invalid_response")
-            context.page(page, self._apply_page)
-            final = page.is_last
-        if not final:
-            raise ReadError("incomplete")
+        windows = (
+            refresh.chunks(config["since"], config["until"])
+            if config["mode"] == "period"
+            else ((config["since"], config["until"]),)
+        )
+        for since, until in windows:
+            final = False
+            for page in reader.iter_shipments(since, until, states=states):
+                if final:
+                    raise ReadError("invalid_response")
+                context.page(page, self._apply_page)
+                final = page.is_last
+            if not final:
+                raise ReadError("incomplete")
         after = None
         while True:
             pending = context.write(
                 lambda tx, run, after=after: store.candidates(
-                    tx, run.account_id, run.id, after, states=states if assembly_only else None
+                    tx,
+                    run.account_id,
+                    run.id,
+                    after,
+                    states=states if assembly_only else None,
+                    period=(run.since, run.until) if run.mode in refresh.MODES else None,
                 )
             )
             if not pending:

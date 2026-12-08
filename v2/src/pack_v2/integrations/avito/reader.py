@@ -252,6 +252,13 @@ class AvitoReadAdapter:
             snapshots = tuple(self.shipment(row) for row in rows)
             if len({s.source_id for s in snapshots}) != len(snapshots):
                 raise error("pagination")
+            if states is None:
+                # The API only supplies dateFrom. Enforce the requested upper bound locally.
+                snapshots = tuple(
+                    s
+                    for s in snapshots
+                    if s.processing_started_at is None or s.processing_started_at <= until
+                )
             yield ReadPage(self.source, "shipments", snapshots, following, following is None)
 
     def iter_returns(self, since, until):

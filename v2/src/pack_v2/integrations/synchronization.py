@@ -64,12 +64,14 @@ class AccountSync:
         prepare_run=lambda tx, source, automatic, now: {},
         context_values=lambda run: {},
         scope=lambda model: True,
+        validate_reuse=lambda run: None,
     ):
         self.db, self.connections, self.model = db, connections, model
         self.kind, self.dataset, self.section = kind, dataset, section
         self.complete, self.prepare_run, self.context_values = complete, prepare_run, context_values
         self.begin = begin
         self.scope = scope
+        self.validate_reuse = validate_reuse
 
     def sync_status(self, actor: Principal) -> list[SyncView]:
         if not actor.can(self.section):
@@ -125,7 +127,7 @@ class AccountSync:
             return result
 
     def request_sync(
-        self, actor: Principal, account_id: UUID | None = None, *, section_access=False
+        self, actor: Principal, account_id: UUID | None = None, *, section_access=False, strict=False
     ) -> list[UUID]:
         if section_access:
             actor.require(self.section)
@@ -137,7 +139,7 @@ class AccountSync:
             try:
                 result.append(self._enqueue(current, actor.id))
             except DomainError:
-                if account_id:
+                if account_id or strict:
                     raise
         return result
 
@@ -178,6 +180,7 @@ class AccountSync:
                     running.status, running.finished_at = "failed", now
                     running.error = "Загрузка прервана. Запустите её повторно"
                 else:
+                    self.validate_reuse(running)
                     return running.id
                 tx.flush()
             last = tx.scalar(

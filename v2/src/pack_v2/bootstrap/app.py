@@ -66,7 +66,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0027_bulk_preparation"
+SCHEMA_REVISION = "0028_order_refresh"
 
 
 def create_app(

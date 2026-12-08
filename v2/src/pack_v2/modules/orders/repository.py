@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
-from sqlalchemy import or_, select, tuple_, update
+from sqlalchemy import func, or_, select, tuple_, update
 
 from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.integrations.public import ExternalReference, ReadError
@@ -332,7 +332,7 @@ def apply_page(tx, run, snapshots, catalog):
     tx.flush()
 
 
-def candidates(tx, account_id, run_id, after=None, *, states=None):
+def candidates(tx, account_id, run_id, after=None, *, states=None, period=None):
     query = (
         select(Shipment.id, ShipmentRef.value)
         .join(ShipmentRef, ShipmentRef.shipment_id == Shipment.id)
@@ -346,6 +346,8 @@ def candidates(tx, account_id, run_id, after=None, *, states=None):
     )
     if states is not None:
         query = query.where(Shipment.state.in_(states))
+    if period is not None:
+        query = query.where(func.coalesce(Shipment.processing_started_at, Shipment.created_at).between(*period))
     if after:
         query = query.where(Shipment.id > after)
     return tx.execute(query.order_by(Shipment.id).limit(100)).all()
@@ -421,7 +423,7 @@ def complete(tx, run, order_id=None):
 
 def relink_batch(tx, run, catalog, after=None):
     query = select(ShipmentItem).where(ShipmentItem.account_id == run.account_id)
-    if run.mode == "assembly":
+    if run.mode in ("assembly", "recent", "period"):
         query = query.join(Shipment, Shipment.id == ShipmentItem.shipment_id).where(
             Shipment.last_seen_run_id == run.id
         )
