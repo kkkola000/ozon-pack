@@ -1,5 +1,6 @@
 """A4 documents share one-use delivery and retain frozen, permission-scoped contents."""
 
+import base64
 import io
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -9,6 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 from alembic import command
 from conftest import PASSWORD, login
+from PIL import Image
 from playwright.sync_api import expect
 from pypdf import PdfReader
 from sqlalchemy import event, select, text
@@ -23,6 +25,7 @@ from test_sticker_archive import archive as archive
 from test_sticker_archive_browser import archive_page as archive_page
 
 from pack_v2.cli import migration_config
+from pack_v2.integrations import product_images
 from pack_v2.modules.assembly.sheet import pdf as picking_pdf
 from pack_v2.modules.printing import profiles
 from pack_v2.modules.printing.models import PrintJob
@@ -40,6 +43,13 @@ def setup_a4(printing, owner):
     printing.save(owner, setup["revision"], False, False, setup["profiles"])
 
 
+@pytest.fixture
+def sheet_photos(monkeypatch):
+    out = io.BytesIO()
+    Image.new("RGB", (240, 320), "#885b45").save(out, "JPEG")
+    monkeypatch.setattr(product_images, "load", lambda urls: {url: out.getvalue() for url in urls if url})
+
+
 def act(operations, printing, owner):
     returns = operations[0]
     printing.returns = returns
@@ -48,21 +58,20 @@ def act(operations, printing, owner):
     return UUID(result["act_id"])
 
 
-def test_frozen_picking_list_is_escaped_idempotent_and_permission_scoped(
-    printing, owner, identity, db, client
-):
+def test_frozen_picking_list_is_pdf_idempotent_and_permission_scoped(printing, owner, identity, db, client):
     snapshot = printing.assembly.sheet(owner)
     request = uuid4()
     job = printing.document(owner, request, "pack:sheet", snapshot["basis"])
     assert printing.document(owner, request, "pack:sheet", snapshot["basis"]) == job
-    assert job["format"] == "html" and job["profile"]["size"] == "a4"
+    assert job["format"] == "pdf" and job["profile"]["size"] == "a4"
     jid = UUID(job["id"])
-    document = printing.html_file(owner, jid)
-    assert b"<table>" in document and b"<script" not in document
-    assert b"59511155-0034-1" in document
+    document = printing.file(owner, jid)
+    parsed = PdfReader(io.BytesIO(document))
+    assert "59511155-0034-1" in parsed.pages[0].extract_text()
+    assert "/OpenAction" not in parsed.trailer["/Root"]
     response = client.get(job["url"])
-    assert response.status_code == 200 and "script-src 'none'" in response.headers["content-security-policy"]
-    assert "frame-ancestors 'self'" in response.headers["content-security-policy"]
+    assert response.status_code == 200 and response.headers["content-type"] == "application/pdf"
+    assert response.headers["cache-control"] == "no-store"
     with db.transaction() as tx:
         row = tx.get(PrintJob, jid)
         assert document not in row.encrypted_document
@@ -71,7 +80,7 @@ def test_frozen_picking_list_is_escaped_idempotent_and_permission_scoped(
     with pytest.raises(Forbidden):
         printing.document(other, uuid4(), "pack:sheet", snapshot["basis"])
     with pytest.raises(NotFound):
-        printing.html_file(other, jid)
+        printing.file(other, jid)
     with pytest.raises(Conflict):
         printing.document(owner, uuid4(), "pack:sheet", "0" * 64)
     first = printing.start(owner, jid, UUID(job["dispatch_token"]))
@@ -129,7 +138,7 @@ def test_a4_profiles_are_single_and_reject_label_paper():
         profiles.validate(rows + [profiles.profile("pack:sheet", size="a4")])
 
 
-def test_qz_a4_preserves_photos_and_does_not_repeat_after_reload(printing, owner, print_page):
+def test_qz_a4_preserves_photos_and_does_not_repeat_after_reload(printing, owner, print_page, sheet_photos):
     setup_a4(printing, owner)
     page, calls = print_page
     page.goto("/pack/orders-sheet")
@@ -140,7 +149,11 @@ def test_qz_a4_preserves_photos_and_does_not_repeat_after_reload(printing, owner
     expect(page.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
     assert len(calls) == 1 and calls[0][0]["printer"] == "Labels"
     assert calls[0][0]["options"]["size"] == {"width": 210, "height": 297}
-    assert calls[0][1][0]["format"] == "html" and "<img " in calls[0][1][0]["data"]
+    packet = calls[0][1][0]
+    assert packet["format"] == "pdf"
+    printed = PdfReader(io.BytesIO(base64.b64decode(packet["data"])))
+    assert "ТОВАР / ОТПРАВЛЕНИЯ" in printed.pages[0].extract_text()
+    assert printed.pages[0].images and printed.pages[0].images[0].image.size == (240, 320)
     page.reload()
     expect(page.locator("[data-a4-status]")).to_be_hidden()
     assert len(calls) == 1
@@ -149,7 +162,9 @@ def test_qz_a4_preserves_photos_and_does_not_repeat_after_reload(printing, owner
     assert len(calls) == 2
 
 
-def test_picking_list_save_downloads_pdf_without_dispatch_or_print_job(printing, owner, print_page, db):
+def test_picking_list_save_downloads_pdf_without_dispatch_or_print_job(
+    printing, owner, print_page, db, sheet_photos
+):
     page, calls = print_page
     page.goto("/pack/orders-sheet")
     with page.expect_download() as saved:
@@ -158,6 +173,8 @@ def test_picking_list_save_downloads_pdf_without_dispatch_or_print_job(printing,
     document = PdfReader(io.BytesIO(Path(saved.value.path()).read_bytes()))
     text = "\n".join(p.extract_text() for p in document.pages)
     assert "Лист заказов" in text and "59511155-0034-1" in text
+    assert "ФОТО" in text and "ТОВАР / ОТПРАВЛЕНИЯ" in text
+    assert document.pages[0].images and document.pages[0].images[0].image.size == (240, 320)
     assert not calls
     expect(page.locator("[data-a4-status]")).to_have_text("PDF сохранён")
     with db.transaction() as tx:
@@ -166,7 +183,7 @@ def test_picking_list_save_downloads_pdf_without_dispatch_or_print_job(printing,
 
 @pytest.mark.parametrize("width", [1440, 390])
 def test_picking_list_opens_in_dialog_and_keeps_explicit_print_and_pdf(
-    printing, owner, print_page, width
+    printing, owner, print_page, width, sheet_photos
 ):
     setup_a4(printing, owner)
     page, calls = print_page
@@ -180,6 +197,14 @@ def test_picking_list_opens_in_dialog_and_keeps_explicit_print_and_pdf(
     dialog = page.get_by_role("dialog", name="Лист заказов", exact=True)
     expect(dialog).to_be_visible()
     expect(dialog.locator("tbody tr")).to_have_count(2)
+    page.evaluate("document.fonts.ready")
+    header_positions = dialog.locator(".picking-sheet table").evaluate("""table => {
+      const left=table.getBoundingClientRect().left;
+      return [...table.querySelectorAll('th')].map(th => {
+        const range=document.createRange();range.selectNodeContents(th);
+        return [th.textContent.toUpperCase(),(range.getBoundingClientRect().left-left)*25.4/96];
+      });
+    }""")
     assert page.url == origin and len(page.context.pages) == tabs and not calls
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     expect(dialog.get_by_role("button", name="Печать", exact=True)).to_be_in_viewport()
@@ -190,11 +215,27 @@ def test_picking_list_opens_in_dialog_and_keeps_explicit_print_and_pdf(
         dialog.get_by_role("button", name="Сохранить", exact=True).click()
     document = PdfReader(io.BytesIO(Path(saved.value.path()).read_bytes()))
     assert "59511155-0034-1" in "\n".join(p.extract_text() for p in document.pages)
+    pdf_positions = {}
+    text_x = [0.0]
+
+    def collect_position(operator, operands, cm, tm):
+        if operator == b"Td":
+            text_x[0] = float(operands[0])
+
+    def collect_heading(text, cm, tm, font, size):
+        if text.strip() in {name for name, _ in header_positions}:
+            pdf_positions[text.strip()] = text_x[0] * 25.4 / 72 - 12
+
+    document.pages[0].extract_text(visitor_text=collect_heading, visitor_operand_before=collect_position)
+    for heading, x in header_positions:
+        assert abs(pdf_positions[heading] - x) < 0.7, (heading, pdf_positions, header_positions)
     assert not calls
     dialog.get_by_role("button", name="Печать", exact=True).click()
     expect(dialog.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
     assert len(calls) == 1 and calls[0][0]["printer"] == "Labels"
     assert calls[0][0]["options"]["size"] == {"width": 210, "height": 297}
+    printed = PdfReader(io.BytesIO(base64.b64decode(calls[0][1][0]["data"])))
+    assert document.pages[0].images[0].data == printed.pages[0].images[0].data
     page.screenshot(path=f"/tmp/ozon-pack-v2-orders-sheet-dialog-{width}.png", full_page=True)
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
@@ -216,7 +257,9 @@ def test_picking_preview_requires_pack_permission_and_uses_the_same_snapshot(
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
     assert snapshot["basis"] in response.text and "59511155-0034-1" in response.text
     assert "data-a4-print=" in response.text and "<script" not in response.text
-    assert client.get("/pack/orders-sheet", params={"preview": True, "account_id": uuid4()}).status_code == 404
+    assert (
+        client.get("/pack/orders-sheet", params={"preview": True, "account_id": uuid4()}).status_code == 404
+    )
     identity.create_user(owner, "reports-only-preview", PASSWORD, "packer", frozenset({"reports"}))
     client.cookies.clear()
     login(client, "reports-only-preview")
@@ -257,8 +300,9 @@ def test_picking_pdf_keeps_all_postings_of_a_large_group():
     }
     document = PdfReader(io.BytesIO(picking_pdf(snapshot, SimpleNamespace(login="admin"), "06.12.2026")))
     text = "\n".join(page.extract_text() for page in document.pages)
-    assert len(document.pages) > 1 and "Муфты-рукавицы" in text and "Кол-во" in text
+    assert len(document.pages) > 1 and "Муфты-рукавицы" in text and "КОЛ-ВО" in text
     assert all(number in text for number in postings)
+    assert all("SYNTH-" in page.extract_text() for page in document.pages)
 
 
 @pytest.mark.parametrize("missing,fail", [(True, False), (False, True)])
@@ -390,7 +434,7 @@ def test_trip_sync_metadata_does_not_create_a_new_document(printing, operations,
     assert printing.document(owner, request, "returns:sheet", current["basis"])["id"] == job["id"]
 
 
-def test_landscape_picking_sheet_uses_matching_html_and_printer_size(printing, owner, print_page):
+def test_landscape_picking_sheet_uses_matching_pdf_and_printer_size(printing, owner, print_page):
     setup_a4(printing, owner)
     setup = printing.settings(owner)
     for row in setup["profiles"]:
@@ -403,6 +447,23 @@ def test_landscape_picking_sheet_uses_matching_html_and_printer_size(printing, o
     expect(page.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
     config, packets = calls[0]
     assert config["options"]["size"] == {"width": 297, "height": 210}
-    assert config["options"]["orientation"] == "landscape"
-    assert "size: 297mm 210mm" in packets[0]["data"]
-    assert "left: 2.0mm" in packets[0]["data"] and "top: 1.0mm" in packets[0]["data"]
+    assert packets[0]["format"] == "pdf"
+    printed = PdfReader(io.BytesIO(base64.b64decode(packets[0]["data"])))
+    assert abs(float(printed.pages[0].mediabox.width) - 297 * 72 / 25.4) < 1
+    assert abs(float(printed.pages[0].mediabox.height) - 210 * 72 / 25.4) < 1
+    assert "Лист заказов" in printed.pages[0].extract_text()
+
+
+def test_legacy_frozen_html_job_stays_recoverable_without_regeneration(printing, owner, db):
+    snap = printing.assembly.sheet(owner)
+    command_id = uuid4()
+    job = printing.document(owner, command_id, "pack:sheet", snap["basis"])
+    legacy = b"<!doctype html><html><body>Legacy frozen picking sheet</body></html>"
+    with db.transaction() as tx:
+        row = tx.get(PrintJob, UUID(job["id"]))
+        row.document_format, row.encrypted_document = "html", printing.box.seal(legacy)
+    restored = printing.document(owner, command_id, "pack:sheet", snap["basis"])
+    assert restored["format"] == "html" and restored["id"] == job["id"]
+    assert printing.html_file(owner, UUID(job["id"])) == legacy
+    with db.transaction() as tx:
+        assert len(list(tx.scalars(select(PrintJob)))) == 1

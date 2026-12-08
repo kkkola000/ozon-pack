@@ -10,18 +10,7 @@ body.orders-sheet-is-open { overflow:hidden; }
 .orders-sheet-loading { align-self:flex-start; margin:24px 28px; }
 .orders-sheet-preview { display:flex; flex-direction:column; min-height:0; min-width:0; width:100%; }
 .orders-sheet-content { flex:1; min-height:0; padding:28px; overflow:auto; overscroll-behavior:contain; }
-.orders-sheet-paper { min-width:650px; max-width:1000px; margin:auto; padding:28px; border:1px solid #d3d3d3; background:#fff; }
-.orders-sheet-paper h1 { font-size:20px; margin:0 0 8px; }
-.orders-sheet-paper header p { color:rgba(0,0,0,.58); font-size:12px; margin:0 0 24px; }
-.orders-sheet-paper table { width:100%; table-layout:fixed; border-collapse:collapse; font-size:12px; }
-.orders-sheet-paper th, .orders-sheet-paper td { padding:13px 10px; border-bottom:1px solid #d3d3d3; vertical-align:middle; overflow-wrap:anywhere; }
-.orders-sheet-paper th { background:#f7f5f4; font-size:10px; text-align:left; }
-.orders-sheet-paper th:first-child { width:80px; }
-.orders-sheet-paper th:nth-child(3) { width:25%; }
-.orders-sheet-paper th:last-child { width:75px; text-align:center; }
-.orders-sheet-paper img { display:block; width:57px; height:76px; aspect-ratio:3/4; object-fit:contain; }
-.orders-sheet-paper .postings { margin-top:5px; font-size:11px; }
-.orders-sheet-paper .quantity { font-size:16px; text-align:center; font-weight:600; }
+.orders-sheet-paper { box-sizing:border-box; width:210mm; min-width:210mm; max-width:210mm; margin:auto; padding:12mm; border:0; box-shadow:0 0 0 1px #d3d3d3; background:#fff; }
 .orders-sheet-footer { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:12px 24px; padding:20px 28px; border-top:1px solid #d3d3d3; flex-shrink:0; }
 .orders-sheet-footer [data-a4-status] { margin:0 auto 0 0; max-width:100%; }
 .orders-sheet-footer .sheet-actions { display:flex; align-items:center; gap:8px; margin:0; }
@@ -38,7 +27,6 @@ body.orders-sheet-is-open { overflow:hidden; }
   .orders-sheet-dialog-heading { padding:17px 16px; }
   .orders-sheet-dialog-heading h2 { font-size:21px; }
   .orders-sheet-content { padding:16px; }
-  .orders-sheet-paper { padding:20px; }
   .orders-sheet-footer { padding:16px; gap:12px; }
   .orders-sheet-footer [data-a4-status] { flex-basis:100%; }
   .orders-sheet-footer .sheet-actions { flex:1; }

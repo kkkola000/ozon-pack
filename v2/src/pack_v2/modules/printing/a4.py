@@ -1,13 +1,9 @@
 """Server-owned, frozen A4 documents. No uploaded HTML, arbitrary URL or remote mutations."""
 
 from datetime import UTC, datetime
-from pathlib import Path
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from jinja2 import Environment, FileSystemLoader, select_autoescape
-
-from pack_v2.integrations.contracts import market_title
 from pack_v2.shared.document_basis import document_basis
 from pack_v2.shared.errors import Conflict, DomainError
 
@@ -47,24 +43,13 @@ def prepare(service, actor, request_id, kind, basis, *, account_id=None, act_id=
             raise Conflict("Заказов к сборке нет")
         if len(snapshot["rows"]) > 2000:
             raise DomainError("В листе более 2000 строк. Уточните кабинет")
-        web = Path(__file__).resolve().parents[2] / "web"
-        env = Environment(loader=FileSystemLoader(web / "templates"), autoescape=select_autoescape(["html"]))
-        data = (
-            env.get_template("assembly_sheet_print.html")
-            .render(
-                **snapshot,
-                user=actor,
-                market_title=market_title,
-                profile=profile,
-                paper=pdf.paper_size(profile),
-                generated_at=datetime.now(UTC)
-                .astimezone(ZoneInfo("Europe/Moscow"))
-                .strftime("%d.%m.%Y %H:%M"),
-                css=(web / "static" / "assembly-sheet.css").read_text(),
-            )
-            .encode()
+        data = service.assembly.sheet_pdf(
+            actor,
+            snapshot,
+            datetime.now(UTC).astimezone(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M"),
+            paper=pdf.paper_size(profile),
         )
-        file_format = "html"
+        file_format = "pdf"
     else:
         if service.returns is None:
             raise DomainError("Печать возвратов не настроена")

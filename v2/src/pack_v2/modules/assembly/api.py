@@ -151,14 +151,12 @@ def build_router():
 
         from pack_v2.shared.errors import Conflict
 
-        from .sheet import pdf
-
         saved = _actor(request)
         snapshot = request.app.state.assembly.sheet(saved.user, account_id)
         if snapshot["basis"] != basis:
             raise Conflict("Лист заказов изменился. Обновите страницу перед сохранением")
         return Response(
-            pdf(snapshot, saved.user, msk(datetime.now(UTC))),
+            request.app.state.assembly.sheet_pdf(saved.user, snapshot, msk(datetime.now(UTC))),
             media_type="application/pdf",
             headers={
                 "Content-Disposition": 'attachment; filename="orders-sheet.pdf"',

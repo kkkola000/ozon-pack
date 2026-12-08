@@ -144,6 +144,13 @@ class Assembly:
         data = {"rows": sheet_rows(view["queue"]), "scope": scope, "count": view["count"]}
         return {**data, "basis": document_basis(data)}
 
+    @staticmethod
+    def sheet_pdf(actor, snapshot, generated_at, *, paper=(210, 297)):
+        from .sheet import pdf
+
+        actor.require("pack")
+        return pdf(snapshot, actor, generated_at, paper=paper)
+
     def refresh(self, actor, account_id=None):
         from .board import accounts
 

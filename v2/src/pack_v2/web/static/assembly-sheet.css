@@ -1,7 +1,7 @@
 @page { size: A4 portrait; margin: 12mm; }
 * { box-sizing: border-box; }
 html { background: #f7f5f4; }
-body { margin: 24px auto; padding: 24px; max-width: 186mm; color: #000; background: #fff; font: 12px/1.5 Arial,sans-serif; }
+body { margin: 24px auto; padding: 24px; max-width: 230mm; color: #000; background: #fff; font: 12px/1.5 Arial,sans-serif; }
 h1 { font-size: 20px; margin: 0 0 8px; }
 header p { color: rgba(0,0,0,.58); margin: 0 0 16px; }
 .sheet-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 24px; color: rgba(0,0,0,.58); }
