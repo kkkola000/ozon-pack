@@ -5,10 +5,11 @@
 <div class="section-heading orders-heading">
   <div><p class="eyebrow">Работа с отправлениями</p><h1>Заказы</h1></div>
   <div class="orders-heading-actions"><span class="muted small">Обновлено {{ msk(latest_sync) if latest_sync else '—' }}</span>
-  <form action="/orders/sync" method="post" data-pending>
+  <form action="/orders/sync" method="post" data-orders-refresh>
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="account_id" value="{{ selected_account or '' }}">
     <input type="hidden" name="state" value="{{ state }}"><input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="since" value="{{ since or '' }}"><input type="hidden" name="until" value="{{ until or '' }}">
-    <button class="btn" type="submit" data-pending-text="Ставим в очередь…">{{ icon('refresh') }} Обновить заказы</button>
+    <button class="btn" type="submit">{{ icon('refresh') }} Обновить заказы</button>
+    <p class="small" data-orders-refresh-notice role="status" hidden></p>
   </form></div>
 </div>
 <nav class="tabs orders-tabs" aria-label="Статусы заказов">

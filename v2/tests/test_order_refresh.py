@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 from alembic import command
@@ -174,3 +175,20 @@ def test_avito_enforces_upper_date_even_when_list_api_only_accepts_date_from():
             )
         )
     assert pages[-1].is_last and not any(page.items for page in pages)
+
+
+def test_refresh_status_tracks_returned_ids_instead_of_a_newer_background_run(
+    setup_orders, client, owner, db
+):
+    orders, _, _, account, remote = setup_orders
+    client.app.state.orders = orders
+    login(client)
+    run_id = orders.request_refresh(owner, account, since=date(2026, 11, 1), until=date(2026, 11, 2))[0]
+    orders.schedule(5)
+    assert client.get("/api/v2/orders/sync").json()[0]["id"] != str(run_id)
+    rows = client.get("/api/v2/orders/sync", params={"ids": str(run_id)}).json()
+    assert len(rows) == 1 and rows[0]["id"] == str(run_id) and rows[0]["mode"] == "period"
+    assert datetime.fromisoformat(rows[0]["since"]) == datetime(2026, 10, 31, 21, tzinfo=UTC)
+    assert client.get("/api/v2/orders/sync", params={"ids": str(uuid4())}).json() == []
+    assert client.get("/api/v2/orders/sync", params=[("ids", str(uuid4()))] * 101).status_code == 422
+    assert not remote.calls

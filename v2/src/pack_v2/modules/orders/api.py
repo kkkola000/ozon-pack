@@ -136,8 +136,12 @@ def build_router():
         )
 
     @router.get("/api/v2/orders/sync")
-    def status(request: Request):
-        return [asdict(r) for r in request.app.state.orders.sync_status(current(request).user)]
+    def status(request: Request, ids: Annotated[list[UUID] | None, Query(max_length=100)] = None):
+        actor = current(request).user
+        service = request.app.state.orders
+        if ids is not None:
+            return service.refresh_status(actor, ids)
+        return [asdict(r) for r in service.sync_status(actor)]
 
     @router.get("/api/v2/orders/{shipment_id}")
     def data_detail(request: Request, shipment_id: UUID):

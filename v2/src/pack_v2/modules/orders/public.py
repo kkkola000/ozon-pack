@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -700,6 +701,15 @@ class Orders:
 
     def sync_status(self, actor):
         return self.sync.sync_status(actor)
+
+    def refresh_status(self, actor, run_ids):
+        views = self.sync.sync_status(actor, run_ids=run_ids)
+        with self.db.transaction() as tx:
+            windows = {
+                run.id: {"since": run.since, "until": run.until, "mode": run.mode}
+                for run in tx.scalars(select(OrderSync).where(OrderSync.id.in_([view.id for view in views])))
+            }
+        return [{**asdict(view), **windows[view.id]} for view in views]
 
     def request_sync(self, actor, account_id=None):
         return self.background_sync.request_sync(actor, account_id, section_access=True)

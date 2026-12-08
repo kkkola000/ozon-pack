@@ -73,18 +73,20 @@ class AccountSync:
         self.scope = scope
         self.validate_reuse = validate_reuse
 
-    def sync_status(self, actor: Principal) -> list[SyncView]:
+    def sync_status(self, actor: Principal, *, run_ids=None) -> list[SyncView]:
         if not actor.can(self.section):
             actor.require("settings")
         accounts = {a.id: a for a in self.connections.account_labels(actor, section=self.section)}
         now = datetime.now(UTC)
         with self.db.transaction() as tx:
-            latest = tx.scalars(
-                select(self.model)
-                .where(self.scope(self.model))
-                .distinct(self.model.account_id)
-                .order_by(self.model.account_id, self.model.created_at.desc(), self.model.id.desc())
-            ).all()
+            query = select(self.model).where(self.scope(self.model), self.model.account_id.in_(accounts))
+            if run_ids is not None:
+                query = query.where(self.model.id.in_(run_ids)).order_by(self.model.created_at, self.model.id)
+            else:
+                query = query.distinct(self.model.account_id).order_by(
+                    self.model.account_id, self.model.created_at.desc(), self.model.id.desc()
+                )
+            latest = tx.scalars(query).all()
             successes = dict(
                 tx.execute(
                     select(self.model.account_id, self.model.finished_at)
