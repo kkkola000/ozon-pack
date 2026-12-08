@@ -22,7 +22,7 @@ TABS = {
         "",
     ),
     "accounts": ("Кабинеты", ""),
-    "returns": ("Возвраты", "Синхронизация и приёмка доступны в разделе «Возвраты»."),
+    "returns": ("Возвраты", "Статусы и фоновая загрузка возвратов Ozon."),
     "staff": ("Сотрудники", ""),
 }
 ACCOUNT_STATUSES = {
@@ -78,6 +78,7 @@ def settings_page(
         saved=saved,
         tabs={"printing": TABS["printing"]} if printing_only else TABS,
         printing=request.app.state.printing.settings(saved.user) if selected == "printing" else None,
+        return_policy=request.app.state.returns.settings(saved.user) if selected == "returns" else None,
         report_settings=request.app.state.reports.settings(saved.user)
         if selected == "printing" and saved.user.can("settings")
         else None,

@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pack_v2.shared.errors import DomainError
 from pack_v2.web.deps import check_csrf, current
-from pack_v2.web.query import AccountFilter, SyncRequest, msk
+from pack_v2.web.query import AccountFilter, DayFilter, SyncRequest, msk
 from pack_v2.web.views import render
 
 
@@ -60,6 +60,10 @@ class ScanReturn(BaseModel):
     account_id: UUID | None = None
 
 
+class ReturnSyncRequest(SyncRequest):
+    day: date | None = None
+
+
 def actor(request, write=False):
     saved = current(request)
     saved.user.require("returns")
@@ -79,9 +83,11 @@ def build_router():
         q: Annotated[str, Query(max_length=256)] = "",
         page: Annotated[int, Query(ge=1, le=10000)] = 1,
         tab: str | None = None,
+        day: DayFilter = None,
     ):
         saved = actor(request)
         service = request.app.state.returns
+        selected_day = day or datetime.now(ZoneInfo("Europe/Moscow")).date()
         selected_tab = tab or ("acceptance" if state in ("received", "all") else "pickup")
         if selected_tab not in ("pickup", "acceptance") or state not in (
             "pickup",
@@ -93,7 +99,7 @@ def build_router():
         ):
             raise DomainError("Проверьте вкладку возвратов")
         accounts = list(service.accounts(saved.user).values())
-        counts = service.workspace_counts(saved.user)
+        counts = service.workspace_counts(saved.user, selected_day)
         result = service.listing(saved.user, account_id=account_id, state="pickup", query=q, page=page)
         groups = [
             {
@@ -112,6 +118,7 @@ def build_router():
             result=result,
             groups=groups,
             counts=counts,
+            selected_day=selected_day.isoformat(),
             selected_tab=selected_tab,
             acts=service.acts(saved.user, account_id=account_id),
             review=service.listing(saved.user, account_id=account_id, state="unknown")
@@ -126,7 +133,6 @@ def build_router():
             page_url=lambda number: "/returns?" + urlencode(dict(request.query_params, page=number)),
             today=datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat(),
             markets={"ozon": "Ozon", "yandex": "Яндекс Маркет", "avito": "Авито"},
-            return_policy=service.settings(saved.user) if saved.user.can("settings") else None,
         )
 
     @router.get("/api/v2/returns/daily-preview")
@@ -164,12 +170,15 @@ def build_router():
         )
 
     @router.post("/api/v2/returns/sync", status_code=202)
-    def sync(request: Request, payload: SyncRequest):
-        return request.app.state.returns.request_sync(actor(request, True).user, payload.account_id)
+    def sync(request: Request, payload: ReturnSyncRequest):
+        day = payload.day or datetime.now(ZoneInfo("Europe/Moscow")).date()
+        return request.app.state.returns.request_sync(actor(request, True).user, payload.account_id, day=day)
 
     @router.post("/api/v2/returns/settings")
     def settings(request: Request, payload: ReturnPolicy):
-        saved = actor(request, True)
+        saved = current(request)
+        saved.user.require("settings")
+        check_csrf(saved, request.headers.get("x-csrf-token", ""))
         return request.app.state.returns.save_settings(
             saved.user,
             payload.revision,

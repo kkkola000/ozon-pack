@@ -42,6 +42,7 @@ class ReturnSync(Record, Base):
     credential_revision: Mapped[int] = mapped_column(Integer)
     job_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.jobs.id"), unique=True)
     requested_by: Mapped[UUID | None]
+    day: Mapped[date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(20), default="queued", server_default="queued")
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -59,7 +60,13 @@ class ReturnSync(Record, Base):
             "uq_return_syncs_active",
             "account_id",
             unique=True,
-            postgresql_where=text("status IN ('queued','running','retrying')"),
+            postgresql_where=text("status IN ('queued','running','retrying') AND day IS NULL"),
+        ),
+        Index(
+            "uq_return_syncs_day",
+            "account_id",
+            unique=True,
+            postgresql_where=text("status IN ('queued','running','retrying') AND day IS NOT NULL"),
         ),
     )
 

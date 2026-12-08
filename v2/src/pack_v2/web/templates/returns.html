@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% from '_shipment_ui.html' import products %}
 {% block content %}
-<section class="returns-page" data-returns-list data-account="{{ selected_account or '' }}" data-tab="{{ selected_tab }}">
+<section class="returns-page" data-returns-list data-account="{{ selected_account or '' }}" data-tab="{{ selected_tab }}" data-day="{{ selected_day }}">
   <div class="section-heading returns-heading">
     <div><p class="eyebrow">Приёмка и документы</p><h1>Возвраты</h1></div>
     <div class="returns-heading-actions">
@@ -11,17 +11,18 @@
   </div>
   <nav class="tabs returns-tabs" aria-label="Разделы возвратов">
     {% for value,label in [('pickup','К выдаче'),('acceptance','Приемка возвратов')] %}
-    <a class="tab {{ 'active' if selected_tab == value }}" href="/returns?tab={{ value }}{{ '&account_id=' ~ selected_account if selected_account else '' }}" {% if selected_tab == value %}aria-current="page"{% endif %}>{{ label }}<span class="returns-count">{{ counts[value].get(selected_account,0) if selected_account else counts[value].values()|sum }}</span></a>
+    <a class="tab {{ 'active' if selected_tab == value }}" href="/returns?tab={{ value }}&day={{ selected_day }}{{ '&account_id=' ~ selected_account if selected_account else '' }}" {% if selected_tab == value %}aria-current="page"{% endif %}>{{ label }}<span class="returns-count" data-return-counter="{{ value }}">{{ counts[value].values()|sum }}</span></a>
     {% endfor %}
   </nav>
   <nav class="returns-accounts" aria-label="Кабинеты возвратов">
-    <a class="btn {{ 'selected' if not selected_account }}" href="/returns?tab={{ selected_tab }}" {% if not selected_account %}aria-current="true"{% endif %}>Все кабинеты <span class="returns-count">{{ counts[selected_tab].values()|sum }}</span></a>
-    {% for account in accounts %}<a class="btn {{ 'selected' if selected_account == account.id }}" href="/returns?tab={{ selected_tab }}&account_id={{ account.id }}" {% if selected_account == account.id %}aria-current="true"{% endif %}>{{ markets.get(account.marketplace,account.marketplace) }} · {{ account.title }} <span class="returns-count">{{ counts[selected_tab].get(account.id,0) }}</span></a>{% endfor %}
+    <a class="btn {{ 'selected' if not selected_account }}" href="/returns?tab={{ selected_tab }}&day={{ selected_day }}" {% if not selected_account %}aria-current="true"{% endif %}>Все кабинеты <span class="returns-count" data-return-account-count="all">{{ counts[selected_tab].values()|sum }}</span></a>
+    {% for account in accounts %}<a class="btn {{ 'selected' if selected_account == account.id }}" href="/returns?tab={{ selected_tab }}&day={{ selected_day }}&account_id={{ account.id }}" {% if selected_account == account.id %}aria-current="true"{% endif %}>{{ markets.get(account.marketplace,account.marketplace) }} · {{ account.title }} <span class="returns-count" data-return-account-count="{{ account.id }}">{{ counts[selected_tab].get(account.id,0) }}</span></a>{% endfor %}
   </nav>
   <p class="notice" data-returns-message hidden role="status"></p>
   {% if selected_tab == 'pickup' %}
   <form class="panel catalog-filters returns-search" method="get" action="/returns">
     <input type="hidden" name="tab" value="pickup"><input type="hidden" name="account_id" value="{{ selected_account or '' }}">
+    <label class="returns-day-filter">Дата возвратов · МСК<input type="date" name="day" data-return-day value="{{ selected_day }}" max="{{ today }}" aria-label="Дата возвратов" required></label>
     <label>Поиск<input name="q" type="search" value="{{ q }}" maxlength="256" placeholder="Номер отправления, возврата или штрихкод"></label>
     <button class="btn primary" type="submit">Найти</button>
   </form>
@@ -50,7 +51,7 @@
   </section>
   <section class="panel returns-create">
     <div><h2>Составить акт</h2><p class="muted small">Полученные за выбранный день возвраты без акта. Для каждого кабинета составляется отдельный акт.</p></div>
-    <div class="returns-create-controls"><label>Дата получения · МСК<input type="date" data-return-day value="{{ today }}" max="{{ today }}" aria-label="Дата получения" required></label><button class="btn primary" type="button" data-return-daily disabled>Составить акт</button><span class="muted small" data-return-preview role="status">Проверяем возвраты…</span></div>
+    <div class="returns-create-controls"><label>Дата получения · МСК<input type="date" data-return-day name="day" value="{{ selected_day }}" max="{{ today }}" aria-label="Дата получения" required></label><button class="btn primary" type="button" data-return-daily disabled>Составить акт</button><span class="muted small" data-return-preview role="status">Проверяем возвраты…</span></div>
   </section>
   <section class="returns-acts" id="return-acts"><div class="returns-group-heading"><h2>Ожидают подтверждения <span class="returns-count">{{ acts|length }}</span></h2></div>
     {% for act in acts %}<article class="panel returns-act-card" data-act-card="{{ act.id }}">
@@ -64,6 +65,5 @@
     {% for row in review['items'] %}<div class="returns-review-row"><div><b class="shipment-number">{{ row.posting_number }}</b><div class="muted small">{{ row.account_title }} · {{ row.external_id }}</div></div><button class="btn small" type="button" data-return-receive="{{ row.id }}" data-observed="{{ row.observed_at }}">Подтвердить получение</button></div>{% endfor %}
   </details>{% endif %}
   {% endif %}
-  {% if return_policy %}<details class="panel returns-policy"><summary>Настройки возвратов Ozon</summary><form data-return-policy data-revision="{{ return_policy.revision }}" class="catalog-filters"><label>Полученные за дней<input type="number" name="received_days" value="{{ return_policy.received_days }}" min="1" max="365"></label><label>К выдаче<input name="pickup_statuses" value="{{ return_policy.pickup_statuses|join(', ') }}" maxlength="1100"></label><label>Получен<input name="received_statuses" value="{{ return_policy.received_statuses|join(', ') }}" maxlength="1100"></label><button class="btn" type="submit">Сохранить</button></form></details>{% endif %}
 </section>
 {% endblock %}

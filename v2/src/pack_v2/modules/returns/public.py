@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -127,19 +127,53 @@ class Returns:
     def __init__(self, db, connections, orders, catalog, marking, instances, readiness, assembly):
         self.db, self.connections, self.orders, self.catalog = db, connections, orders, catalog
         self.marking, self.instances, self.readiness, self.assembly = marking, instances, readiness, assembly
-        self.sync = AccountSync(
-            db,
-            connections,
-            ReturnSync,
+        options = dict(
             kind="returns.sync",
             dataset="returns",
             section="returns",
             complete=self._complete,
+            begin=self._begin_sync,
             context_values=lambda run: {
                 "since": datetime.now(UTC) - timedelta(days=30),
                 "until": datetime.now(UTC),
+                "day": run.day,
             },
         )
+        self._sync_options = options
+        self.sync = AccountSync(db, connections, ReturnSync, **options, prepare_run=self._prepare_sync)
+        self.background_sync = AccountSync(
+            db,
+            connections,
+            ReturnSync,
+            **options,
+            prepare_run=self._prepare_sync,
+            scope=lambda model: model.day.is_(None),
+        )
+
+    @staticmethod
+    def _retry_sync(tx, source, now):
+        return tx.scalar(
+            select(func.max(ReturnSync.retry_at)).where(
+                ReturnSync.account_id == source.account_id,
+                ReturnSync.credential_revision == source.credential_revision,
+                ReturnSync.retry_at > now,
+            )
+        )
+
+    def _prepare_sync(self, tx, source, automatic, now):
+        if self._retry_sync(tx, source, now):
+            raise Conflict("Площадка попросила повторить загрузку позже")
+        return {}
+
+    def _begin_sync(self, tx, run):
+        source = self.connections.source_at_revision(tx, run.account_id, run.credential_revision)
+        retry = self._retry_sync(tx, source, run.started_at)
+        if retry:
+            raise ReadError(
+                "rate_limited",
+                retry_after=(retry - run.started_at).total_seconds(),
+                marketplace=source.marketplace,
+            )
 
     def accounts(self, actor, account_id=None, *, section="returns", active=False):
         actor.require(section)
@@ -152,18 +186,40 @@ class Returns:
             raise NotFound("Кабинет не найден")
         return values
 
-    def request_sync(self, actor, account_id=None):
+    def request_sync(self, actor, account_id=None, *, day=None):
         accounts = self.accounts(actor, account_id, active=True)
+        if day is not None and day > datetime.now(ZoneInfo("Europe/Moscow")).date():
+            raise DomainError("Дата загрузки не может быть в будущем")
+        coordinator = self.background_sync
+        if day is not None:
+
+            def prepare(tx, source, automatic, now):
+                self._prepare_sync(tx, source, automatic, now)
+                return {"day": day}
+
+            def reuse(run):
+                if run.day != day:
+                    raise Conflict("Уже загружается другой день. Дождитесь завершения загрузки")
+
+            coordinator = AccountSync(
+                self.db,
+                self.connections,
+                ReturnSync,
+                **{**self._sync_options, "kind": "returns.sync_day"},
+                prepare_run=prepare,
+                validate_reuse=reuse,
+                scope=lambda model: model.day.is_not(None),
+            )
         ids, errors = [], []
         for aid in [account_id] if account_id else accounts:
             try:
-                ids.append(str(self.sync._enqueue(aid, actor.id)))
+                ids.append(str(coordinator._enqueue(aid, actor.id)))
             except DomainError as error:
                 errors.append(str(error))
         return {"run_ids": ids, "errors": errors}
 
     def schedule(self, minutes):
-        self.sync.schedule(minutes)
+        self.background_sync.schedule(minutes)
 
     def perform(self, job):
         if job.kind == "returns.release":
@@ -182,7 +238,12 @@ class Returns:
                 if options
                 else context.values["since"]
             )
-            for page in reader.iter_returns(since, context.values["until"], **options):
+            until = context.values["until"]
+            if context.values["day"] is not None:
+                zone = ZoneInfo("Europe/Moscow")
+                since = datetime.combine(context.values["day"], time.min, zone)
+                until = datetime.combine(context.values["day"], time.max, zone)
+            for page in reader.iter_returns(since, until, **options):
                 context.page(page, lambda tx, run, items: self._store(tx, run, items))
 
         self.sync.perform(job, process)
@@ -195,6 +256,7 @@ class Returns:
                 ReturnRecord.account_id == run.account_id,
                 ReturnRecord.state == "pickup",
                 ReturnRecord.last_run_id != run.id,
+                ReturnRecord.observed_at < run.started_at,
             )
             .values(state="unknown", status_label="Статус не подтверждён. Требуется сверка")
         )
@@ -331,7 +393,8 @@ class Returns:
                 break
         return rows
 
-    def workspace_counts(self, actor):
+    def workspace_counts(self, actor, day=None):
+        day = day or datetime.now(ZoneInfo("Europe/Moscow")).date()
         accounts = self.accounts(actor)
         with self.db.transaction() as tx:
             pickup = dict(
@@ -341,40 +404,57 @@ class Returns:
                     .group_by(ReturnRecord.account_id)
                 ).all()
             )
-            acceptance = dict(
+            pending = dict(
+                tx.execute(
+                    select(ReturnAct.account_id, func.count())
+                    .where(
+                        ReturnAct.account_id.in_(accounts),
+                        ReturnAct.confirmed_at.is_(None),
+                        ReturnAct.voided_at.is_(None),
+                    )
+                    .group_by(ReturnAct.account_id)
+                ).all()
+            )
+            received = dict(
                 tx.execute(
                     select(ReturnRecord.account_id, func.count())
-                    .outerjoin(ReturnAct, ReturnAct.id == ReturnRecord.act_id)
                     .where(
-                        ReturnRecord.account_id.in_(accounts),
-                        or_(
-                            (ReturnRecord.act_id.is_(None)) & (ReturnRecord.state == "received"),
-                            ReturnAct.id.is_not(None)
-                            & ReturnAct.confirmed_at.is_(None)
-                            & ReturnAct.voided_at.is_(None),
+                        ReturnRecord.account_id.in_(
+                            [aid for aid, account in accounts.items() if account.active]
                         ),
+                        ReturnRecord.act_id.is_(None),
+                        ReturnRecord.state == "received",
+                        func.timezone("Europe/Moscow", ReturnRecord.received_at).cast(Date) == day,
                     )
                     .group_by(ReturnRecord.account_id)
                 ).all()
             )
-        return {"pickup": pickup, "acceptance": acceptance}
+        formable = {aid: (count + 499) // 500 for aid, count in received.items()}
+        return {
+            "pickup": pickup,
+            "received": received,
+            "formable": formable,
+            "pending": pending,
+            "acceptance": {aid: formable.get(aid, 0) + pending.get(aid, 0) for aid in accounts},
+        }
 
     def daily_preview(self, actor, day, account_id=None):
-        accounts = self.accounts(actor, account_id, active=True)
+        accounts = self.accounts(actor, account_id)
         if day > datetime.now(ZoneInfo("Europe/Moscow")).date():
             raise DomainError("Дата получения не может быть в будущем")
-        with self.db.transaction() as tx:
-            rows = tx.execute(
-                select(ReturnRecord.account_id, func.count())
-                .where(
-                    ReturnRecord.account_id.in_([account_id] if account_id else accounts),
-                    ReturnRecord.act_id.is_(None),
-                    ReturnRecord.state == "received",
-                    func.timezone("Europe/Moscow", ReturnRecord.received_at).cast(Date) == day,
-                )
-                .group_by(ReturnRecord.account_id)
-            ).all()
-        return {"count": sum(count for _, count in rows), "accounts": len(rows), "day": day.isoformat()}
+        counts = self.workspace_counts(actor, day)
+        selected = [account_id] if account_id else accounts
+        return {
+            "count": sum(counts["received"].get(aid, 0) for aid in selected),
+            "accounts": sum(bool(counts["received"].get(aid)) for aid in selected),
+            "acts": sum(counts["formable"].get(aid, 0) for aid in selected),
+            "day": day.isoformat(),
+            "counters": {key: sum(counts[key].values()) for key in ("pickup", "acceptance")},
+            "account_counts": {
+                key: {str(aid): count for aid, count in counts[key].items()}
+                for key in ("pickup", "acceptance")
+            },
+        }
 
     def trip_pdf(self, actor, account_id=None):
         return self.trip_pdf_rows(self.trip(actor, account_id))

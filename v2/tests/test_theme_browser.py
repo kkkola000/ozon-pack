@@ -99,6 +99,7 @@ def test_all_sections_fit_and_icons_stay_centered(theme_page, width):
         ("stickers", "/reports/stickers"),
         ("logs", "/logs"),
         ("printing", "/settings?tab=printing"),
+        ("return-settings", "/settings?tab=returns"),
         ("accounts", "/settings?tab=accounts"),
         ("staff", "/settings?tab=staff"),
     ]

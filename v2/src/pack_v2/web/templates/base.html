@@ -19,6 +19,7 @@
   {% if user and (active_tab in ('pack','stickers','returns','reports') or selected|default('') == 'printing') %}<script src="/static-v2/printing.js?v={{ version }}" defer></script>{% endif %}
   {% if printing|default(false) == true or active_tab in ('pack','returns','reports') %}<script src="/static-v2/document-print.js?v={{ version }}" defer></script>{% endif %}
   {% if selected|default('') == 'printing' %}<script src="/static-v2/report-settings.js?v={{ version }}" defer></script>{% endif %}
+  {% if selected|default('') == 'returns' %}<script src="/static-v2/return-settings.js?v={{ version }}" defer></script>{% endif %}
   {% if selected|default('') == 'printing' %}<script src="/static-v2/printing-settings.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab=='orders' %}<script src="/static-v2/order-filters.js?v={{ version }}" defer></script><script src="/static-v2/order-refresh.js?v={{ version }}" defer></script><script src="/static-v2/order-operations.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab=='stickers' %}<script src="/static-v2/stickers.js?v={{ version }}" defer></script>{% endif %}

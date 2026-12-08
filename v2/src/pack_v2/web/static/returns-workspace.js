@@ -11,7 +11,7 @@
   const key = 'pack-v2:return-daily:' + document.body.dataset.downloadUser;
   const uuid = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
   const account = root.dataset.account || null;
-  let pending = null, creating = false, generation = 0, closeTimer = null;
+  let pending = null, creating = false, syncing = false, generation = 0, closeTimer = null;
   try { pending = JSON.parse(sessionStorage.getItem(key)); } catch (_) {}
   const persist = value => { pending = value; try { value ? sessionStorage.setItem(key,JSON.stringify(value)) : sessionStorage.removeItem(key); } catch (_) {} };
   const message = (text, error=false) => { notice.textContent=text;notice.hidden=!text;notice.className='notice'+(error?' error':''); };
@@ -65,22 +65,37 @@
     } catch (error) {message(error.message,true);}
     finally {sticker.readOnly=false;focus();}
   });
+  function keepDay() {
+    root.dataset.day=day.value;
+    const url=new URL(location.href);url.searchParams.set('day',day.value);history.replaceState(null,'',url);
+    root.querySelectorAll('a[href]').forEach(link=>{
+      const target=new URL(link.href);if(target.origin!==location.origin||target.pathname!=='/returns')return;
+      target.searchParams.set('day',day.value);link.href=target;
+    });
+  }
+  const previewMessage=text=>{if(preview)preview.textContent=text;};
   async function updatePreview() {
     if (!day) return;
     const current=++generation;
-    if (!day.validity.valid) {create.disabled=!pending;preview.textContent='Выберите дату получения';return;}
-    create.disabled=true;preview.textContent='Проверяем возвраты…';
+    if (!day.validity.valid) {if(create)create.disabled=!pending;previewMessage('Выберите дату');return;}
+    keepDay();
+    if(create)create.disabled=true;previewMessage('Проверяем возвраты…');
     try {
       const query=new URLSearchParams({day:day.value});if(account)query.set('account_id',account);
       const result=await request('/daily-preview?'+query);
-      if (current!==generation)return;
-      preview.textContent=result.count?`В акт попадёт возвратов: ${result.count} · кабинетов: ${result.accounts}`:'За этот день полученных возвратов без акта нет';
-      create.disabled=creating||(!pending&&!result.count);
-    } catch (error) {if(current===generation){preview.textContent=error.message;create.disabled=!pending;}}
+      if(current!==generation)return;
+      previewMessage(result.count?`Возвратов: ${result.count} · можно составить актов: ${result.acts}`:'За этот день полученных возвратов без акта нет');
+      root.querySelectorAll('[data-return-counter]').forEach(node=>{node.textContent=result.counters[node.dataset.returnCounter];});
+      root.querySelectorAll('[data-return-account-count]').forEach(node=>{
+        const aid=node.dataset.returnAccountCount;
+        node.textContent=aid==='all'?result.counters[root.dataset.tab]:(result.account_counts[root.dataset.tab][aid]||0);
+      });
+      if(create)create.disabled=creating||syncing||(!pending&&!result.count);
+    }catch(error){if(current===generation){previewMessage(error.message);if(create)create.disabled=!pending;}}
   }
   day?.addEventListener('change',updatePreview);
   create?.addEventListener('click',async () => {
-    if (creating || (!pending&&!day.reportValidity()))return;
+    if (creating || syncing || (!pending&&!day.reportValidity()))return;
     creating=true;create.disabled=true;day.disabled=true;
     const payload=pending||{command_id:uuid(),day:day.value,account_id:account};
     const recovering=Boolean(pending);persist(payload);
@@ -92,7 +107,7 @@
       }
       if (!result)result=await request('/daily-acts',payload);
       persist(null);
-      const url=new URL('/returns',location.origin);url.searchParams.set('tab','acceptance');if(payload.account_id)url.searchParams.set('account_id',payload.account_id);
+      const url=new URL('/returns',location.origin);url.searchParams.set('tab','acceptance');url.searchParams.set('day',payload.day);if(payload.account_id)url.searchParams.set('account_id',payload.account_id);
       history.replaceState(null,'',url+'#return-acts');location.reload();
     } catch (error) {
       if (error.status && error.status<500)persist(null);
@@ -101,22 +116,19 @@
   });
   if (create && pending) {create.textContent='Проверить создание акта';message('Создание предыдущего акта не подтверждено. Проверьте результат прежнего запроса перед новым актом.');}
   if (day) {updatePreview();focus();}
-  root.querySelector('[data-return-policy]')?.addEventListener('submit',async event => {
-    event.preventDefault();const form=event.currentTarget,button=form.querySelector('button');button.disabled=true;
-    try {const result=await request('/settings',{revision:Number(form.dataset.revision),received_days:Number(form.elements.received_days.value),pickup_statuses:form.elements.pickup_statuses.value.split(',').map(s=>s.trim()).filter(Boolean),received_statuses:form.elements.received_statuses.value.split(',').map(s=>s.trim()).filter(Boolean)});form.dataset.revision=result.revision;message('Настройки сохранены. Применятся при следующем обновлении возвратов');}
-    catch(error){message(error.message,true);}finally{button.disabled=false;}
-  });
   root.addEventListener('click',async event => {
     const button=event.target.closest('[data-return-receive]');if(!button)return;button.disabled=true;
     try {await request('/'+button.dataset.returnReceive+'/receive',{observed_at:button.dataset.observed});location.reload();}
     catch(error){message(error.message,true);button.disabled=false;}
   });
   root.querySelector('[data-returns-sync]').addEventListener('click',async event => {
+    if(creating||!day.reportValidity())return;
+    const requestedDay=day.value;syncing=true;day.disabled=true;if(create)create.disabled=true;
     const button=event.currentTarget;button.disabled=true;window.PackUI.button(button,'Обновляем возвраты…','refresh');
     try {
-      const result=await request('/sync',{account_id:account});const ids=new Set(result.run_ids);
+      const result=await request('/sync',{account_id:account,day:requestedDay});const ids=new Set(result.run_ids);
       if (!ids.size) {message(result.errors.join('. ')||'Нет активных кабинетов',true);return;}
-      message('Обновление возвратов запрошено…');
+      message('Загружаем возвраты за '+requestedDay.split('-').reverse().join('.')+'…');
       const query=new URLSearchParams();ids.forEach(id=>query.append('ids',id));
       for(let attempt=0;attempt<60;attempt++) {
         await new Promise(resolve=>setTimeout(resolve,1500));
@@ -131,6 +143,6 @@
         }
       }
       message('Обновление продолжается в фоне. Проверьте результат позже.');
-    }catch(error){message(error.message,true);}finally{button.disabled=false;window.PackUI.button(button,'Обновить возвраты','refresh');}
+    }catch(error){message(error.message,true);}finally{syncing=false;day.disabled=false;button.disabled=false;window.PackUI.button(button,'Обновить возвраты','refresh');updatePreview();}
   });
 })();

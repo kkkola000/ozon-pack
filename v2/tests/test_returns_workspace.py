@@ -33,7 +33,13 @@ def test_preview_is_read_only_and_respects_moscow_day(operations, owner, db, cli
         tx.get(ReturnRecord, UUID(rows[1]["id"])).received_at = datetime(2026, 11, 28, 21, tzinfo=UTC)
     login(client)
     result = client.get("/api/v2/returns/daily-preview?day=2026-11-28")
-    assert result.status_code == 200 and result.json() == {"count": 1, "accounts": 1, "day": "2026-11-28"}
+    assert result.status_code == 200
+    assert {key: result.json()[key] for key in ("count", "accounts", "acts", "day")} == {
+        "count": 1,
+        "accounts": 1,
+        "acts": 1,
+        "day": "2026-11-28",
+    }
     with db.transaction() as tx:
         assert tx.scalar(select(func.count()).select_from(ReturnAct)) == 0
     made = service.create_daily(owner, uuid4(), date(2026, 11, 28))
@@ -105,11 +111,8 @@ def test_pickup_lists_are_grouped_and_account_filter_is_preserved(operations, ow
     other = flow[0].connections.create(owner, "Другой кабинет", "123125", SecretStr("synthetic-other-key"))
     service.request_sync(owner, other)
     service.perform(Queue(db).claim(120))
-    assert service.daily_preview(owner, date(2026, 11, 28)) == {
-        "count": 2,
-        "accounts": 2,
-        "day": "2026-11-28",
-    }
+    preview = service.daily_preview(owner, date(2026, 11, 28))
+    assert (preview["count"], preview["accounts"], preview["acts"]) == (2, 2, 2)
     with pytest.raises(Conflict):
         service.scan_return(owner, "ii50082908916", other)
     with db.transaction() as tx:
@@ -144,7 +147,7 @@ def test_daily_act_and_two_stage_scanner_keep_focus_and_scope(operations, owner,
     browser.get_by_role("heading", name="Возвраты", exact=True).click()
     expect(scanner).to_be_focused()
     browser.get_by_label("Дата получения", exact=True).fill("2026-11-28")
-    expect(browser.locator("[data-return-preview]")).to_contain_text("В акт попадёт возвратов: 2")
+    expect(browser.locator("[data-return-preview]")).to_contain_text("Возвратов: 2")
     browser.get_by_role("button", name="Составить акт", exact=True).click()
     expect(browser.locator("[data-act-card]")).to_have_count(1)
     scanner.fill("RETURN-101")
@@ -255,7 +258,7 @@ def test_unknown_received_return_can_still_be_explicitly_confirmed(operations, o
     browser.goto("http://testserver/returns?tab=acceptance")
     browser.locator("summary").filter(has_text="Требуют подтверждения получения").click()
     browser.get_by_role("button", name="Подтвердить получение", exact=True).click()
-    expect(browser.locator("[data-return-preview]")).to_contain_text("В акт попадёт возвратов: 1")
+    expect(browser.locator("[data-return-preview]")).to_contain_text("Возвратов: 1")
     expect(browser.get_by_role("button", name="Составить акт", exact=True)).to_be_enabled()
     with db.transaction() as tx:
         assert tx.get(ReturnRecord, UUID(row["id"])).state == "received"

@@ -143,6 +143,7 @@ def worker(
         if job:
             service = {
                 "returns.sync": returns,
+                "returns.sync_day": returns,
                 "returns.release": returns,
                 "reports.backfill": reports,
                 "catalog.sync": catalog,
