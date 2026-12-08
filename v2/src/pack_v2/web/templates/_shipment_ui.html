@@ -1,0 +1,9 @@
+{% macro products(items, large=false, matching=false, images=none) %}
+{% for item in items %}
+{% set image = item.image_url|default(none) or (images.get(item.id|default('')) if images else none) %}
+<div class="shipment-product product-name order-line-preview {{ 'shipment-product-large' if large }}">
+  {% if image and image.startswith('https://') %}<img src="{{ image }}" width="{{ 60 if large else 48 }}" height="{{ 80 if large else 64 }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="shipment-photo-placeholder" aria-hidden="true">—</span>{% endif %}
+  <div><b>{{ item.name }}</b><div class="muted small">{{ item.article or '—' }} · {{ item.quantity }} шт.{% if matching and item.match_state != 'matched' %} · {{ 'Проверьте сопоставление' if item.match_state == 'conflict' else 'Нет в каталоге' }}{% endif %}</div></div>
+</div>
+{% endfor %}
+{% endmacro %}

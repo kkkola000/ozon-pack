@@ -196,6 +196,11 @@ class StickerArchive:
                         "account_id": row.account_id,
                         "received_at": row.received_at or row.created_at,
                         "snapshot": snapshot,
+                        "state": info[row.shipment_id]["state"],
+                        "warehouse": snapshot.get("warehouse") or info[row.shipment_id]["warehouse"],
+                        "product_images": {
+                            item["id"]: item.get("image_url") for item in info[row.shipment_id]["items"]
+                        },
                         "has_pdf": row.status == "ready" and available[row.id],
                         "mark_count": count,
                         "bound_count": bound,

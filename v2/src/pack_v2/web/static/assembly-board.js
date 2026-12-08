@@ -7,6 +7,13 @@
   const message = root.querySelector('[data-refresh-message]');
   let loading = false, posting = false, tracked = new Set(), pendingReload = false, submissionErrors = [], lastRows = null;
   let pollTimer = null, successTimer = null, successUntil = 0, generation = 0;
+  const dates = new Intl.DateTimeFormat('ru-RU', {timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const deadline = value => {
+    if (!value) return '—';
+    const date = new Date(value); if (Number.isNaN(date.getTime())) return '—';
+    const parts = Object.fromEntries(dates.formatToParts(date).map(p => [p.type,p.value]));
+    return `${parts.day}.${parts.month}.${parts.year} ${parts.hour}:${parts.minute}`;
+  };
   const element = (tag, text, cls) => {
     const node = document.createElement(tag);
     if (text !== undefined) node.textContent = text;
@@ -49,26 +56,22 @@
         const row = element('tr'); row.dataset.openShipment = shipment.id; row.tabIndex = 0;
         row.setAttribute('role', 'button'); row.setAttribute('aria-label', 'Открыть отправление ' + shipment.posting_number);
         if (shipment.busy && !shipment.mine) row.setAttribute('aria-disabled', 'true');
-        const photoCell = element('td'), photos = element('div', undefined, 'assembly-photos');
-        for (const item of shipment.items.slice(0, 3)) {
-          if (item.image_url?.startsWith('https://')) {
-            const image = element('img'); image.src = item.image_url; image.width = 60; image.height = 80;
-            image.alt = ''; image.loading = 'lazy'; image.referrerPolicy = 'no-referrer'; photos.append(image);
-          } else photos.append(element('span', '—', 'assembly-photo-placeholder'));
-        }
-        photoCell.append(photos); row.append(photoCell);
-        const products = element('td');
-        for (const item of shipment.items) {
-          const product = element('div', undefined, 'assembly-queue-product');
-          product.append(element('b', item.name), element('div', `${item.article || '—'} · ${item.quantity} шт.`, 'muted small'));
-          products.append(product);
-        }
-        row.append(products);
-        const number = element('td', shipment.posting_number, 'shipment-number');
+        const number = element('td'); number.append(element('b', shipment.posting_number, 'shipment-number'));
+        if (shipment.secondary_number) { const extra=element('div',shipment.secondary_number,'muted small code-value');extra.dataset.shipmentSecondary='';number.append(extra); }
+        const due=element('div',`Отгрузить до ${deadline(shipment.deadline)}${shipment.deadline ? ' МСК' : ''}`,'muted small');due.dataset.shipmentDeadline='';number.append(due);
         if (shipment.busy) number.append(element('div', shipment.mine ? 'Идёт ваша сборка' : 'Собирает другой сотрудник', 'muted small'));
         row.append(number);
-        const account = element('td', `${({ozon: 'Ozon', yandex: 'Яндекс Маркет', avito: 'Авито'})[shipment.marketplace] || shipment.marketplace} · ${shipment.account_title}`);
-        account.append(element('div', shipment.warehouse || '—', 'muted small')); row.append(account);
+        const products = element('td');
+        for (const item of shipment.items) {
+          const product = element('div', undefined, 'shipment-product product-name order-line-preview shipment-product-large');
+          if (item.image_url?.startsWith('https://')) {
+            const image=element('img');image.src=item.image_url;image.width=60;image.height=80;image.alt='';image.loading='lazy';image.referrerPolicy='no-referrer';product.append(image);
+          } else product.append(element('span','—','shipment-photo-placeholder'));
+          const text=element('div');text.append(element('b', item.name),element('div',`${item.article || '—'} · ${item.quantity} шт.`,'muted small'));product.append(text);products.append(product);
+        }
+        row.append(products);
+        const account = element('td');account.append(element('b',shipment.account_title));
+        account.append(element('div',`${({ozon:'Ozon',yandex:'Яндекс Маркет',avito:'Авито'})[shipment.marketplace] || shipment.marketplace} · ${shipment.warehouse || '—'}`,'muted small')); row.append(account);
         const statusCell = element('td'), waiting = shipment.state === 'awaiting_assembly';
         const badge = element('span', waiting ? 'Ожидает сборки' : 'Ожидает отгрузки', 'badge ' + (waiting ? 'warn' : 'ok'));
         badge.title = [shipment.source_status, shipment.source_substatus].filter(Boolean).join(' / ');
@@ -81,7 +84,7 @@
       }
       if (!board.queue.length) {
         const row = element('tr'), cell = element('td', 'Заказов к сборке нет. Нажмите «Обновить заказы».', 'muted');
-        cell.colSpan = 6; row.append(cell); fragment.append(row);
+        cell.colSpan = 5; row.append(cell); fragment.append(row);
       }
       root.querySelector('[data-queue-rows]').replaceChildren(fragment);
       lastRows = signature;

@@ -64,6 +64,7 @@ class Assembly:
             return None
         label = self.connections.account_label(tx, row.account_id)
         manifest = self.orders.packing_manifest(tx, row.shipment_id)
+        images = {item.item_id: item.image_url for item in manifest.items}
         lines = list(tx.scalars(select(AssemblyLine).where(AssemblyLine.session_id == row.id)))
         return {
             "session_id": row.id,
@@ -77,7 +78,13 @@ class Assembly:
             "marketplace": label.marketplace,
             "warehouse": manifest.warehouse_name,
             "items": [
-                {"name": line.name, "article": line.article, "quantity": line.quantity} for line in lines
+                {
+                    "name": line.name,
+                    "article": line.article,
+                    "quantity": line.quantity,
+                    "image_url": images.get(line.item_id),
+                }
+                for line in lines
             ],
         }
 

@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pack_v2.integrations.contracts import market_title
 from pack_v2.web.deps import check_csrf, current
-from pack_v2.web.query import msk
+from pack_v2.web.query import SHIPMENT_STATES, msk
 from pack_v2.web.views import render
 
 
@@ -69,6 +69,7 @@ def build_router():
             account_markets={a.id: market_title(a.marketplace) for a in accounts},
             next_url=next_url,
             msk=msk,
+            states=SHIPMENT_STATES,
         )
 
     @router.post("/reports/stickers/search")

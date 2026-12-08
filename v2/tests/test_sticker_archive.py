@@ -514,3 +514,24 @@ def test_archive_worker_removes_expired_searches_and_is_scheduled_once(
     with db.transaction() as tx:
         assert tx.scalar(select(func.count()).select_from(StickerSearch)) == 0
         assert tx.scalar(select(func.count()).select_from(Job).where(Job.kind == "documents.cleanup")) == 1
+
+
+def test_archive_display_metadata_does_not_rewrite_saved_label(archive, ready_pipeline, owner, db, client):
+    view = saved_label(ready_pipeline, owner, db)
+    with db.transaction() as tx:
+        label = tx.scalar(select(ShipmentLabel).where(ShipmentLabel.shipment_id == UUID(view["shipment_id"])))
+        old_snapshot, old_generation, old_pdf = (
+            deepcopy(label.archive_snapshot),
+            label.generation,
+            label.encrypted_pdf,
+        )
+        shipment = tx.get(Shipment, label.shipment_id)
+        shipment.state = "delivered"
+    entry = archive.listing(saved(client))["items"][0]
+    assert entry["state"] == "delivered"
+    assert entry["warehouse"] == "Тестовый склад"
+    assert any(entry["product_images"].values())
+    with db.transaction() as tx:
+        label = tx.get(ShipmentLabel, UUID(entry["id"]))
+        assert label.archive_snapshot == old_snapshot
+        assert label.generation == old_generation and label.encrypted_pdf == old_pdf

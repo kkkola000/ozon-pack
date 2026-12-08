@@ -97,7 +97,7 @@ def target(tx, shipment_id):
     )
 
 
-def archive_info(tx, shipment_ids):
+def archive_info(tx, shipment_ids, catalog=None):
     from .models import OrderLine, OrderRef, OrderUnit, ShipmentUnit
 
     ids = list(shipment_ids)
@@ -111,10 +111,19 @@ def archive_info(tx, shipment_ids):
     ):
         orders.setdefault(row.order_id, {})[row.kind] = row.value
     items, item_index = {}, {}
-    for row in tx.scalars(
+    lines = tx.scalars(
         select(ShipmentItem).where(ShipmentItem.shipment_id.in_(ids)).order_by(ShipmentItem.source_line_id)
-    ):
-        value = {"id": str(row.id), "name": row.name, "article": row.article, "quantity": row.quantity}
+    ).all()
+    cards = catalog.cards(tx, None, {line.offer_id for line in lines if line.offer_id}) if catalog else {}
+    for row in lines:
+        card = cards.get(row.offer_id)
+        value = {
+            "id": str(row.id),
+            "name": row.name,
+            "article": row.article,
+            "quantity": row.quantity,
+            "image_url": card.image_url if card else None,
+        }
         item_index[(row.shipment_id, "packing:" + row.source_line_id)] = value
         if row.source_present:
             items.setdefault(row.shipment_id, []).append(value)
@@ -138,6 +147,8 @@ def archive_info(tx, shipment_ids):
         result[sid] = {
             "posting_number": number,
             "order_number": order,
+            "warehouse": shipment.warehouse_name,
+            "state": "review" if shipment.needs_review else shipment.state,
             "references": references,
             "items": lines,
             "units": units.get(sid, {}),

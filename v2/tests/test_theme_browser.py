@@ -104,6 +104,16 @@ def test_all_sections_fit_and_icons_stay_centered(theme_page, width):
     for name, route in routes:
         response = page.goto("http://testserver" + route)
         assert response.status == 200, (route, response.status)
+        if name in ("assembly", "orders", "returns", "reports", "stickers"):
+            headings = [
+                text.strip()
+                for text in page.locator("table").first.locator("thead th").all_text_contents()
+                if text.strip()
+            ]
+            assert headings[0].startswith("Номер отправления"), (route, headings)
+            assert headings[1] == "Фото / Товары", (route, headings)
+            assert headings[2].startswith("Кабинет /"), (route, headings)
+            assert headings[3] == "Статус площадки", (route, headings)
         if name == "printing":
             expect(
                 page.locator("[data-printer-rows] > tr").get_by_label("Принтер", exact=True)

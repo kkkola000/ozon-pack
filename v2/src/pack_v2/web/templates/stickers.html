@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from '_shipment_ui.html' import products %}
 {% block content %}
 <div class="section-heading"><h1>Стикеры</h1></div>
 <section class="panel" data-sticker-archive>
@@ -13,14 +14,16 @@
 </form>
 <button class="btn small" type="button" data-stickers-zip>Скачать выбранные ZIP</button>
 <p class="notice error" data-stickers-notice hidden role="status"></p>
-<div class="table-scroll"><table class="stickers-table"><thead><tr><th>Дата</th><th>Отправление / товары</th><th>Кабинет</th><th>Стикер</th><th>Честный знак</th></tr></thead><tbody data-stickers-rows>
+<div class="table-scroll"><table class="stickers-table"><thead><tr><th>Номер отправления</th><th>Фото / Товары</th><th>Кабинет / Склад</th><th>Статус площадки</th><th>Дата</th><th>Стикер</th><th>Честный знак</th></tr></thead><tbody data-stickers-rows>
 {% for entry in result['items'] %}<tr data-sticker-row="{{ entry.id }}" data-sticker-generation="{{ entry.generation }}">
-<td class="stickers-timestamp">{% if entry.has_pdf %}<input type="checkbox" data-sticker-select="{{ entry.id }}" data-generation="{{ entry.generation }}" aria-label="Выбрать стикер">{% endif %}{{ msk(entry.received_at) }}</td>
-<td><b class="shipment-number">{{ entry.snapshot.posting_number or '—' }}</b><div class="muted small">Заказ {{ entry.snapshot.order_number or '—' }}</div>{% for kind,value in entry.snapshot.references if kind == 'label_barcode' and value.lower().startswith('ii') %}<div class="small code-value">{{ value }}</div>{% endfor %}{% for item in entry.snapshot['items'] %}<div class="small stickers-product">{{ item.name }} · {{ item.quantity }} шт.<span class="muted"> {{ item.article or '' }}</span></div>{% endfor %}</td>
-<td>{{ account_names.get(entry.account_id,'—') }}<div class="muted small">{{ account_markets.get(entry.account_id, '—') }}</div></td>
+<td>{% if entry.has_pdf %}<input type="checkbox" data-sticker-select="{{ entry.id }}" data-generation="{{ entry.generation }}" aria-label="Выбрать стикер">{% endif %}<b class="shipment-number">{{ entry.snapshot.posting_number or '—' }}</b><div class="muted small">Заказ {{ entry.snapshot.order_number or '—' }}</div>{% for kind,value in entry.snapshot.references if kind == 'label_barcode' and value.lower().startswith('ii') %}<div class="small code-value">{{ value }}</div>{% endfor %}</td>
+<td>{{ products(entry.snapshot['items'], images=entry.product_images) }}</td>
+<td><b>{{ account_names.get(entry.account_id,'—') }}</b><div class="muted small">{{ account_markets.get(entry.account_id, '—') }} · {{ entry.warehouse or '—' }}</div></td>
+<td><span class="badge {{ states.get(entry.state,states['unknown'])[1] }}" title="По последней синхронизации">{{ states.get(entry.state,states['unknown'])[0] }}</span></td>
+<td class="stickers-timestamp">{{ msk(entry.received_at) }}</td>
 <td>{% if entry.has_pdf %}<div class="stickers-actions"><button class="btn small" type="button" data-sticker-print="{{ entry.id }}">Печать</button><a class="btn small" href="/api/v2/stickers/{{ entry.id }}/pdf?generation={{ entry.generation }}" target="_blank" rel="noopener">Открыть PDF</a><a class="btn small" href="/api/v2/stickers/{{ entry.id }}/pdf?generation={{ entry.generation }}&amp;download=true">Скачать</a></div><div class="muted small">{{ 'Формат Авито' if account_markets.get(entry.account_id) == 'Авито' else (entry.native_format or 'Формат ярлыка') if account_markets.get(entry.account_id) == 'Яндекс Маркет' else '58×40 мм' if entry.size == 'small' else 'Большой стикер' }}</div>{% else %}<span class="muted small">Не сохранён</span> <button class="btn small" type="button" data-sticker-retry="{{ entry.id }}" data-generation="{{ entry.generation }}">Получить стикер</button>{% endif %}</td>
 <td>{% if entry.mark_count %}<button class="btn small" type="button" data-sticker-marking="{{ entry.id }}">Честный знак <span class="badge">{{ entry.mark_count }}</span></button><div class="muted small" data-marking-bound>{{ 'Есть привязанные коды' if entry.bound_count else 'Коды отвязаны' }}</div>{% else %}<span class="muted">—</span>{% endif %}</td>
-</tr>{% else %}<tr data-stickers-empty><td colspan="5" class="muted">Стикеры за выбранный период не найдены.</td></tr>{% endfor %}
+</tr>{% else %}<tr data-stickers-empty><td colspan="7" class="muted">Стикеры за выбранный период не найдены.</td></tr>{% endfor %}
 </tbody></table></div>
 <div class="catalog-pagination"><span class="muted small" data-stickers-count>Показано: {{ result['items']|length }}</span>{% if next_url %}<a class="btn" href="{{ next_url }}" data-stickers-more>Ещё</a>{% endif %}</div>
 </section>

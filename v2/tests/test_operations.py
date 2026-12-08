@@ -230,6 +230,7 @@ def test_only_completed_assemblies_enter_report_and_cutoff_is_frozen(operations,
     assert rows["total"] == 1 and len(rows["items"]) == 1
     assert rows["items"][0]["state"] == "awaiting_dispatch"
     assert sum(item["quantity"] for item in rows["items"][0]["items"]) == 3
+    assert any(item.get("image_url") for item in rows["items"][0]["items"])
     with db.transaction() as tx:
         session = tx.get(
             __import__("pack_v2.modules.assembly.models", fromlist=["AssemblySession"]).AssemblySession,

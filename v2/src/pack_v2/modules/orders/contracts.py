@@ -59,6 +59,20 @@ class ShipmentView:
     requirements_complete: bool
     items: tuple[ItemView, ...]
 
+    @property
+    def secondary_number(self):
+        """Prefer the scannable label alias; never show internal/layout identifiers."""
+        aliases = [
+            v
+            for k, v in self.references
+            if k in ("label_barcode", "tracking_number") and v != self.posting_number
+        ]
+        return (
+            next((v for v in aliases if v.lower().startswith("ii")), None)
+            or next(iter(aliases), None)
+            or (self.order_number if self.order_number != self.posting_number else None)
+        )
+
 
 @dataclass(frozen=True)
 class ShipmentPage:

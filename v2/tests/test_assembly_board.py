@@ -116,15 +116,16 @@ def test_page_and_sheet_follow_same_scope_and_escape_marketplace_text(assembly, 
     assert "Повторить проверку" not in response.text
     assert "assembly-scan-icon" not in response.text and "data-home-scanner-status" in response.text
     assert re.findall(r"<th>([^<]+)</th>", response.text) == [
-        "Фото",
-        "Товары",
-        "Отправление",
+        "Номер отправления",
+        "Фото / Товары",
         "Кабинет / Склад",
         "Статус площадки",
     ]
     assert 'aria-label="Перейти к сборке отправления 59511155-0034-1"' in response.text
     board = client.get("/api/v2/assembly/board").json()
     assert board["count"] == 1 and board["queue"][0]["items"]
+    assert board["queue"][0]["secondary_number"] == "ii50082908916"
+    assert "Отгрузить до 22.11.2026 12:00 МСК" in response.text
     sheet = client.get("/pack/orders-sheet")
     assert sheet.status_code == 200 and sheet.headers["cache-control"] == "no-store"
     assert "59511155-0034-1" in sheet.text
@@ -208,6 +209,8 @@ def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client)
         page.mouse.click(2, 500)
         expect(home).to_be_focused()
         expect(page.locator("[data-queue-count]")).to_have_text("1")
+        expect(page.locator("[data-shipment-secondary]")).to_have_text("ii50082908916")
+        expect(page.locator("[data-shipment-deadline]")).to_have_text("Отгрузить до 22.11.2026 12:00 МСК")
         expect(page.locator(".assembly-accounts [aria-current=page]")).to_contain_text("Все заказы")
         expect(page.get_by_role("heading", name="Сборка", exact=True)).to_have_count(0)
         refresh = page.locator("[data-orders-refresh]")
@@ -247,6 +250,8 @@ def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client)
                 "node => node.dispatchEvent(new Event('assembly-board-change'))"
             )
         expect(row).to_be_focused()
+        expect(page.locator("[data-queue-rows]>tr>td").nth(0)).to_contain_text("ii50082908916")
+        expect(page.locator("[data-queue-rows]>tr>td").nth(1).locator(".shipment-product")).to_have_count(2)
         page.screenshot(path="/tmp/ozon-pack-v2-assembly-board-desktop.png", full_page=True)
         page.get_by_role("button", name="Перейти к сборке отправления 59511155-0034-1", exact=True).click()
         expect(page.locator("[data-assembly-message]")).to_contain_text("Получаем актуальный состав")
@@ -308,3 +313,25 @@ def test_board_reads_the_requested_receipt_even_after_another_refresh(assembly, 
     assert [(r["id"], r["status"]) for r in response.json()["syncs"]] == [(first, "succeeded")]
     assert client.get("/api/v2/assembly/board", params={"run_id": "invalid"}).status_code == 422
     assert client.get("/api/v2/assembly/board", params=[("run_id", first)] * 101).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "references,order_number,expected",
+    [
+        (
+            (("label_barcode", "same"), ("tracking_number", "carrier"), ("label_barcode", "ii-second")),
+            "order",
+            "ii-second",
+        ),
+        ((("label_barcode", "MARKET-BOX"), ("layout_digest", "internal-layout")), "order", "MARKET-BOX"),
+        ((("tracking_number", "AVITO-TRACK"),), "order", "AVITO-TRACK"),
+        ((("posting_number", "same"), ("campaign_id", "private-campaign")), "order", "order"),
+        ((("label_barcode", "same"), ("layout_digest", "internal-layout")), "same", None),
+    ],
+)
+def test_secondary_number_uses_only_displayable_aliases(assembly, owner, references, order_number, expected):
+    from dataclasses import replace
+
+    row = assembly.orders.list_shipments(owner).items[0]
+    view = replace(row, posting_number="same", references=references, order_number=order_number)
+    assert view.secondary_number == expected

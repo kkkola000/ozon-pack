@@ -138,7 +138,14 @@ tbody td .btn { margin:2px 0; }
 .assembly-queue-heading h2 { margin:0; font-size:17px; }
 .assembly-queue { margin-top:0; }
 .assembly-queue-table { min-width:820px; }
-.assembly-queue-table td:first-child { width:94px; }
+.assembly-queue-table td:first-child { width:23%; min-width:195px; }
+.assembly-queue-table td:nth-child(2) { width:38%; }
+.shipment-product { min-width:0; align-items:center; }
+.shipment-product+.shipment-product { margin-top:14px; }
+.shipment-product>div { min-width:0; overflow-wrap:anywhere; }
+.shipment-photo-placeholder { width:48px; height:64px; aspect-ratio:3 / 4; flex:0 0 48px; display:grid; place-items:center; border:1px solid var(--line); border-radius:9px; background:var(--surface); color:var(--muted); }
+.shipment-product.shipment-product-large img, .shipment-product-large .shipment-photo-placeholder { width:60px; height:80px; flex-basis:60px; }
+.stickers-table { min-width:1200px; }
 .assembly-photos { max-width:135px; }
 .assembly-photos img, .assembly-photo-placeholder { width:60px; height:80px; aspect-ratio:3 / 4; border-radius:10px; object-fit:contain; background:var(--bg); border:1px solid var(--line); }
 .assembly-photo-placeholder { background:var(--surface); }

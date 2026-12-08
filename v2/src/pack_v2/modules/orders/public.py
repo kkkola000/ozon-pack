@@ -427,11 +427,10 @@ class Orders:
 
         return documents.target(tx, shipment_id)
 
-    @staticmethod
-    def archive_info(tx, shipment_ids):
+    def archive_info(self, tx, shipment_ids):
         from . import documents
 
-        return documents.archive_info(tx, shipment_ids)
+        return documents.archive_info(tx, shipment_ids, self.catalog)
 
     @staticmethod
     def archive_candidates(tx, after=None, limit=50):

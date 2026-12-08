@@ -73,6 +73,7 @@ def board(service, actor, account_id=None, *, run_ids=None):
                 {
                     "id": str(row.id),
                     "posting_number": row.posting_number,
+                    "secondary_number": row.secondary_number,
                     "account_id": str(row.account_id),
                     "account_title": label.title,
                     "marketplace": label.marketplace,

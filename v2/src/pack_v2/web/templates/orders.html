@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from '_shipment_ui.html' import products %}
 {% block content %}
 <section class="orders-page">
 <div class="section-heading orders-heading">
@@ -33,11 +34,11 @@
     <select data-operation-action aria-label="Действие с заказами"><option value="ready">Собрать на площадке</option><option value="labels">Получить стикеры</option><option value="dispatch">Авито: передать в доставку</option>{% if user.role in ('owner','admin') %}<option value="reset">Сбросить локальную сборку</option>{% endif %}</select>
     <button class="btn small" type="button" data-operation-run>Выполнить для выбранных</button><button class="btn small" type="button" data-operation-pdf>{{ icon('download') }} Скачать стикеры PDF</button><p class="notice" data-operation-notice role="status" hidden></p>
   </div>
-  <div class="table-scroll"><table class="orders-table"><thead><tr><th class="orders-selection"><input type="checkbox" data-operation-select-all aria-label="Выбрать все отправления на странице" {% if not result.items %}disabled{% endif %}></th><th>Отправление / заказ</th><th>Товары</th><th>Кабинет / склад</th><th>Статус площадки</th><th class="orders-open" aria-label="Открыть отправление"></th></tr></thead><tbody>
+  <div class="table-scroll"><table class="orders-table"><thead><tr><th class="orders-selection"><input type="checkbox" data-operation-select-all aria-label="Выбрать все отправления на странице" {% if not result.items %}disabled{% endif %}></th><th>Номер отправления</th><th>Фото / Товары</th><th>Кабинет / склад</th><th>Статус площадки</th><th class="orders-open" aria-label="Открыть отправление"></th></tr></thead><tbody>
 {% for shipment in result.items %}<tr data-shipment-id="{{ shipment.id }}">
   <td class="orders-selection"><input type="checkbox" data-operation-shipment="{{ shipment.id }}" aria-label="Выбрать отправление {{ shipment.posting_number }}"></td>
-  <td><a class="shipment-number" href="/orders/{{ shipment.id }}">{{ shipment.posting_number }}</a><div class="muted small">Заказ {{ shipment.order_number or '—' }}</div>{% for kind,value in shipment.references if kind == 'label_barcode' and value.startswith('ii') %}<div class="muted small code-value">{{ value }}</div>{% endfor %}<div class="muted small">Отгрузка до {{ msk(shipment.deadline) }}</div></td>
-  <td>{% for item in shipment.items %}<div class="order-line-preview product-name">{% if item.image_url and item.image_url.startswith('https://') %}<img src="{{ item.image_url }}" width="48" height="64" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="orders-photo-placeholder" aria-hidden="true">—</span>{% endif %}<div><b>{{ item.name }}</b><div class="muted small">{{ item.article or '—' }} · {{ item.quantity }} шт.{% if item.match_state != 'matched' %} · {{ 'Проверьте сопоставление' if item.match_state == 'conflict' else 'Нет в каталоге' }}{% endif %}</div></div></div>{% endfor %}</td>
+  <td><a class="shipment-number" href="/orders/{{ shipment.id }}">{{ shipment.posting_number }}</a><div class="muted small">Заказ {{ shipment.order_number or '—' }}</div>{% for kind,value in shipment.references if kind == 'label_barcode' and value.startswith('ii') %}<div class="muted small code-value">{{ value }}</div>{% endfor %}<div class="muted small">Отгрузить до {{ msk(shipment.deadline) }}{{ ' МСК' if shipment.deadline else '' }}</div></td>
+  <td>{{ products(shipment.items, matching=true) }}</td>
   <td><b>{{ account_names.get(shipment.account_id,'—') }}</b><div class="muted small">{{ account_markets.get(shipment.account_id, '—') }} · {{ shipment.warehouse_name or '—' }}</div></td>
   {% set status = 'review' if shipment.needs_review else shipment.state %}<td><span class="badge {{ states.get(status,states['unknown'])[1] }}">{{ states.get(status,states['unknown'])[0] }}</span>{% if shipment.transition_failed %}<div class="muted small">Готовность не подтверждена</div>{% endif %}</td>
   <td class="orders-open"><a class="btn icon-only" href="/orders/{{ shipment.id }}" aria-label="Открыть отправление {{ shipment.posting_number }}">{{ icon('arrow') }}</a></td>
