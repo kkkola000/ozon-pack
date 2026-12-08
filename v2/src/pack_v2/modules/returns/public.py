@@ -331,6 +331,51 @@ class Returns:
                 break
         return rows
 
+    def workspace_counts(self, actor):
+        accounts = self.accounts(actor)
+        with self.db.transaction() as tx:
+            pickup = dict(
+                tx.execute(
+                    select(ReturnRecord.account_id, func.count())
+                    .where(ReturnRecord.account_id.in_(accounts), ReturnRecord.state == "pickup")
+                    .group_by(ReturnRecord.account_id)
+                ).all()
+            )
+            acceptance = dict(
+                tx.execute(
+                    select(ReturnRecord.account_id, func.count())
+                    .outerjoin(ReturnAct, ReturnAct.id == ReturnRecord.act_id)
+                    .where(
+                        ReturnRecord.account_id.in_(accounts),
+                        or_(
+                            (ReturnRecord.act_id.is_(None)) & (ReturnRecord.state == "received"),
+                            ReturnAct.id.is_not(None)
+                            & ReturnAct.confirmed_at.is_(None)
+                            & ReturnAct.voided_at.is_(None),
+                        ),
+                    )
+                    .group_by(ReturnRecord.account_id)
+                ).all()
+            )
+        return {"pickup": pickup, "acceptance": acceptance}
+
+    def daily_preview(self, actor, day, account_id=None):
+        accounts = self.accounts(actor, account_id, active=True)
+        if day > datetime.now(ZoneInfo("Europe/Moscow")).date():
+            raise DomainError("Дата получения не может быть в будущем")
+        with self.db.transaction() as tx:
+            rows = tx.execute(
+                select(ReturnRecord.account_id, func.count())
+                .where(
+                    ReturnRecord.account_id.in_([account_id] if account_id else accounts),
+                    ReturnRecord.act_id.is_(None),
+                    ReturnRecord.state == "received",
+                    func.timezone("Europe/Moscow", ReturnRecord.received_at).cast(Date) == day,
+                )
+                .group_by(ReturnRecord.account_id)
+            ).all()
+        return {"count": sum(count for _, count in rows), "accounts": len(rows), "day": day.isoformat()}
+
     def trip_pdf(self, actor, account_id=None):
         return self.trip_pdf_rows(self.trip(actor, account_id))
 
@@ -442,18 +487,27 @@ class Returns:
             raise DomainError("Проверьте сканируемый стикер возврата")
         accounts = self.accounts(actor, account_id)
         with self.db.transaction() as tx:
+            targets = self.orders.return_scan_targets(tx, code, [account_id] if account_id else accounts)
+            linked = [
+                (ReturnRecord.account_id == aid)
+                & (
+                    (ReturnRecord.shipment_id == shipment_id)
+                    | (ReturnRecord.shipment_id.is_(None) & (ReturnRecord.order_id == order_id))
+                )
+                for aid, shipment_id, order_id in targets
+            ]
             rows = list(
                 tx.scalars(
                     select(ReturnRecord)
                     .where(
                         ReturnRecord.account_id.in_([account_id] if account_id else accounts),
-                        ReturnRecord.act_id.is_(None),
                         or_(
                             ReturnRecord.barcodes.contains([code]),
                             ReturnRecord.external_id == code,
                             ReturnRecord.posting_number == code,
                             ReturnRecord.external_order_id == code,
                             ReturnRecord.order_number == code,
+                            *linked,
                         ),
                     )
                     .limit(2)
@@ -464,6 +518,19 @@ class Returns:
                     "Возврат не найден либо найдено несколько возвратов. Выберите кабинет и выполните поиск"
                 )
             return self._record(rows[0], accounts)
+
+    def receipt(self, actor, act_id, return_id):
+        act = self.detail(actor, act_id)
+        lines = [line for line in act["lines"] if line["return_id"] == str(return_id)]
+        if not lines:
+            raise NotFound("Возврат не найден в акте")
+        accounts = self.accounts(actor)
+        with self.db.transaction() as tx:
+            row = tx.get(ReturnRecord, return_id)
+            if row is None or row.act_id != act_id or row.account_id not in accounts:
+                raise NotFound("Возврат не найден в акте")
+            record = self._record(row, accounts)
+        return {"act": act, "lines": lines, "record": record}
 
     @staticmethod
     def _record(row, accounts):
@@ -787,7 +854,18 @@ class Returns:
             return result
 
     def change(
-        self, actor, command_id, act_id, revision, *, action, line_id=None, decision="", note="", code=""
+        self,
+        actor,
+        command_id,
+        act_id,
+        revision,
+        *,
+        action,
+        line_id=None,
+        decision="",
+        note="",
+        code="",
+        return_id=None,
     ):
         self.accounts(actor)
         try:
@@ -821,6 +899,8 @@ class Returns:
                     select(ReturnActLine).where(ReturnActLine.act_id == act.id).order_by(ReturnActLine.id)
                 )
             )
+            if return_id is not None and not any(line.return_id == return_id for line in lines):
+                raise NotFound("Возврат не найден в акте")
             message = "Отметка сохранена"
             if action == "reopen":
                 act.confirmed_at, act.confirmed_by = None, None
@@ -841,7 +921,14 @@ class Returns:
                 act.confirmed_at, act.confirmed_by = datetime.now(UTC), actor.id
                 message = "Акт подтверждён"
             else:
-                line = next((line for line in lines if line.id == line_id), None)
+                line = next(
+                    (
+                        line
+                        for line in lines
+                        if line.id == line_id and (return_id is None or line.return_id == return_id)
+                    ),
+                    None,
+                )
                 if action == "scan":
                     barcode = code.rstrip("\r\n")
                     if not barcode or len(barcode) > 4096:
@@ -850,6 +937,7 @@ class Returns:
                         line
                         for line in lines
                         if line.scanned < line.quantity
+                        and (return_id is None or line.return_id == return_id)
                         and line.decision != "rejected"
                         and any(value == barcode for _, value in line.references)
                     ]
@@ -890,6 +978,7 @@ class Returns:
                 "decision": decision,
                 "note": note,
                 "code_hash": hashlib.sha256(code.encode()).hexdigest(),
+                **({"return_id": str(return_id)} if return_id is not None else {}),
             },
             apply,
         )

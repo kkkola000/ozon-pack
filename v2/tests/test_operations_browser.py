@@ -99,9 +99,12 @@ def test_bulk_ui_recovers_refusal_and_preserves_command_after_network_loss(page,
 def test_received_return_scan_confirmation_report_and_print(operations, owner, page):
     sync_returns(operations, owner)
     browser, _ = page
-    browser.goto("http://testserver/returns?state=received")
-    browser.locator("[data-return-select]").check()
-    browser.get_by_role("button", name="Создать акт по выбранным", exact=True).click()
+    browser.goto("http://testserver/returns?tab=acceptance")
+    browser.get_by_label("Дата получения", exact=True).fill("2026-11-28")
+    expect(browser.get_by_role("button", name="Составить акт", exact=True)).to_be_enabled()
+    browser.get_by_role("button", name="Составить акт", exact=True).click()
+    expect(browser.locator("[data-act-card]")).to_have_count(1)
+    browser.get_by_role("link", name="Открыть акт", exact=True).click()
     expect(browser.locator("[data-return-act]")).to_be_visible()
     scanner = browser.locator("#return-scan")
     scanner.fill("OZN634662543")
@@ -198,9 +201,12 @@ def test_folder_handle_persists_and_is_isolated_between_users(page, client, owne
 def test_return_scan_lost_ack_recovers_receipt_without_second_unit(operations, owner, page, client):
     sync_returns(operations, owner)
     browser, _ = page
-    browser.goto("http://testserver/returns?state=received")
-    browser.locator("[data-return-select]").check()
-    browser.get_by_role("button", name="Создать акт по выбранным", exact=True).click()
+    browser.goto("http://testserver/returns?tab=acceptance")
+    browser.get_by_label("Дата получения", exact=True).fill("2026-11-28")
+    expect(browser.get_by_role("button", name="Составить акт", exact=True)).to_be_enabled()
+    browser.get_by_role("button", name="Составить акт", exact=True).click()
+    expect(browser.locator("[data-act-card]")).to_have_count(1)
+    browser.get_by_role("link", name="Открыть акт", exact=True).click()
     expect(browser.locator("[data-return-act]")).to_be_visible()
     dropped = False
 

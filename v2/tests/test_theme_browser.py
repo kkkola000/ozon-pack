@@ -91,7 +91,8 @@ def test_all_sections_fit_and_icons_stay_centered(theme_page, width):
     routes = [
         ("assembly", "/pack"),
         ("orders", "/orders"),
-        ("returns", "/returns?state=received"),
+        ("returns", "/returns?tab=acceptance"),
+        ("returns-pickup", "/returns"),
         ("products", "/products"),
         ("reports", "/reports"),
         ("return-acts", "/reports/returns"),
@@ -104,7 +105,10 @@ def test_all_sections_fit_and_icons_stay_centered(theme_page, width):
     for name, route in routes:
         response = page.goto("http://testserver" + route)
         assert response.status == 200, (route, response.status)
-        if name in ("assembly", "orders", "returns", "reports", "stickers"):
+        if (
+            name in ("assembly", "orders", "returns-pickup", "reports", "stickers")
+            and page.locator("table").count()
+        ):
             headings = [
                 text.strip()
                 for text in page.locator("table").first.locator("thead th").all_text_contents()

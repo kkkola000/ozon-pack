@@ -1,0 +1,8 @@
+{% from '_shipment_ui.html' import products %}
+<div data-return-act data-id="{{ act.id }}" data-return-id="{{ record.id }}" data-revision="{{ act.revision }}" data-readonly="{{ 'true' if act.confirmed_at or act.voided_at else 'false' }}">
+  <div class="returns-receipt-heading"><p class="eyebrow">{{ record.account_title }} · Акт №{{ act.sequence }}</p><h2 class="shipment-number">{{ record.posting_number }}</h2><p class="muted small">Возврат {{ record.external_id }} · {{ record.reason or '' }}</p></div>
+  <div class="returns-receipt-products">{{ products(record['items'],large=true) }}</div>
+  {% if not act.confirmed_at and not act.voided_at %}<form data-return-scan class="return-scanner" autocomplete="off"><label class="sr-only" for="return-receipt-scan">Штрихкод товара</label><input id="return-receipt-scan" placeholder="Сканируйте штрихкод товара…" maxlength="4096"></form>{% else %}<p class="notice">{{ 'Акт аннулирован' if act.voided_at else 'Акт подтверждён' }}. Приёмка недоступна.</p>{% endif %}
+  <p class="notice" data-return-message hidden role="status"></p>
+  {% set receipt_mode = true %}{% set act_lines = lines %}{% set readonly = act.confirmed_at or act.voided_at %}{% include '_return_act_table.html' %}
+</div>

@@ -162,6 +162,22 @@ class Orders:
         return (next(iter(matches)), shipment) if len(matches) == 1 else (None, None)
 
     @staticmethod
+    def return_scan_targets(tx, code, account_ids):
+        """Exact shipment sticker aliases for return receipt; no marketplace request."""
+        from .models import Shipment, ShipmentRef
+
+        return tx.execute(
+            select(Shipment.account_id, Shipment.id, Shipment.order_id)
+            .join(ShipmentRef, ShipmentRef.shipment_id == Shipment.id)
+            .where(
+                Shipment.account_id.in_(account_ids),
+                ShipmentRef.value == code,
+                ShipmentRef.kind.in_(("posting_number", "label_barcode", "tracking_number")),
+            )
+            .distinct()
+        ).all()
+
+    @staticmethod
     def return_order_lock(tx, account_id, order_id):
         from pack_v2.shared.errors import NotFound
 

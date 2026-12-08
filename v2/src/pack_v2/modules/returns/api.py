@@ -8,6 +8,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from pack_v2.shared.errors import DomainError
 from pack_v2.web.deps import check_csrf, current
 from pack_v2.web.query import AccountFilter, SyncRequest, msk
 from pack_v2.web.views import render
@@ -34,6 +35,7 @@ class ActCommand(BaseModel):
     revision: int = Field(ge=0, strict=True)
     action: Literal["scan", "mark", "confirm", "reopen", "void"]
     line_id: UUID | None = None
+    return_id: UUID | None = None
     decision: Literal["", "accepted", "rejected"] = ""
     note: str = Field(default="", max_length=2000)
     code: str = Field(default="", max_length=4096)
@@ -76,18 +78,46 @@ def build_router():
         state: str = "pickup",
         q: Annotated[str, Query(max_length=256)] = "",
         page: Annotated[int, Query(ge=1, le=10000)] = 1,
+        tab: str | None = None,
     ):
         saved = actor(request)
         service = request.app.state.returns
+        selected_tab = tab or ("acceptance" if state in ("received", "all") else "pickup")
+        if selected_tab not in ("pickup", "acceptance") or state not in (
+            "pickup",
+            "received",
+            "all",
+            "transit",
+            "unknown",
+            "closed",
+        ):
+            raise DomainError("Проверьте вкладку возвратов")
+        accounts = list(service.accounts(saved.user).values())
+        counts = service.workspace_counts(saved.user)
+        result = service.listing(saved.user, account_id=account_id, state="pickup", query=q, page=page)
+        groups = [
+            {
+                "account": account,
+                "rows": [row for row in result["items"] if row["account_id"] == str(account.id)],
+            }
+            for account in accounts
+            if any(row["account_id"] == str(account.id) for row in result["items"])
+        ]
         return render(
             request,
             "returns.html",
             saved=saved,
             title="Возвраты",
             active_tab="returns",
-            result=service.listing(saved.user, account_id=account_id, state=state, query=q, page=page),
+            result=result,
+            groups=groups,
+            counts=counts,
+            selected_tab=selected_tab,
             acts=service.acts(saved.user, account_id=account_id),
-            accounts=list(service.accounts(saved.user).values()),
+            review=service.listing(saved.user, account_id=account_id, state="unknown")
+            if selected_tab == "acceptance"
+            else None,
+            accounts=accounts,
             selected_account=account_id,
             state=state,
             q=q,
@@ -95,8 +125,19 @@ def build_router():
             syncs=service.sync.sync_status(saved.user),
             page_url=lambda number: "/returns?" + urlencode(dict(request.query_params, page=number)),
             today=datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat(),
+            markets={"ozon": "Ozon", "yandex": "Яндекс Маркет", "avito": "Авито"},
             return_policy=service.settings(saved.user) if saved.user.can("settings") else None,
         )
+
+    @router.get("/api/v2/returns/daily-preview")
+    def daily_preview(request: Request, day: date, account_id: AccountFilter = None):
+        return request.app.state.returns.daily_preview(actor(request).user, day, account_id)
+
+    @router.get("/returns/acts/{act_id}/receive/{return_id}")
+    def receipt_page(request: Request, act_id: UUID, return_id: UUID):
+        saved = actor(request)
+        data = request.app.state.returns.receipt(saved.user, act_id, return_id)
+        return render(request, "return_receipt.html", saved=saved, msk=msk, **data)
 
     @router.get("/api/v2/returns")
     def records(
@@ -148,10 +189,13 @@ def build_router():
         return request.app.state.returns.receive(actor(request, True).user, record_id, payload.observed_at)
 
     @router.get("/api/v2/returns/sync")
-    def status(request: Request):
+    def status(request: Request, ids: Annotated[list[UUID] | None, Query(max_length=100)] = None):
         from dataclasses import asdict
 
-        return [asdict(row) for row in request.app.state.returns.sync.sync_status(actor(request).user)]
+        return [
+            asdict(row)
+            for row in request.app.state.returns.sync.sync_status(actor(request).user, run_ids=ids)
+        ]
 
     @router.get("/api/v2/returns/commands/{command_id}")
     def receipt(request: Request, command_id: UUID):
@@ -254,6 +298,7 @@ def build_router():
             decision=payload.decision,
             note=payload.note,
             code=payload.code,
+            return_id=payload.return_id,
         )
 
     @router.post("/api/v2/returns/acts/{act_id}/retry-release")
