@@ -146,10 +146,86 @@ def test_opening_resets_idle_poll_and_activates_without_five_second_wait(pipelin
         page.clock.run_for(600)
         expect(page.locator("[data-assembly-count]")).to_have_text("1 из 3")
         expect(page.locator("#assembly-code")).to_be_editable()
+        expect(page.locator("#assembly-code")).to_be_focused()
         assert reads and len(reads) < 8
         assert [path for path, _, _ in remote.instance_calls] == [
             "/v6/fbs/posting/product/exemplar/create-or-get"
         ]
+        assert not errors
+        browser.close()
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+@pytest.mark.parametrize("failure", ["mark_format", "denied"])
+@pytest.mark.parametrize("width", [1360, 390])
+def test_background_opening_error_restores_scan_focus_and_allows_keyboard_retry(
+    pipeline, owner, identity, client, failure, width
+):
+    assembly, _, remote, _ = pipeline
+    number = remote.postings[0]["posting_number"]
+    if failure == "denied":
+        remote.instance_mode = "denied"
+    else:
+        remote.contexts[number]["products"][0]["exemplars"][0]["marks"] = [
+            {"mark_type": "mandatory_mark", "mark": 123}
+        ]
+    client.app.state.assembly = assembly
+    client.app.state.connections = assembly.connections
+    login(client)
+    posted, errors = [], []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": width, "height": 960})
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        started = datetime(2026, 12, 8, 12, tzinfo=UTC)
+        page.clock.install(time=started)
+        page.clock.pause_at(started + timedelta(seconds=1))
+
+        def request(route):
+            req = route.request
+            if req.method == "POST" and "/api/v2/assembly/" in req.url:
+                posted.append(req.url.rsplit("/", 1)[-1])
+            response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
+            route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+
+        page.route("http://testserver/**", request)
+        page.route("https://**", lambda route: route.abort())
+        page.goto("http://testserver/pack")
+        page.keyboard.type(MUFT)
+        page.keyboard.press("Enter")
+        expect(page.locator("[data-assembly-modal]")).to_be_visible()
+        worker(assembly.db, identity, once=True, orders=assembly.orders, orders_minutes=0, assembly=assembly)
+        page.clock.run_for(600)
+        scanner = page.locator("#assembly-code")
+        message = page.locator("[data-assembly-message]")
+        expect(message).to_contain_text("код маркировки" if failure == "mark_format" else "403")
+        expect(scanner).to_be_editable()
+        expect(scanner).to_be_focused()
+        expect(page.locator("[data-assembly-count]")).to_have_text("0 из 3")
+        if width == 390 and failure == "mark_format":
+            page.screenshot(path="/tmp/pack-v2-blocked-scanner.png", full_page=True)
+
+        remote.instance_mode = "ok"
+        remote.contexts[number]["products"][0]["exemplars"][0]["marks"] = []
+        page.keyboard.type(MUFT)  # No locator.fill()/click() to hide a missing scanner focus.
+        page.keyboard.press("Enter")
+        expect(scanner).not_to_be_editable()
+        assert posted.count("retry") == 1
+        expect(page.locator("[data-assembly-count]")).to_have_text("0 из 3")
+        # A scheduled identity cleanup may precede the new point refresh.
+        for _ in range(2):
+            worker(
+                assembly.db, identity, once=True, orders=assembly.orders, orders_minutes=0, assembly=assembly
+            )
+        page.clock.run_for(600)
+        expect(scanner).to_be_editable()
+        expect(scanner).to_be_focused()
+        expect(page.locator("[data-assembly-count]")).to_have_text("1 из 3")
+        page.keyboard.type("unknown-product-code")
+        page.keyboard.press("Enter")
+        expect(message).to_have_class(re.compile("error"))
+        expect(scanner).to_be_focused()
+        expect(page.locator("[data-assembly-count]")).to_have_text("1 из 3")
         assert not errors
         browser.close()
 

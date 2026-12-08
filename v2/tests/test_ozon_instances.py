@@ -81,7 +81,17 @@ def test_wire_json_preserves_full_crypto_gs_quotes_and_no_double_escaping():
 
 
 @pytest.mark.parametrize(
-    "malformed", ["missing-quantity", "duplicate-id", "wrong-mark-type", "wrong-posting", "truthy-flag"]
+    "malformed",
+    [
+        "missing-quantity",
+        "duplicate-id",
+        "wrong-mark-type",
+        "wrong-posting",
+        "truthy-flag",
+        "non-string-mark",
+        "oversized-mark",
+        "unknown-empty-mark-type",
+    ],
 )
 def test_discovery_rejects_incomplete_or_ambiguous_provider_contract(malformed):
     unit = {"exemplar_id": 1, "marks": []}
@@ -102,6 +112,12 @@ def test_discovery_rejects_incomplete_or_ambiguous_provider_contract(malformed):
         unit["marks"] = [{"mark_type": "KIZ", "mark": mark()}]
     elif malformed == "wrong-posting":
         data["posting_number"] = "other"
+    elif malformed in ("non-string-mark", "oversized-mark"):
+        unit["marks"] = [
+            {"mark_type": "mandatory_mark", "mark": 123 if malformed == "non-string-mark" else "a" * 513}
+        ]
+    elif malformed == "unknown-empty-mark-type":
+        unit["marks"] = [{"mark_type": "KIZ", "mark": ""}]
     else:
         product["is_gtd_needed"] = "false"
 
@@ -133,3 +149,48 @@ def test_instance_client_cannot_call_shipping_or_an_arbitrary_host():
                 client._call(path, {})
             with pytest.raises(ValueError):
                 client._call(path, {}, write=True)
+
+
+def test_discovery_keeps_full_code_exactly_when_another_typed_slot_is_empty():
+    code = mark(serial='AbC!>QwERt"9x')
+
+    def reply(request):
+        if request.url.path == POSTING:
+            return httpx.Response(
+                200,
+                json={
+                    "result": {
+                        "posting_number": "p",
+                        "status": "awaiting_packaging",
+                        "products": [{"sku": 1, "quantity": 1}],
+                    }
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "posting_number": "p",
+                "products": [
+                    {
+                        "product_id": 1,
+                        "quantity": 1,
+                        "is_mandatory_mark_needed": True,
+                        "is_mandatory_mark_possible": True,
+                        "is_gtd_needed": False,
+                        "exemplars": [
+                            {
+                                "exemplar_id": 1,
+                                "marks": [
+                                    {"mark_type": "mandatory_mark", "mark": ""},
+                                    {"mark_type": "mandatory_mark", "mark": code},
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+
+    with OzonInstanceAdapter(SOURCE, CREDS, transport=httpx.MockTransport(reply)) as client:
+        fresh = client.discover("p")
+    assert fresh.products[0]["exemplars"][0]["marks"] == [{"mark_type": "mandatory_mark", "mark": code}]

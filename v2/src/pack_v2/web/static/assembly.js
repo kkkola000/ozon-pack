@@ -40,7 +40,7 @@
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
   };
   const input = () => session ? root.querySelector('#assembly-code') : root.querySelector('#assembly-home-code');
-  const stages = { opening: 'Проверяем отправление', scanning: 'Проверка товаров', blocked: 'Проверка приостановлена',
+  const stages = { opening: 'Проверяем отправление', scanning: 'Проверка товаров', blocked: 'Повторите скан для проверки…',
     verified: 'Товары проверены', preparing: 'Площадка обрабатывает сборку', ready: 'Готов к отгрузке', stale: 'Нужна повторная проверка', expired: 'Время истекло', cancelled: 'Отменено' };
   const make = (tag, cls, text) => {
     const node = document.createElement(tag);
@@ -311,10 +311,14 @@
     if (next && closedSessions.has(next.id)) return;
     if (session?.id !== next?.id) { drafts.clear(); omissionDrafts.clear(); queuedValues.clear(); }
     if (session?.id !== next?.id || next?.status !== 'scanning') { layoutDraft = null; draggingUnit = null; }
+    const scannerWasReadOnly = input()?.readOnly ?? true;
     const previous = session;
     session = next;
     if (previous?.id !== next?.id || previous?.status !== next?.status) root.dispatchEvent(new Event('assembly-board-change'));
     render();
+    // A background read can unblock the scanner without send() restoring focus.
+    // Preserve intentional focus in GTD, other fields and keyboard controls.
+    if (scannerWasReadOnly) focus(true);
     window.PackPrinting?.sync(session, printNotice);
     if (session?.status === 'scanning' && session.need > 0 && session.scanned === session.need && session.data?.can_verify && !session.readiness && !layoutDraft && !hasUnsavedGtd() && !queue.some(task => task.action === 'prepare')) {
       queue.push({ action: 'prepare' });

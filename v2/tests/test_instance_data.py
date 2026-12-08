@@ -129,6 +129,21 @@ def test_open_requires_real_discovery_before_scans_and_flags_are_separate(pipeli
         assert b"mandatory_mark" not in row.encrypted_snapshot
 
 
+@pytest.mark.parametrize("empty_mark", [{"mark": ""}, {"mark": None}, {}])
+def test_empty_provider_mark_slot_opens_assembly_but_cannot_satisfy_cis(pipeline, owner, db, empty_mark):
+    remote = pipeline[2]
+    number = remote.postings[0]["posting_number"]
+    product = next(p for p in remote.contexts[number]["products"] if p["product_id"] == 634662543)
+    product["exemplars"][0]["marks"] = [{"mark_type": "mandatory_mark", **empty_mark}]
+    view = open_window(pipeline, owner, code=MUFT)
+    assert view["status"] == "scanning" and view["scanned"] == 1
+    assert view["data"]["pending_unit_id"] and not view["data"]["can_verify"]
+    assert any(item["cis"] for item in view["data"]["items"].values())
+    with db.transaction() as tx:
+        assert tx.scalar(select(func.count()).select_from(MarkingAssignment)) == 0
+    assert not remote.saved
+
+
 def test_product_then_mark_binding_gtd_and_full_async_acceptance(pipeline, owner, db):
     assembly, data, remote, _ = pipeline
     view = input_data(pipeline, owner)
