@@ -151,7 +151,8 @@ def test_instance_client_cannot_call_shipping_or_an_arbitrary_host():
                 client._call(path, {}, write=True)
 
 
-def test_discovery_keeps_full_code_exactly_when_another_typed_slot_is_empty():
+@pytest.mark.parametrize("empty_slot", [False, True])
+def test_discovery_requires_all_mark_slots_valid_and_preserves_full_code(empty_slot):
     code = mark(serial='AbC!>QwERt"9x')
 
     def reply(request):
@@ -181,7 +182,7 @@ def test_discovery_keeps_full_code_exactly_when_another_typed_slot_is_empty():
                             {
                                 "exemplar_id": 1,
                                 "marks": [
-                                    {"mark_type": "mandatory_mark", "mark": ""},
+                                    *([{"mark_type": "mandatory_mark", "mark": ""}] if empty_slot else []),
                                     {"mark_type": "mandatory_mark", "mark": code},
                                 ],
                             }
@@ -192,5 +193,10 @@ def test_discovery_keeps_full_code_exactly_when_another_typed_slot_is_empty():
         )
 
     with OzonInstanceAdapter(SOURCE, CREDS, transport=httpx.MockTransport(reply)) as client:
+        if empty_slot:
+            with pytest.raises(ReadError) as error:
+                client.discover("p")
+            assert error.value.field == "mark"
+            return
         fresh = client.discover("p")
     assert fresh.products[0]["exemplars"][0]["marks"] == [{"mark_type": "mandatory_mark", "mark": code}]

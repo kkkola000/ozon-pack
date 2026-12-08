@@ -1,6 +1,7 @@
 """Real browser acquisition/download flows; no live marketplace calls."""
 
 import shutil
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -8,12 +9,16 @@ import pytest
 from conftest import login
 from instance_remote import GTD, mark
 from playwright.sync_api import expect, sync_playwright
+from test_assembly import call
 from test_documents import finish_labels, ready_open
 from test_documents import labels as labels
-from test_instance_data import KONVERT, finish_data
+from test_instance_data import KONVERT, MUFT, finish_data
 from test_instance_data import pipeline as pipeline
 from test_readiness import all_scans, run_ready
 from test_readiness import ready_pipeline as ready_pipeline
+
+from pack_v2.cli import worker
+from pack_v2.shared.errors import Conflict
 
 
 @pytest.fixture
@@ -37,6 +42,64 @@ def browser_page(client, ready_pipeline, labels):
         page.route("https://**", lambda route: route.abort())
         yield page
         browser.close()
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+def test_invalid_mark_blocks_cached_label_download_pdf_and_print_but_keeps_scanner_active(
+    ready_pipeline, labels, owner, identity, db, browser_page
+):
+    assembly, _, remote, _ = ready_pipeline
+    previous = finish_labels(ready_pipeline, owner, ready_open(ready_pipeline, owner, db))
+    assert previous["labels"][0]["status"] == "ready"
+    assert call(assembly, owner, previous, "cancel")["ok"]
+    number = previous["posting_number"]
+    product = next(p for p in remote.contexts[number]["products"] if p["product_id"] == 634662543)
+    product["exemplars"][0]["marks"] = [{"mark_type": "mandatory_mark", "mark": ""}]
+    with db.transaction() as tx:
+        assert assembly.documents.view(tx, [UUID(previous["shipment_id"])])[0]["status"] == "ready"
+
+    page, downloads, document_requests, print_requests = browser_page, [], [], []
+    page.on("download", lambda download: downloads.append(download))
+    page.on(
+        "request",
+        lambda request: (
+            document_requests.append(request.url) if "/api/v2/documents/labels/" in request.url else None
+        ),
+    )
+    page.on(
+        "request",
+        lambda request: (
+            print_requests.append(request.url) if "/api/v2/printing/assembly/" in request.url else None
+        ),
+    )
+    started = datetime(2026, 12, 8, 12, tzinfo=UTC)
+    page.clock.install(time=started)
+    page.clock.pause_at(started + timedelta(seconds=1))
+    page.goto("http://testserver/pack")
+    page.keyboard.type(MUFT)
+    page.keyboard.press("Enter")
+    expect(page.locator("[data-assembly-modal]")).to_be_visible()
+    worker(assembly.db, identity, once=True, orders=assembly.orders, orders_minutes=0, assembly=assembly)
+    page.clock.run_for(600)
+    expect(page.locator("[data-assembly-message]")).to_contain_text("код маркировки")
+    scanner = page.locator("#assembly-code")
+    expect(scanner).to_be_editable()
+    expect(scanner).to_be_focused()
+    expect(page.locator("[data-label-print-all]")).to_have_count(0)
+    expect(page.locator("[data-label-download-all]")).to_have_count(0)
+    expect(page.get_by_role("link", name="Открыть PDF", exact=True)).to_have_count(0)
+    current = assembly.current(owner)
+    assert current["status"] == "blocked" and current["labels"] == [] and current["scanned"] == 0
+    with db.transaction() as tx, pytest.raises(Conflict, match="Печать недоступна"):
+        assembly.printing_context(tx, owner, UUID(current["id"]))
+    with pytest.raises(Conflict, match="Печать недоступна"):
+        assembly.labels_zip(owner, UUID(current["id"]))
+    assert not downloads and not document_requests and not print_requests
+
+    page.keyboard.type(MUFT)
+    page.keyboard.press("Enter")
+    expect(scanner).not_to_be_editable()  # Only while the new requirements request is in progress.
+    assert assembly.current(owner)["revision"] > current["revision"]
 
 
 @pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")

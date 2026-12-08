@@ -130,15 +130,21 @@ def test_open_requires_real_discovery_before_scans_and_flags_are_separate(pipeli
 
 
 @pytest.mark.parametrize("empty_mark", [{"mark": ""}, {"mark": None}, {}])
-def test_empty_provider_mark_slot_opens_assembly_but_cannot_satisfy_cis(pipeline, owner, db, empty_mark):
-    remote = pipeline[2]
+def test_empty_provider_mark_slot_blocks_assembly(pipeline, owner, db, empty_mark):
+    assembly, _, remote, _ = pipeline
     number = remote.postings[0]["posting_number"]
     product = next(p for p in remote.contexts[number]["products"] if p["product_id"] == 634662543)
     product["exemplars"][0]["marks"] = [{"mark_type": "mandatory_mark", **empty_mark}]
-    view = open_window(pipeline, owner, code=MUFT)
-    assert view["status"] == "scanning" and view["scanned"] == 1
-    assert view["data"]["pending_unit_id"] and not view["data"]["can_verify"]
-    assert any(item["cis"] for item in view["data"]["items"].values())
+    opened = assembly.open(owner, uuid4(), code=MUFT)["session"]
+    job(pipeline)
+    waiting = call(assembly, owner, opened, "activate")
+    assert waiting["pending"]
+    job(pipeline)
+    result = call(assembly, owner, waiting["session"], "activate")
+    view = result["session"]
+    assert not result["ok"] and view["status"] == "blocked" and view["scanned"] == 0
+    assert "код маркировки" in view["message"]
+    assert not view["data"]["can_verify"] and not view["labels"]
     with db.transaction() as tx:
         assert tx.scalar(select(func.count()).select_from(MarkingAssignment)) == 0
     assert not remote.saved

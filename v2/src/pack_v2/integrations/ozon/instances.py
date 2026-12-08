@@ -200,13 +200,9 @@ class OzonInstanceAdapter:
                         raise ReadError("invalid_response", reason="field_format", field="marks")
                     if mark.get("mark_type") not in ("mandatory_mark", "imei", "jw_uin"):
                         raise ReadError("invalid_response", reason="unsupported_mark_type", field="mark_type")
-                    value = mark.get("mark")
-                    # An unfilled typed slot is not a saved/validated code. Keep the requirement flags.
-                    if value is None or value == "":
-                        continue
-                    if not isinstance(value, str) or not 1 <= len(value) <= 512:
+                    if not isinstance(mark.get("mark"), str) or not 1 <= len(mark["mark"]) <= 512:
                         raise ReadError("invalid_response", reason="field_format", field="mark")
-                    clean.append({"mark_type": mark["mark_type"], "mark": value})
+                    clean.append({"mark_type": mark["mark_type"], "mark": mark["mark"]})
                 if sum(m["mark_type"] == "mandatory_mark" for m in clean) > 1:
                     raise ReadError("invalid_response", reason="multiple_marks", field="marks")
                 unit["marks"] = clean

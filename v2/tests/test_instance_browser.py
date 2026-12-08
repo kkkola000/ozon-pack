@@ -156,7 +156,7 @@ def test_opening_resets_idle_poll_and_activates_without_five_second_wait(pipelin
 
 
 @pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
-@pytest.mark.parametrize("failure", ["mark_format", "denied"])
+@pytest.mark.parametrize("failure", ["empty_mark", "mark_format", "denied"])
 @pytest.mark.parametrize("width", [1360, 390])
 def test_background_opening_error_restores_scan_focus_and_allows_keyboard_retry(
     pipeline, owner, identity, client, failure, width
@@ -167,7 +167,7 @@ def test_background_opening_error_restores_scan_focus_and_allows_keyboard_retry(
         remote.instance_mode = "denied"
     else:
         remote.contexts[number]["products"][0]["exemplars"][0]["marks"] = [
-            {"mark_type": "mandatory_mark", "mark": 123}
+            {"mark_type": "mandatory_mark", "mark": "" if failure == "empty_mark" else 123}
         ]
     client.app.state.assembly = assembly
     client.app.state.connections = assembly.connections
@@ -198,7 +198,7 @@ def test_background_opening_error_restores_scan_focus_and_allows_keyboard_retry(
         page.clock.run_for(600)
         scanner = page.locator("#assembly-code")
         message = page.locator("[data-assembly-message]")
-        expect(message).to_contain_text("код маркировки" if failure == "mark_format" else "403")
+        expect(message).to_contain_text("403" if failure == "denied" else "код маркировки")
         expect(scanner).to_be_editable()
         expect(scanner).to_be_focused()
         expect(page.locator("[data-assembly-count]")).to_have_text("0 из 3")
