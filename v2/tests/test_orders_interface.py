@@ -159,6 +159,16 @@ def test_tabs_shared_picker_calendar_and_bulk_selection(order_page, workspace, w
     expect(page.locator('.orders-tabs [aria-current="page"]')).to_contain_text("Ожидает сборки")
     expect(page.locator("[data-order-operations]")).to_be_hidden()
     expect(page.locator("[data-operation-select-all]")).to_be_visible()
+    expect(page.locator(".orders-more")).to_have_count(0)
+    page.locator(".orders-sync-details>summary").click()
+    cards = [card.bounding_box() for card in page.locator(".sync-grid>.sync-card").all()]
+    assert len(cards) == 2
+    assert max(c["width"] for c in cards) - min(c["width"] for c in cards) < 1
+    assert max(c["height"] for c in cards) - min(c["height"] for c in cards) < 1
+    if width > 700:
+        assert max(c["y"] for c in cards) - min(c["y"] for c in cards) < 1
+    page.screenshot(path=f"/tmp/ozon-pack-v2-sync-aligned-{width}.png", full_page=True)
+    page.locator(".orders-sync-details>summary").click()
     page.locator('select[name="account_id"]').click()
     popup = page.locator("#pack-control-picker")
     expect(popup).to_be_visible()
@@ -188,10 +198,6 @@ def test_tabs_shared_picker_calendar_and_bulk_selection(order_page, workspace, w
     expect(page.locator("[data-operation-shipment]:checked")).to_have_count(2)
     expect(page.locator("[data-order-operations]")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    page.locator(".orders-more>summary").click()
-    expect(page.locator(".orders-more .menu-list")).to_be_visible()
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    page.keyboard.press("Escape")
     page.screenshot(path=f"/tmp/ozon-pack-v2-orders-tabs-{width}.png", full_page=True)
     page.locator(".orders-open a").first.click()
     expect(page.locator("h1.shipment-number")).to_be_visible()

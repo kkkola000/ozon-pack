@@ -4,10 +4,6 @@
 .orders-tabs { overflow:visible; gap:25px; flex-wrap:wrap; }
 .orders-tabs>.tab { gap:8px; }
 .orders-tab-count { min-width:22px; padding:2px 6px; border-radius:6px; background:#fff; color:#000; text-align:center; font-size:11px; }
-.orders-more { position:relative; }
-.orders-more>summary { gap:7px; cursor:pointer; list-style:none; }
-.orders-more>summary::-webkit-details-marker { display:none; }
-.orders-more .menu-list { left:auto; right:0; }
 .orders-filter-panel { margin-bottom:18px; }
 .orders-filters { align-items:flex-end; flex-wrap:wrap; }
 .orders-filters>label:first-of-type { width:180px; flex:0 0 180px; }
@@ -49,7 +45,6 @@
   .orders-period { width:100%; }
   .orders-period>div { width:100%; }
   .orders-period input[type=date] { flex:1; width:0; }
-  .orders-more .menu-list { position:fixed; top:auto; left:16px; right:16px; min-width:190px; }
   .orders-bulk { padding:16px; }
   .orders-bulk select { width:100%; max-width:none; }
 }
