@@ -1,5 +1,7 @@
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -14,7 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pack_v2 import __version__
 from pack_v2.infrastructure.config import Settings, load_settings
 from pack_v2.infrastructure.crypto import SecretBox
-from pack_v2.infrastructure.database import Database
+from pack_v2.infrastructure.database import Base, Database
 from pack_v2.integrations.api import build_router as connections_router
 from pack_v2.integrations.avito.access import AvitoAccessChecker
 from pack_v2.integrations.avito.documents import AvitoLabelAdapter
@@ -66,7 +68,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0029_return_day"
+SCHEMA_REVISION = "0030_return_act_lines"
 
 
 def create_app(
@@ -275,7 +277,28 @@ def create_app(
 
     @app.exception_handler(SQLAlchemyError)
     async def database_error(request: Request, exc: SQLAlchemyError):
-        return error(request, 503, "База новой панели недоступна или миграции не применены")
+        incident = uuid4().hex[:12]
+        original = getattr(exc, "orig", None)
+        state = getattr(original, "sqlstate", None)
+        constraint = getattr(getattr(original, "diag", None), "constraint_name", None)
+        known_constraints = {c.name for table in Base.metadata.tables.values() for c in table.constraints}
+        logging.getLogger("pack_v2.database").error(
+            "Database operation failed; id=%s method=%s route=%s sqlstate=%s constraint=%s",
+            incident,
+            request.method,
+            getattr(request.scope.get("route"), "path", "unknown"),
+            state or "unknown",
+            constraint if constraint in known_constraints else "unknown",
+        )
+        if state in ("42P01", "42703", "3F000"):
+            detail = "Структура базы v2 не соответствует версии панели. Выполните обновление панели"
+        elif state and state.startswith("23"):
+            return error(
+                request, 409, f"Не удалось сохранить изменения: конфликт данных. Код ошибки: {incident}"
+            )
+        else:
+            detail = "Не удалось выполнить операцию с базой v2. Повторите попытку"
+        return error(request, 503, f"{detail}. Код ошибки: {incident}")
 
     @app.get("/healthz")
     def health():

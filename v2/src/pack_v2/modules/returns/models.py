@@ -151,7 +151,7 @@ class ReturnActLine(Record, Base):
         ForeignKeyConstraint(
             ["account_id", "return_id"], ["pack_v2.return_records.account_id", "pack_v2.return_records.id"]
         ),
-        UniqueConstraint("return_id", "source_line_id"),
+        UniqueConstraint("act_id", "return_id", "source_line_id"),
         CheckConstraint("quantity > 0 AND scanned >= 0 AND scanned <= quantity", name="quantity"),
         CheckConstraint("decision IN ('','accepted','rejected')", name="decision"),
     )

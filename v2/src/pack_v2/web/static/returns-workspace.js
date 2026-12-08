@@ -29,9 +29,19 @@
     const input = dialog?.open ? dialog.querySelector('[data-return-scan] input') : sticker;
     if (input && !input.readOnly && document.visibilityState !== 'hidden') input.focus({preventScroll:true});
   }
+  const editable = 'input,select,textarea,button,a,summary,[contenteditable],.control-popup';
+  function restoreFocus() {
+    if (!document.activeElement?.closest(editable)) focus();
+  }
+  function focusAfterAction() {
+    const active=document.activeElement;
+    if(active?.closest('input,select,textarea,[contenteditable],.control-popup') && active!==sticker && active!==dialog?.querySelector('[data-return-scan] input'))return;
+    focus();
+  }
   document.addEventListener('pointerdown',event => {
-    if (!event.target.closest('input,select,textarea,button,a,summary,label,kbd,.control-popup')) setTimeout(focus,0);
+    if (!event.target.closest(editable+',label')) setTimeout(focus,0);
   });
+  document.addEventListener('focusout',() => setTimeout(restoreFocus,0));
   window.addEventListener('focus',() => {if(!document.activeElement?.matches('input,select,textarea'))focus();});
   function close() { clearTimeout(closeTimer);dialog?.close();focus(); }
   dialog?.addEventListener('close',() => { clearTimeout(closeTimer);focus(); });
@@ -112,14 +122,14 @@
     } catch (error) {
       if (error.status && error.status<500)persist(null);
       message(error.message,true);
-    } finally {creating=false;day.disabled=false;create.textContent=pending?'Проверить создание акта':'Составить акт';updatePreview();}
+    } finally {creating=false;day.disabled=false;create.textContent=pending?'Проверить создание акта':'Составить акт';updatePreview();focusAfterAction();}
   });
   if (create && pending) {create.textContent='Проверить создание акта';message('Создание предыдущего акта не подтверждено. Проверьте результат прежнего запроса перед новым актом.');}
   if (day) {updatePreview();focus();}
   root.addEventListener('click',async event => {
     const button=event.target.closest('[data-return-receive]');if(!button)return;button.disabled=true;
     try {await request('/'+button.dataset.returnReceive+'/receive',{observed_at:button.dataset.observed});location.reload();}
-    catch(error){message(error.message,true);button.disabled=false;}
+    catch(error){message(error.message,true);button.disabled=false;focusAfterAction();}
   });
   root.querySelector('[data-returns-sync]').addEventListener('click',async event => {
     if(creating||!day.reportValidity())return;
@@ -143,6 +153,6 @@
         }
       }
       message('Обновление продолжается в фоне. Проверьте результат позже.');
-    }catch(error){message(error.message,true);}finally{syncing=false;day.disabled=false;button.disabled=false;window.PackUI.button(button,'Обновить возвраты','refresh');updatePreview();}
+    }catch(error){message(error.message,true);}finally{syncing=false;day.disabled=false;button.disabled=false;window.PackUI.button(button,'Обновить возвраты','refresh');updatePreview();focusAfterAction();}
   });
 })();

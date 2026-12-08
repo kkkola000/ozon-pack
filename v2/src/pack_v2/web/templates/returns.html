@@ -11,12 +11,12 @@
   </div>
   <nav class="tabs returns-tabs" aria-label="Разделы возвратов">
     {% for value,label in [('pickup','К выдаче'),('acceptance','Приемка возвратов')] %}
-    <a class="tab {{ 'active' if selected_tab == value }}" href="/returns?tab={{ value }}&day={{ selected_day }}{{ '&account_id=' ~ selected_account if selected_account else '' }}" {% if selected_tab == value %}aria-current="page"{% endif %}>{{ label }}<span class="returns-count" data-return-counter="{{ value }}">{{ counts[value].values()|sum }}</span></a>
+    <a class="tab {{ 'active' if selected_tab == value }}" href="/returns?tab={{ value }}&day={{ selected_day }}{{ '&account_id=' ~ selected_account if selected_account else '' }}" {% if selected_tab == value %}aria-current="page"{% endif %}><span class="returns-label">{{ label }}</span><span class="returns-count" data-return-counter="{{ value }}">{{ counts[value].values()|sum }}</span></a>
     {% endfor %}
   </nav>
   <nav class="returns-accounts" aria-label="Кабинеты возвратов">
-    <a class="btn {{ 'selected' if not selected_account }}" href="/returns?tab={{ selected_tab }}&day={{ selected_day }}" {% if not selected_account %}aria-current="true"{% endif %}>Все кабинеты <span class="returns-count" data-return-account-count="all">{{ counts[selected_tab].values()|sum }}</span></a>
-    {% for account in accounts %}<a class="btn {{ 'selected' if selected_account == account.id }}" href="/returns?tab={{ selected_tab }}&day={{ selected_day }}&account_id={{ account.id }}" {% if selected_account == account.id %}aria-current="true"{% endif %}>{{ markets.get(account.marketplace,account.marketplace) }} · {{ account.title }} <span class="returns-count" data-return-account-count="{{ account.id }}">{{ counts[selected_tab].get(account.id,0) }}</span></a>{% endfor %}
+    <a class="btn {{ 'selected' if not selected_account }}" href="/returns?tab={{ selected_tab }}&day={{ selected_day }}" {% if not selected_account %}aria-current="true"{% endif %}><span class="returns-label">Все кабинеты</span><span class="returns-count" data-return-account-count="all">{{ counts[selected_tab].values()|sum }}</span></a>
+    {% for account in accounts %}<a class="btn {{ 'selected' if selected_account == account.id }}" href="/returns?tab={{ selected_tab }}&day={{ selected_day }}&account_id={{ account.id }}" {% if selected_account == account.id %}aria-current="true"{% endif %}><span class="returns-label">{{ markets.get(account.marketplace,account.marketplace) }} · {{ account.title }}</span><span class="returns-count" data-return-account-count="{{ account.id }}">{{ counts[selected_tab].get(account.id,0) }}</span></a>{% endfor %}
   </nav>
   <p class="notice" data-returns-message hidden role="status"></p>
   {% if selected_tab == 'pickup' %}

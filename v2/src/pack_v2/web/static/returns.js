@@ -21,6 +21,17 @@
   let busy = false, paused = false, pending = null, queue = [];
   const key = `pack-v2:return:${document.body.dataset.downloadUser}:${root.dataset.id}${root.dataset.returnId ? ':' + root.dataset.returnId : ''}`;
   const scanner = root.querySelector('[data-return-scan] input');
+  function focusScanner() {
+    const active=document.activeElement;
+    if(active?.closest('input,select,textarea,[contenteditable],.control-popup') && active!==scanner)return;
+    if (scanner && root.getClientRects().length && document.visibilityState !== 'hidden') scanner.focus({preventScroll:true});
+  }
+  root.addEventListener('pointerdown',event => {
+    if (!event.target.closest('input,select,textarea,button,a,summary,label,[contenteditable],.control-popup')) setTimeout(focusScanner,0);
+  });
+  root.addEventListener('focusout',() => setTimeout(() => {
+    if (!document.activeElement?.closest('input,select,textarea,button,a,summary,[contenteditable],.control-popup')) focusScanner();
+  },0));
   const retry = document.createElement('button');retry.type='button';retry.className='btn small no-print';retry.textContent='Проверить сохранение';retry.hidden=true;
   root.querySelector('[data-return-message]').after(retry);
   const dirty = row => {
@@ -30,7 +41,7 @@
   function controls() {
     retry.hidden=!paused;
     root.querySelectorAll('[data-return-save], [data-return-choice], [data-return-confirm]').forEach(button => { button.disabled=busy || paused && !(pending?.needsNote && button.closest('[data-return-line]')?.dataset.returnLine===pending.line_id) || button.hasAttribute('data-return-confirm') && button.dataset.ready!=='true'; });
-    if (scanner) scanner.readOnly=paused && !pending?.needsCode;
+    if (scanner) scanner.readOnly=false;
   }
   function persist(request) {
     const stored={...request,needsCode:Object.hasOwn(request,'code'),needsNote:Object.hasOwn(request,'note')};
@@ -59,10 +70,13 @@
     try {
       const response=await fetch('/api/v2/returns/acts/'+root.dataset.id,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(request),signal:AbortSignal.timeout(20000)});
       const result=await response.json();
-      if (!response.ok) { clear();queue=[];message(typeof result.detail==='string' ? result.detail : 'Проверьте данные',true);return; }
+      if (!response.ok) {
+        if(response.status>=500)paused=true;else clear();
+        queue=[];message(typeof result.detail==='string' ? result.detail : 'Проверьте данные',true);return;
+      }
       clear();apply(result);
     } catch (_) { paused=true;message('Не удалось подтвердить сохранение. Проверьте результат перед повторной приёмкой.',true); }
-    finally { busy=false;controls();drain(); }
+    finally { busy=false;controls();drain();focusScanner(); }
   }
   function drain() {
     if (busy || paused || !queue.length) return;
@@ -74,6 +88,7 @@
     if (draft) { message('Сначала сохраните изменённые отметки и комментарии',true);return; }
     if (paused) {
       if (!pending) return;
+      if (Object.hasOwn(pending,'code') && payload.action==='scan' && pending.code===payload.code) {recover();return;}
       if (pending.needsCode && payload.action==='scan') {
         const request={...pending,code:payload.code};delete request.needsCode;delete request.needsNote;
         paused=false;transmit(request);return;
@@ -96,6 +111,7 @@
         } else message(pending.needsCode ? 'Повторите последний скан — он будет отправлен с прежним номером запроса.' : 'Последняя отметка не подтверждена. Восстановите её данные и повторите сохранение.',true);
       } else message('Не удалось проверить сохранение. Проверьте вход и доступ к приёмке.',true);
     } catch (_) { message('Связь недоступна. Сохранение пока не подтверждено.',true); }
+    finally {controls();focusScanner();}
   }
   root.querySelector('[data-return-scan]')?.addEventListener('submit',event => {
     event.preventDefault();const code=scanner.value;scanner.value='';if(code) command({action:'scan',code});
