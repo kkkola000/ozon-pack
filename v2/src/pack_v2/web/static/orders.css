@@ -28,7 +28,6 @@
 .orders-table .order-line-preview>div { min-width:0; }
 .orders-photo-placeholder { width:48px; height:64px; aspect-ratio:3/4; flex:0 0 48px; display:grid; place-items:center; border:1px solid var(--line); border-radius:9px; background:var(--surface); color:var(--muted); }
 .orders-bulk { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:16px 24px; border-bottom:1px solid var(--line); }
-.orders-bulk select { width:auto; max-width:280px; }
 .orders-bulk .notice { flex-basis:100%; margin:0; }
 @media(max-width:1100px) {
   .orders-heading-actions { flex-wrap:wrap; justify-content:flex-end; gap:8px; }
@@ -46,5 +45,4 @@
   .orders-period>div { width:100%; }
   .orders-period input[type=date] { flex:1; width:0; }
   .orders-bulk { padding:16px; }
-  .orders-bulk select { width:100%; max-width:none; }
 }

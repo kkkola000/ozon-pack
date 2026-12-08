@@ -86,53 +86,71 @@ class InstanceData:
         self.marking.release_cancelled(tx, manifest.account_id, shipment_id, snapshot.observed_at)
 
     def bulk_preflight(self, client, manifest):
-        """Read-only proof for native bulk readiness; never invent absent supplemental data."""
+        """Bulk readiness never substitutes for the supplemental-data assembly workflow."""
         fresh = client.discover(manifest.posting_number)
+        if fresh.source.account_id != manifest.account_id or fresh.posting_number != manifest.posting_number:
+            raise Conflict("Ответ площадки относится к другому отправлению или кабинету")
         req = policy.requirements(manifest, fresh)
-        if any(r["unknown"] or r["unsupported_missing"] for r in req.values()):
-            raise Conflict("Откройте сборку и заполните дополнительные данные заказа")
-        packet = {"posting_number": manifest.posting_number, "products": fresh.products}
-        if fresh.multi_box_qty is not None:
-            packet["multi_box_qty"] = fresh.multi_box_qty
-        unit_ids = {}
-        for product in fresh.products:
-            key = str(product["product_id"])
-            for unit in product["exemplars"]:
-                unit_ids[key, str(unit["exemplar_id"])] = key + ":" + str(unit["exemplar_id"])
-                if (
-                    req[key]["cis"]
-                    and not yandex_policy.mark_of(unit)
-                    or req[key]["gtd"]
-                    and not unit.get("gtd")
-                    and not (fresh.source.marketplace == "ozon" and unit.get("is_gtd_absent") is True)
-                    or any(
-                        not (
-                            next((m["mark"] for m in unit.get("marks", []) if m["mark_type"] == "imei"), None)
-                            if f == "imei"
-                            else unit.get(f)
-                        )
-                        for f in req[key].get("extra", ())
-                    )
-                ):
-                    raise Conflict(
-                        "Откройте сборку и заполните Честный знак, ГТД и другие обязательные данные"
-                    )
-        has_fields = any(r["cis"] or r["gtd"] or r.get("extra") for r in req.values())
-        if has_fields:
-            if fresh.source.marketplace == "yandex":
-                packet["boxes"] = fresh.posting["yandex"]["boxes"]
-                passed, errors, _ = yandex_policy.checked(
-                    fresh, packet, req, unit_ids, client.status(manifest.posting_number)
-                )
-            elif fresh.source.marketplace == "ozon":
-                passed, errors, _ = policy.checked_status(
-                    client.status(manifest.posting_number), packet, req, unit_ids
-                )
-            else:
-                raise Conflict("Дополнительные данные нужно передать в кабинете площадки")
-            if not passed or errors:
-                raise Conflict("Площадка не подтвердила обязательные данные. Откройте сборку")
+        if any(
+            r["cis"] or r["gtd"] or r["extra"] or r["unknown"] or r["unsupported_missing"]
+            for r in req.values()
+        ):
+            raise Conflict(
+                "Заказ требует дополнительных данных. Откройте сборку и укажите Честный знак, ГТД или другие данные"
+            )
         return fresh
+
+    @staticmethod
+    def bulk_boxes_match(fresh, plan):
+        return yandex_policy.layout_matches(fresh, plan)
+
+    @staticmethod
+    def bulk_plain(fresh):
+        """A native-only split cannot guess ownership of existing instance data."""
+        if any(
+            e.get("marks")
+            or e.get("gtd")
+            or e.get("rnpt")
+            or e.get("weight")
+            or e.get("native_short_cis")
+            or e.get("uin")
+            or e.get("countryCode")
+            for p in fresh.products
+            for e in p["exemplars"]
+        ):
+            raise Conflict("В заказе уже есть данные экземпляров. Разделите его через окно сборки")
+
+    def bulk_split_plan(self, tx, manifest, fresh):
+        """Freeze real order units without recording physical scans or inventing exemplars."""
+        if fresh.posting["status"] != "awaiting_packaging":
+            raise Conflict("Ozon уже изменил статус. Разделение доступно до сборки на площадке")
+        if not 2 <= sum(p["quantity"] for p in fresh.products) <= 100:
+            raise Conflict("Можно автоматически разделить от двух до ста единиц товара")
+        self.bulk_plain(fresh)
+        self.bulk_guard_plain(tx, manifest)
+        units = self.orders.packing_plan(tx, manifest)
+        if not 2 <= len(units) <= 100:
+            raise Conflict("Можно автоматически разделить от двух до ста единиц товара")
+        items = {i.item_id: policy.product_key(i) for i in manifest.items}
+        return {
+            "kind": "ozon",
+            "groups": [[str(u.unit_id)] for u in units],
+            "evidence": {
+                "baseline": {"requirements_only": True},
+                "requirements": policy.requirements(manifest, fresh),
+                "untracked_units": {
+                    str(u.unit_id): {"product_id": items[u.item_id], "value": {}} for u in units
+                },
+            },
+            "targets": [],
+        }
+
+    def bulk_guard_plain(self, tx, manifest):
+        details = list(tx.scalars(select(UnitDetail).where(UnitDetail.shipment_id == manifest.shipment_id)))
+        if self.marking.values(tx, manifest.shipment_id, [d.unit_id for d in details]) or any(
+            any(self._open(d.encrypted_values).values()) for d in details
+        ):
+            raise Conflict("В панели уже есть данные экземпляров. Продолжите в окне сборки")
 
     def _seal(self, value):
         return self.box.seal(json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode())

@@ -30,8 +30,7 @@
 <section class="panel orders-results">
   <div class="orders-bulk" data-order-operations hidden>
     <span class="muted small" data-operation-count></span>
-    <select data-operation-action aria-label="Действие с заказами"><option value="ready">Собрать на площадке</option><option value="labels">Получить стикеры</option><option value="dispatch">Авито: передать в доставку</option>{% if user.role in ('owner','admin') %}<option value="reset">Сбросить локальную сборку</option>{% endif %}</select>
-    <button class="btn small" type="button" data-operation-run>Выполнить для выбранных</button><button class="btn small" type="button" data-operation-pdf>{{ icon('download') }} Скачать стикеры PDF</button><p class="notice" data-operation-notice role="status" hidden></p>
+    <button class="btn primary small" type="button" data-operation-run>Собрать на площадке</button><button class="btn small" type="button" data-operation-pdf>{{ icon('download') }} Скачать стикеры PDF</button><p class="notice" data-operation-notice role="status" hidden></p>
   </div>
   <div class="table-scroll"><table class="orders-table"><thead><tr><th class="orders-selection"><input type="checkbox" data-operation-select-all aria-label="Выбрать все отправления на странице" {% if not result.items %}disabled{% endif %}></th><th>Номер отправления</th><th>Фото / Товары</th><th>Кабинет / склад</th><th>Статус площадки</th><th class="orders-open" aria-label="Открыть отправление"></th></tr></thead><tbody>
 {% for shipment in result.items %}<tr data-shipment-id="{{ shipment.id }}">

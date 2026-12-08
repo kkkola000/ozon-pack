@@ -114,7 +114,7 @@ class Assembly:
         return [self.completion_snapshot(tx, row) for row in rows if row.shipment_id in eligible][:limit]
 
     @staticmethod
-    def guard_return(tx, order_id):
+    def guard_return(tx, order_id, *, message=None):
         row = tx.scalar(
             select(AssemblySession.id)
             .where(
@@ -125,7 +125,9 @@ class Assembly:
             .limit(1)
         )
         if row:
-            raise Conflict("Заказ ещё собирается. Отвязка по акту будет повторена после завершения")
+            raise Conflict(
+                message or "Заказ ещё собирается. Отвязка по акту будет повторена после завершения"
+            )
 
     def board(self, actor, account_id=None, *, run_ids=None):
         from .board import board
@@ -168,6 +170,7 @@ class Assembly:
         self.readiness = readiness
         self.documents = documents
         self.on_complete = None
+        self.native_guard = None
 
     def _until(self):
         return datetime.now(UTC) + timedelta(seconds=self.lease_seconds)
@@ -591,6 +594,11 @@ class Assembly:
             source = self.connections.source_for_sync(tx, manifest.account_id)
             self.orders.packing_lock(tx, target)
             manifest = self.orders.packing_manifest(tx, target)
+            if self.native_guard:
+                try:
+                    self.native_guard(tx, manifest)
+                except Conflict as error:
+                    return None, _result(False, str(error), "native_pending")
             if self.readiness and self.readiness.blocks_other_shipment(tx, manifest):
                 return None, _result(
                     False,

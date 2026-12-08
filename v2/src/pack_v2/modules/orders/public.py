@@ -486,6 +486,20 @@ class Orders:
         return layout.confirm(tx, original, snapshots, mapping, self.catalog, source)
 
     @staticmethod
+    def packing_numbers(tx, shipment_ids):
+        from .models import ShipmentRef
+
+        return dict(
+            tx.execute(
+                select(ShipmentRef.shipment_id, ShipmentRef.value).where(
+                    ShipmentRef.shipment_id.in_(shipment_ids),
+                    ShipmentRef.kind == "posting_number",
+                    ShipmentRef.authoritative.is_(True),
+                )
+            ).all()
+        )
+
+    @staticmethod
     def packing_ids(tx, account_id, numbers):
         from .models import ShipmentRef
 

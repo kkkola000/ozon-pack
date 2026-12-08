@@ -21,20 +21,22 @@
   async function post(path,payload){const r=await fetch('/api/v2/order-operations'+path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});if(!r.ok){const d=await r.json();const error=new Error(typeof d.detail==='string'?d.detail:'Не удалось выполнить операцию');error.status=r.status;throw error;}return r;}
   async function execute(){
     if(busy)return;
-    if(!pending){const ids=chosen();if(!ids.length){notice('Выберите заказы',true);return;}pending={command_id:uuid(),action:root.querySelector('[data-operation-action]').value,shipment_ids:ids};}
+    if(!pending){const ids=chosen();if(!ids.length){notice('Выберите заказы',true);return;}pending={command_id:uuid(),action:'ready',shipment_ids:ids};}
     sessionStorage.setItem(key,JSON.stringify(pending));busy=true;run.disabled=true;
     try{
       if(!pending.ids){const d=await(await post('',pending)).json();pending.ids=d.operation_ids;sessionStorage.setItem(key,JSON.stringify(pending));}
       await post('/recheck',{ids:pending.ids});
       for(let i=0;i<40;i++){
         const rows=await(await post('/status',{ids:pending.ids})).json();const done=rows.filter(r=>r.status==='succeeded').length,errors=rows.filter(r=>['failed','stale','uncertain'].includes(r.status));
-        notice(`Готово: ${done} из ${rows.length}. `+errors.map(r=>r.message).join('. '),errors.length>0);
+        const details=rows.filter(r=>r.status!=='succeeded').map(r=>(r.posting_number?r.posting_number+': ':'')+r.message);
+        const packages=rows.filter(r=>r.status==='succeeded'&&r.package_count>1).map(r=>(r.posting_number?r.posting_number+': ':'')+'упаковок — '+r.package_count);
+        notice(`Готово: ${done} из ${rows.length}. `+[...details,...packages].join('. '),errors.length>0);
         if(rows.every(r=>['succeeded','failed','stale'].includes(r.status))){pending=null;sessionStorage.removeItem(key);return;}
-        if(errors.some(r=>r.status==='uncertain'))break;
+        if(errors.some(r=>r.status==='uncertain'))return;
         await new Promise(resolve=>setTimeout(resolve,1500));
       }
       notice('Проверка продолжается. Нажмите «Проверить результат» позже.');
-    }catch(e){if(!pending.ids&&[400,403,404,409,422].includes(e.status)){pending=null;sessionStorage.removeItem(key);notice(e.message,true);}else notice(e.message+'. Для проверки используйте ту же кнопку.',true);}finally{busy=false;run.disabled=false;run.textContent=pending?'Проверить результат':'Выполнить для выбранных';}
+    }catch(e){if(!pending.ids&&[400,403,404,409,422].includes(e.status)){pending=null;sessionStorage.removeItem(key);notice(e.message,true);}else notice(e.message+'. Для проверки используйте ту же кнопку.',true);}finally{busy=false;run.disabled=false;run.textContent=pending?'Проверить результат':'Собрать на площадке';}
   }
   run.addEventListener('click',execute);if(pending){run.textContent='Проверить результат';notice('Сохранена незавершённая операция. Проверьте результат.');}selection();
   root.querySelector('[data-operation-pdf]').addEventListener('click',async event=>{

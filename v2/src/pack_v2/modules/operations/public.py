@@ -16,6 +16,7 @@ from pack_v2.modules.identity.public import Identity
 from pack_v2.shared.errors import Conflict, DomainError, Forbidden, NotFound
 
 from .models import Operation, OperationCommand
+from .preparation import Preparation
 
 
 class Operations:
@@ -27,6 +28,31 @@ class Operations:
     def __init__(self, db, connections, orders, instances, assembly, documents):
         self.db, self.connections, self.orders = db, connections, orders
         self.instances, self.assembly, self.documents = instances, assembly, documents
+        self.assembly.native_guard = self.guard_assembly
+
+    def guard_assembly(self, tx, manifest):
+        """Keep physical scans out of an order with an unresolved native packaging write."""
+        ids = self.orders.return_order_lock(tx, manifest.account_id, manifest.order_id)
+        if tx.scalar(
+            select(Operation.id)
+            .where(
+                Operation.shipment_id.in_(ids),
+                Operation.action.in_(("ready", "dispatch")),
+                Operation.status.in_(("queued", "checking", "uncertain")),
+            )
+            .limit(1)
+        ):
+            raise Conflict("Заказ собирается на площадке. Дождитесь результата в разделе «Заказы»")
+
+    def guard_mutation(self, tx, row, manifest):
+        self.assembly.guard_return(
+            tx,
+            manifest.order_id,
+            message="Заказ открыт у сборщика. Завершите или отмените сборку перед операцией на площадке",
+        )
+        self.instances.guard_marking_release(tx, row.shipment_id)
+        if self.assembly.readiness:
+            self.assembly.readiness.guard_marking_release(tx, row.shipment_id)
 
     def request(self, actor, command_id, action, shipment_ids):
         actor.require("orders")
@@ -106,12 +132,17 @@ class Operations:
             )
             if len(rows) != len(set(ids)):
                 raise NotFound("Операция не найдена")
+            numbers = self.orders.packing_numbers(tx, [r.shipment_id for r in rows])
             return [
                 {
                     "id": str(r.id),
                     "shipment_id": str(r.shipment_id),
+                    "posting_number": numbers.get(r.shipment_id, ""),
                     "action": r.action,
                     "status": r.status,
+                    "package_count": len(r.preparation.get("targets") or r.preparation.get("boxes") or [])
+                    if r.status == "succeeded"
+                    else 0,
                     "message": r.error
                     or ("Готово" if r.status == "succeeded" else "Площадка обрабатывает запрос"),
                 }
@@ -158,7 +189,13 @@ class Operations:
         self.orders.packing_lock(tx, row.shipment_id)
         tx.refresh(row, with_for_update=True)
         manifest = self.orders.packing_ready_manifest(tx, row.shipment_id)
-        if manifest.basis != row.basis or manifest.assembly_revision != row.source_revision:
+        split_sent = row.started_at and row.preparation.get("kind") == "ozon"
+        layout_sent = row.preparation.get("kind") == "yandex" and row.preparation.get("write_started")
+        if not split_sent and (
+            manifest.basis != row.basis
+            or manifest.assembly_revision != row.source_revision
+            and not layout_sent
+        ):
             raise SourceChanged("Состав заказа изменился. Повторите сверку")
         return row, actor, source, manifest
 
@@ -188,10 +225,7 @@ class Operations:
             if row.status == "succeeded":
                 Queue.finish_in(tx, job)
                 return None
-            self.assembly.guard_return(tx, manifest.order_id)
-            self.instances.guard_marking_release(tx, row.shipment_id)
-            if self.assembly.readiness:
-                self.assembly.readiness.guard_marking_release(tx, row.shipment_id)
+            self.guard_mutation(tx, row, manifest)
             if row.action == "reset":
                 self.assembly.reset_local(tx, actor, row.shipment_id)
                 self._success(tx, job, row)
@@ -201,12 +235,15 @@ class Operations:
                 self._success(tx, job, row)
                 return None
             row.status = "checking"
-            return row.action, bool(row.started_at), source, manifest
+            return row.action, bool(row.started_at), source, manifest, dict(row.preparation)
 
         saved = self.write(job, begin)
         if saved is None:
             return
-        action, started, source, manifest = saved
+        action, started, source, manifest, preparation = saved
+        if started and preparation.get("kind") == "ozon":
+            Preparation(self).ozon(job, source, manifest, preparation)
+            return
         if action == "dispatch" and source.marketplace != "avito":
             raise Conflict("Передача в доставку из этого раздела доступна только для Авито")
         with self.connections.reader_for_sync(source) as reader:
@@ -232,6 +269,17 @@ class Operations:
             and not observed.transition_failed
         )
         if reached:
+            if preparation.get("kind") == "yandex":
+                # Native readiness alone does not prove that our box distribution was saved.
+                with self.connections.instance_client(source) as client:
+                    checked = self.instances.bulk_preflight(client, manifest)
+                native = checked.posting["yandex"]
+                if (
+                    native["campaign_id"] != preparation["campaign_id"]
+                    or native["data_digest"] != preparation["data_digest"]
+                    or not self.instances.bulk_boxes_match(checked, preparation)
+                ):
+                    raise SourceChanged("Яндекс Маркет не подтвердил сохранённое распределение грузомест")
 
             def accept(tx, row, actor, source, *_):
                 self.orders.packing_observe(tx, source, observed)
@@ -269,10 +317,27 @@ class Operations:
             raise Conflict("Статус заказа не допускает выбранное действие")
         with self.connections.instance_client(source) as client:
             fresh = self.instances.bulk_preflight(client, manifest)
+        count = sum(p["quantity"] for p in fresh.products)
+        if action == "ready" and count > 1:
+            if source.marketplace == "avito":
+                raise Conflict(
+                    "Авито не поддерживает разделение через API панели. Разделите заказ в кабинете площадки"
+                )
+            if source.marketplace == "ozon":
+
+                def split_plan(tx, row, actor, source, manifest):
+                    row.preparation = self.instances.bulk_split_plan(tx, manifest, fresh)
+                    return dict(row.preparation)
+
+                preparation = self.write(job, split_plan)
+            elif not Preparation(self).yandex(job, source, manifest, fresh, preparation):
+                return
         if source.marketplace == "ozon":
             payload = {
                 "posting_number": manifest.posting_number,
-                "packages": [
+                "packages": self.instances.split_products(preparation["evidence"], preparation["groups"])
+                if preparation.get("kind") == "ozon"
+                else [
                     {
                         "products": [
                             {"product_id": int(p["product_id"]), "quantity": p["quantity"]}
@@ -299,9 +364,10 @@ class Operations:
             if source.marketplace == "avito":
                 client.prepare_dispatch(payload) if action == "dispatch" else client.prepare(payload)
 
-            def intent(tx, row, *_):
+            def intent(tx, row, actor, source, manifest):
                 if row.started_at:
                     raise Conflict("Повторная отправка операции запрещена")
+                self.guard_mutation(tx, row, manifest)
                 row.started_at = datetime.now(UTC)
                 row.send_count += 1
                 tx.add(
@@ -315,7 +381,14 @@ class Operations:
 
             self.write(job, intent)
             try:
-                client.dispatch(payload) if action == "dispatch" else client.ship(payload)
+                if preparation.get("kind") == "ozon":
+                    targets = list(client.split(payload))
+                    preparation = {**preparation, "targets": targets}
+                    self.write(job, lambda tx, row, *_: setattr(row, "preparation", preparation))
+                elif action == "dispatch":
+                    client.dispatch(payload)
+                else:
+                    client.ship(payload)
             except ReadError as error:
                 if error.status is not None and 400 <= error.status < 500:
                     self.write(job, lambda tx, row, *_: setattr(row, "started_at", None))
@@ -346,11 +419,11 @@ class Operations:
                 row.error = message
                 row.status = (
                     "stale"
-                    if stale
+                    if stale and not (row.started_at or row.preparation.get("write_started"))
                     else "checking"
                     if state == "pending"
                     else "uncertain"
-                    if row.started_at and not definite
+                    if (row.started_at or row.preparation.get("write_started")) and not definite
                     else "failed"
                 )
         except LeaseLost:

@@ -6,12 +6,10 @@ import httpx
 import pytest
 from avito_remote import INTERNAL
 from sqlalchemy import select
-from test_assembly import call
 from test_avito import flow as flow
 from test_documents import labels as labels
 from test_instance_data import pipeline as pipeline
 from test_orders import execute
-from test_readiness import all_scans
 from test_readiness import ready_pipeline as ready_pipeline
 
 from pack_v2.infrastructure.jobs import Queue
@@ -74,12 +72,18 @@ def test_unknown_native_bulk_write_is_never_repeated(flow, owner, db):
 
 
 def test_ozon_bulk_retries_only_proven_ship_failed_and_stops_after_three(ready_pipeline, labels, owner, db):
-    assembly, data, remote, _ = ready_pipeline
-    view = all_scans(ready_pipeline, owner)
-    assert call(assembly, owner, view, "cancel")["ok"]
+    assembly, data, remote, account = ready_pipeline
+    raw = remote.postings[0]
+    raw["products"] = raw["products"][1:]
+    raw["products"][0]["quantity"] = 1
+    raw["requirements"] = {"products_requiring_gtd": [], "products_requiring_mandatory_mark": []}
+    raw["optional"] = {"products_with_possible_mandatory_mark": []}
+    remote.make_context(raw, cis=False, gtd=False)
+    execute(assembly.orders, owner, account, db)
+    shipment = assembly.orders.list_shipments(owner).items[0].id
     remote.ship_mode = "failed"
     s = Operations(db, assembly.connections, assembly.orders, data, assembly, assembly.documents)
-    requested = s.request(owner, uuid4(), "ready", [UUID(view["shipment_id"])])
+    requested = s.request(owner, uuid4(), "ready", [shipment])
     for _ in range(8):
         row = s.status(owner, [UUID(requested["operation_ids"][0])])[0]
         if row["status"] in ("failed", "succeeded", "stale"):

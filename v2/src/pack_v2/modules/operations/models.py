@@ -21,6 +21,7 @@ class Operation(Record, Base):
     job_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.jobs.id"), unique=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     send_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    preparation: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error: Mapped[str | None] = mapped_column(String(500))
     __table_args__ = (

@@ -100,7 +100,7 @@ def test_refresh_history_blocks_lossy_schema_downgrade(setup_orders, owner, db, 
     with pytest.raises(RuntimeError, match="Assembly refresh history exists"):
         command.downgrade(migration_config(settings), "0025_a4_printing")
     with db.transaction() as tx:
-        assert tx.scalar(text("SELECT version_num FROM pack_v2.alembic_version")) == "0026_assembly_refresh"
+        assert tx.scalar(text("SELECT version_num FROM pack_v2.alembic_version")) == "0027_bulk_preparation"
 
 
 def test_manual_refresh_does_not_bypass_background_retry_after(setup_orders, owner, db):

@@ -80,15 +80,18 @@ def test_bulk_ui_recovers_refusal_and_preserves_command_after_network_loss(page,
     browser.route("**/api/v2/order-operations**", intercept)
     browser.goto("http://testserver/orders")
     browser.locator("[data-operation-shipment]").first.check()
+    expect(browser.locator("[data-operation-action]")).to_have_count(0)
     run = browser.locator("[data-operation-run]")
+    expect(run).to_have_text("Собрать на площадке")
     run.click()
     expect(browser.locator("[data-operation-notice]")).to_have_text("Заказ уже обрабатывается")
-    expect(run).to_have_text("Выполнить для выбранных")
+    expect(run).to_have_text("Собрать на площадке")
     run.click()
     expect(run).to_have_text("Проверить результат")
     run.click()
     expect(browser.locator("[data-operation-notice]")).to_contain_text("Готово: 1 из 1")
-    expect(run).to_have_text("Выполнить для выбранных")
+    expect(run).to_have_text("Собрать на площадке")
+    assert all(packet["action"] == "ready" for packet in attempts)
     assert attempts[0]["command_id"] != attempts[1]["command_id"]
     assert attempts[1]["command_id"] == attempts[2]["command_id"]
 
@@ -113,6 +116,51 @@ def test_received_return_scan_confirmation_report_and_print(operations, owner, p
     expect(browser.get_by_role("link").filter(has_text="№1")).to_have_count(1)
     browser.get_by_role("link").filter(has_text="№1").click()
     expect(browser.locator("[data-return-save]")).to_have_count(0)
+
+
+def test_bulk_uncertain_result_keeps_reason_and_recovers_original_action(page):
+    browser, _ = page
+    command_id, operation_id = str(uuid4()), str(uuid4())
+    pending = {"command_id": command_id, "action": "labels", "shipment_ids": [str(uuid4())]}
+    browser.goto("http://testserver/orders")
+    browser.evaluate(
+        """pending => sessionStorage.setItem(
+      'pack-v2:order-operation:'+document.body.dataset.downloadUser, JSON.stringify(pending)
+    )""",
+        pending,
+    )
+    sent = []
+
+    def intercept(route):
+        path = route.request.url
+        if path.endswith("/status"):
+            route.fulfill(
+                json=[
+                    {
+                        "id": operation_id,
+                        "status": "uncertain",
+                        "posting_number": "123-456-1",
+                        "message": "Не подтверждены новые отправления Ozon",
+                    }
+                ]
+            )
+        elif path.endswith("/recheck"):
+            route.fulfill(json={"ok": True})
+        else:
+            sent.append(json.loads(route.request.post_data))
+            route.fulfill(json={"operation_ids": [operation_id]})
+
+    browser.route("**/api/v2/order-operations**", intercept)
+    browser.reload()
+    run = browser.locator("[data-operation-run]")
+    expect(run).to_have_text("Проверить результат")
+    run.click()
+    expect(browser.locator("[data-operation-notice]")).to_have_text(
+        "Готово: 0 из 1. 123-456-1: Не подтверждены новые отправления Ozon"
+    )
+    expect(run).to_be_enabled()
+    expect(run).to_have_text("Проверить результат")
+    assert sent == [pending]
     browser.set_viewport_size({"width": 390, "height": 844})
     assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth")
     browser.screenshot(path="/tmp/ozon-pack-v2-return-mobile.png", full_page=True)
