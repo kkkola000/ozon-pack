@@ -34,8 +34,11 @@
       const orientation = make('td'); orientation.append(select([['','Как в файле'],['portrait','Вертикальная'],['landscape','Горизонтальная']],row.orientation,value => { row.orientation = value; },'Ориентация'));
       const actions = make('td'), buttons = make('div','printing-actions');
       const test = make('button','btn small','Пробная печать'); test.type = 'button'; test.disabled = busy;
+      test.prepend(window.PackUI.icon('print'));
       test.addEventListener('click',async () => { if (busy) return; test.disabled = true; await api.test(row,report); test.disabled = false; }); buttons.append(test);
-      const calibration = make('details','printing-calibration'); calibration.append(make('summary','btn small','⚙ Подгонка'));
+      const calibration = make('details','printing-calibration'), calibrationButton = make('summary','btn small icon-only');
+      calibrationButton.setAttribute('aria-label','Подгонка'); calibrationButton.title = 'Подгонка';
+      calibrationButton.prepend(window.PackUI.icon('settings')); calibration.append(calibrationButton);
       const fields = make('div','printing-calibration-fields'); if (!isA4) fields.append(number(row,'gap','Зазор, мм',0,20)); fields.append(number(row,'x','Сдвиг X, мм',-30,30),number(row,'y','Сдвиг Y, мм',-30,30)); calibration.append(fields);
       if (row.kind.endsWith(':label')) {
         labelNumbers[row.kind] = (labelNumbers[row.kind] || 0) + 1;
@@ -43,10 +46,9 @@
       }
       actions.append(buttons,calibration); line.append(doc,paper,printer,orientation,actions); body.append(line);
       if (row.kind.endsWith(':label') && rows[index + 1]?.kind !== row.kind && labelNumbers[row.kind] < 4) {
-        const extra = make('tr'), cell = make('td'); cell.colSpan = 5;
-        const add = make('button','btn small','+ ещё размер'); add.type = 'button';
+        const add = make('button','btn small printing-add-size','+ ещё размер'); add.type = 'button';
         add.addEventListener('click',() => { const used = new Set(rows.filter(r => r.kind === row.kind).map(r => r.size)); const size = Object.keys(papers).find(s => !used.has(s)) || 'custom'; rows.splice(index + 1,0,{...row,size,width:(papers[size] || [60,40])[0],height:(papers[size] || [60,40])[1]}); render(); });
-        cell.append(add); extra.append(cell); body.append(extra);
+        doc.append(add);
       }
     });
   }
@@ -61,7 +63,7 @@
     const button = event.currentTarget; busy = true; button.disabled = true; button.textContent = 'Сохраняем…';
     try { setup = await api.json('/settings',{revision:setup.revision,product_barcodes:root.querySelector('[data-print-product]').checked,marking_duplicates:root.querySelector('[data-print-marking]').checked,profiles:rows,automatic_printing:root.querySelector('[data-print-auto]').checked,ozon_size:root.querySelector('[data-ozon-size]').value,yandex_format:root.querySelector('[data-yandex-format]').value}); rows = structuredClone(setup.profiles); report('Настройки сохранены'); }
     catch (error) { report(error.message || 'Не удалось сохранить настройки','error'); }
-    finally { busy = false; button.disabled = false; button.textContent = 'Сохранить'; render(); }
+    finally { busy = false; button.disabled = false; window.PackUI.button(button, 'Сохранить', 'check'); render(); }
   });
   render();
 })();

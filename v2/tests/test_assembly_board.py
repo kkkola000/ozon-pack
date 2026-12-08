@@ -126,7 +126,8 @@ def test_page_and_sheet_follow_same_scope_and_escape_marketplace_text(assembly, 
     assert board["count"] == 1 and board["queue"][0]["items"]
     sheet = client.get("/pack/orders-sheet")
     assert sheet.status_code == 200 and sheet.headers["cache-control"] == "no-store"
-    assert "59511155-0034-1" in sheet.text and "data-print-sheet>Печать</button>" in sheet.text
+    assert "59511155-0034-1" in sheet.text
+    assert re.search(r"data-print-sheet>.*?Печать</button>", sheet.text, re.S)
     assert 'data-a4-auto="true"' not in sheet.text and "data-a4-download=" in sheet.text
     assert "document-print.js" in sheet.text and "ANEX" in sheet.text
     assert "&lt;script&gt;" in sheet.text and "<script>window.bad" not in sheet.text

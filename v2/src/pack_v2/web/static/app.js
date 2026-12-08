@@ -1,3 +1,24 @@
+// One SVG box and one label layout for static and asynchronously updated controls.
+window.PackUI = Object.freeze({
+  icon(name) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'ui-icon'); svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', '#ui-' + name); svg.append(use); return svg;
+  },
+  button(button, label, name) {
+    button.replaceChildren();
+    if (name) button.append(window.PackUI.icon(name));
+    button.append(document.createTextNode(label));
+  }
+});
+document.querySelectorAll('button[aria-label="Закрыть"]').forEach(button => {
+  if (button.textContent.trim() === '×') {
+    button.replaceChildren(window.PackUI.icon('close')); button.classList.add('icon-only');
+  }
+});
+
 document.querySelectorAll('.dropdown').forEach((menu) => {
   let timer;
   let openedByHover = false;

@@ -1,19 +1,23 @@
 @page { size: A4 portrait; margin: 12mm; }
 * { box-sizing: border-box; }
-body { margin: 20px auto; max-width: 186mm; color: #001a34; background: #fff; font: 12px/1.4 Arial,sans-serif; }
+html { background: #f7f5f4; }
+body { margin: 24px auto; padding: 24px; max-width: 186mm; color: #000; background: #fff; font: 12px/1.5 Arial,sans-serif; }
 h1 { font-size: 20px; margin: 0 0 8px; }
-header p { color: #707f8d; margin: 0 0 16px; }
-.sheet-actions { display: flex; align-items: center; gap: 16px; margin-bottom: 24px; color: #707f8d; }
-button { border: 0; border-radius: 10px; padding: 12px 18px; background: #f2f3f5; color: #001a34; font: bold 14px Arial,sans-serif; cursor: pointer; }
+header p { color: rgba(0,0,0,.58); margin: 0 0 16px; }
+.sheet-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 24px; color: rgba(0,0,0,.58); }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 40px; border: 1px solid #d3d3d3; border-radius: 10px; padding: 10px 15px; background: #fff; color: #000; font: 600 13px/1.4 Arial,sans-serif; cursor: pointer; }
+button.primary { background: #000; border-color: #000; color: #fff; }
+.ui-symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
+.ui-icon { display: block; width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 table { border-collapse: collapse; width: 100%; table-layout: fixed; }
-th,td { padding: 10px 7px; border-bottom: 1px solid #d8dade; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
-th { background: #f2f3f5; font-weight: bold; }
+th,td { padding: 10px 7px; border-bottom: 1px solid #d3d3d3; text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
+th { background: #f7f5f4; font-weight: bold; }
 th:first-child { width: 22mm; }
 th:nth-child(3) { width: 45mm; }
 th:last-child { width: 18mm; }
-img { object-fit: contain; max-width: 100%; }
+img { object-fit: contain; max-width: 100%; aspect-ratio: 3 / 4; }
 .quantity { text-align: center; font-size: 16px; font-weight: bold; }
 .postings { margin-top: 5px; font-size: 10px; }
 thead { display: table-header-group; }
 tr { break-inside: avoid; }
-@media print { body { margin: 0; max-width: none; } .sheet-actions, [data-a4-status] { display: none; } }
+@media print { html, body { background: #fff; } body { margin: 0; padding: 0; max-width: none; } .sheet-actions, [data-a4-status], .ui-symbols { display: none; } }

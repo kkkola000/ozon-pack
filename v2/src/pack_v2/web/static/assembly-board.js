@@ -21,7 +21,8 @@
     const waiting = posting || tracked.size > 0;
     refresh.disabled = waiting;
     refresh.classList.toggle('is-pending', waiting);
-    refresh.textContent = waiting ? 'Обновляем заказы…' : successUntil > Date.now() ? 'Обновлено' : 'Обновить заказы';
+    const label = waiting ? 'Обновляем заказы…' : successUntil > Date.now() ? 'Обновлено' : 'Обновить заказы';
+    window.PackUI.button(refresh, label, waiting ? null : successUntil > Date.now() ? 'check' : 'refresh');
   }
   function finishRefresh(errors) {
     tracked.clear(); submissionErrors = [];
@@ -50,7 +51,7 @@
         const photoCell = element('td'), photos = element('div', undefined, 'assembly-photos');
         for (const item of shipment.items.slice(0, 3)) {
           if (item.image_url?.startsWith('https://')) {
-            const image = element('img'); image.src = item.image_url; image.width = image.height = 60;
+            const image = element('img'); image.src = item.image_url; image.width = 60; image.height = 80;
             image.alt = ''; image.loading = 'lazy'; image.referrerPolicy = 'no-referrer'; photos.append(image);
           } else photos.append(element('span', '—', 'assembly-photo-placeholder'));
         }
@@ -68,7 +69,7 @@
         const account = element('td', `${({ozon: 'Ozon', yandex: 'Яндекс Маркет', avito: 'Авито'})[shipment.marketplace] || shipment.marketplace} · ${shipment.account_title}`);
         account.append(element('div', shipment.warehouse || '—', 'muted small')); row.append(account);
         const statusCell = element('td'), waiting = shipment.state === 'awaiting_assembly';
-        const badge = element('span', waiting ? 'Ожидает сборки' : 'Ожидает отгрузки', 'badge ' + (waiting ? 'warn' : 'accent'));
+        const badge = element('span', waiting ? 'Ожидает сборки' : 'Ожидает отгрузки', 'badge ' + (waiting ? 'warn' : 'ok'));
         badge.title = [shipment.source_status, shipment.source_substatus].filter(Boolean).join(' / ');
         statusCell.append(badge); row.append(statusCell); fragment.append(row);
       }

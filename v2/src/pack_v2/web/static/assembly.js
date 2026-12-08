@@ -125,7 +125,7 @@
         }
         const info = make('div', 'product-name');
         if (item.image_url?.startsWith('https://')) {
-          const img = make('img'); img.src = item.image_url; img.width = img.height = 64; img.alt = ''; img.referrerPolicy = 'no-referrer'; info.append(img);
+          const img = make('img'); img.src = item.image_url; img.width = 63; img.height = 84; img.alt = ''; img.referrerPolicy = 'no-referrer'; info.append(img);
         }
         const description = make('div', 'assembly-description');
         description.append(make('b', '', item.name));

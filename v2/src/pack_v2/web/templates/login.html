@@ -8,6 +8,6 @@
   <input type="hidden" name="next" value="{{ next_path }}">
   <label>Логин<input name="login" type="text" value="{{ login or '' }}" maxlength="64" autocomplete="username" required autofocus></label>
   <label>Пароль<input name="password" type="password" maxlength="128" autocomplete="current-password" required></label>
-  <button type="submit" class="btn primary">Войти</button>
+  <button type="submit" class="btn primary">Войти {{ icon('arrow') }}</button>
 </form></section>
 {% endblock %}

@@ -38,10 +38,10 @@ def money(value):
 SHIPMENT_STATES = {
     "all": ("Все отправления", ""),
     "awaiting_assembly": ("Ожидает сборки", "warn"),
-    "awaiting_dispatch": ("Ожидает отгрузки", "accent"),
-    "in_delivery": ("В доставке", ""),
+    "awaiting_dispatch": ("Ожидает отгрузки", "ok"),
+    "in_delivery": ("В доставке", "accent"),
     "delivered": ("Доставлен", "ok"),
-    "cancelled": ("Отменён", ""),
+    "cancelled": ("Отменён", "err"),
     "split": ("Разделён", ""),
     "unknown": ("Уточняется", "warn"),
     "review": ("Нужна проверка", "warn"),
