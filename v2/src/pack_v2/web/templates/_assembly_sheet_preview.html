@@ -1,0 +1,11 @@
+{% from '_icons.html' import icon %}
+<section class="orders-sheet-preview" data-a4-print='{{ print_spec|tojson }}'>
+  <div class="orders-sheet-content"><div class="orders-sheet-paper">{% include 'assembly_sheet_content.html' %}</div></div>
+  <footer class="orders-sheet-footer">
+    <p class="notice no-print" data-a4-status role="status" hidden></p>
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-a4-download="/pack/orders-sheet.pdf?basis={{ basis }}{{ '&account_id=' ~ print_spec.account_id if print_spec.account_id else '' }}">{{ icon('download') }} Сохранить</button>
+      <button type="button" class="btn primary" data-print-sheet>{{ icon('print') }} Печать</button>
+    </div>
+  </footer>
+</section>

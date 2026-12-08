@@ -116,7 +116,11 @@ tbody td .btn { margin:2px 0; }
 .assembly-home-scanner { padding:25px 26px 0; }
 .assembly-scanner-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:15px; font-size:13px; }
 .assembly-scanner-title { display:flex; align-items:center; gap:10px; }
-.assembly-scanner-key { display:inline-flex; align-items:center; justify-content:center; border:1px solid var(--line); border-radius:5px; padding:2px 6px; font-size:10px; color:var(--muted); }
+.assembly-scanner-key { display:inline-flex; flex:0 0 auto; align-items:center; justify-content:center; border:1px solid var(--line); border-radius:5px; padding:2px 6px; font-size:10px; color:var(--muted); }
+.assembly-scanner-status { display:inline-flex; align-items:center; gap:8px; font-size:12px; color:var(--ok); }
+.assembly-scanner-status i { display:block; width:5px; height:5px; flex:0 0 5px; border-radius:50%; background:currentColor; }
+.assembly-scanner-status.is-pending { color:var(--info); }
+.assembly-scanner-status.is-paused { color:var(--err); }
 .assembly-home-scanner form, .assembly-modal-scanner form { border:1px solid var(--text); border-radius:13px; min-height:65px; padding:7px 8px 7px 18px; gap:12px; }
 .assembly-home-scanner input, .assembly-modal-scanner input { background:var(--bg); font-size:18px; letter-spacing:-.02em; padding:8px 0; min-height:45px; border:0; border-radius:0; max-width:none; line-height:1.4; }
 .assembly-home-scanner form:focus-within, .assembly-modal-scanner form:focus-within { box-shadow:0 0 0 3px rgba(0,0,0,.055); }
@@ -308,6 +312,7 @@ tbody td .btn { margin:2px 0; }
   .assembly-account, .assembly-account.active { font-size:11px; padding:8px 11px; min-height:38px; flex-shrink:0; gap:8px; }
   .assembly-home-scanner { padding:18px 16px 0; }
   .assembly-scanner-heading { margin-bottom:13px; font-size:12px; }
+  .assembly-scanner-status { font-size:10px; gap:6px; }
   .assembly-home-scanner form { padding:7px 8px 7px 12px; gap:8px; min-height:58px; }
   .assembly-home-scanner input, .assembly-modal-scanner input { font-size:15px; min-height:40px; padding:6px 0; }
   .assembly-home-scanner form > .btn { padding:8px 11px; font-size:11px; min-height:37px; }

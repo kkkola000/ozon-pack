@@ -63,6 +63,7 @@
     if (event.target.matches('[data-scan-input]')) setTimeout(() => focus(true), 0);
   });
   window.addEventListener('focus', () => focus());
+  root.addEventListener('assembly-focus-scanner', () => focus());
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { focus(); wakePoll(); } });
   function notice(message, error = false) {
     const target = session ? find('assembly-message') : find('home-message');
@@ -76,6 +77,10 @@
     document.body.classList.toggle('assembly-is-open', Boolean(session));
     root.querySelector('.assembly-home-scanner').hidden = Boolean(session);
     const waiting = busy && !session || session?.status === 'opening';
+    const scannerStatus = find('home-scanner-status');
+    scannerStatus.classList.toggle('is-pending', Boolean(waiting));
+    scannerStatus.classList.toggle('is-paused', paused);
+    scannerStatus.querySelector('span').textContent = paused ? 'Сканирование приостановлено' : waiting ? 'Проверяем отправление…' : 'Сканер готов';
     root.querySelectorAll('[data-scan-input]').forEach(node => { node.readOnly = paused || waiting || Boolean(layoutDraft) || Boolean(session && !['scanning', 'blocked'].includes(session.status)); });
     root.querySelectorAll('[data-network-retry]').forEach(node => { node.hidden = !paused; });
     if (!session) return;

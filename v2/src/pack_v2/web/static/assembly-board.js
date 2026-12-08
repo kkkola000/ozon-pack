@@ -43,6 +43,7 @@
     const signature = JSON.stringify(board.queue);
     if (signature !== lastRows) {
       const focused = document.activeElement?.closest('[data-open-shipment]')?.dataset.openShipment;
+      const focusedArrow = document.activeElement?.matches('.assembly-queue-open');
       const fragment = document.createDocumentFragment();
       for (const shipment of board.queue) {
         const row = element('tr'); row.dataset.openShipment = shipment.id; row.tabIndex = 0;
@@ -71,15 +72,23 @@
         const statusCell = element('td'), waiting = shipment.state === 'awaiting_assembly';
         const badge = element('span', waiting ? 'Ожидает сборки' : 'Ожидает отгрузки', 'badge ' + (waiting ? 'warn' : 'ok'));
         badge.title = [shipment.source_status, shipment.source_substatus].filter(Boolean).join(' / ');
-        statusCell.append(badge); row.append(statusCell); fragment.append(row);
+        statusCell.append(badge); row.append(statusCell);
+        const action = element('td', undefined, 'assembly-queue-action');
+        const open = element('button', undefined, 'btn small icon-only assembly-queue-open');
+        open.type = 'button'; open.disabled = shipment.busy && !shipment.mine;
+        open.setAttribute('aria-label', 'Перейти к сборке отправления ' + shipment.posting_number);
+        open.append(window.PackUI.icon('arrow')); action.append(open); row.append(action); fragment.append(row);
       }
       if (!board.queue.length) {
         const row = element('tr'), cell = element('td', 'Заказов к сборке нет. Нажмите «Обновить заказы».', 'muted');
-        cell.colSpan = 5; row.append(cell); fragment.append(row);
+        cell.colSpan = 6; row.append(cell); fragment.append(row);
       }
       root.querySelector('[data-queue-rows]').replaceChildren(fragment);
       lastRows = signature;
-      if (focused) [...root.querySelectorAll('[data-open-shipment]')].find(row => row.dataset.openShipment === focused)?.focus();
+      if (focused) {
+        const row = [...root.querySelectorAll('[data-open-shipment]')].find(row => row.dataset.openShipment === focused);
+        (focusedArrow ? row?.querySelector('.assembly-queue-open:not(:disabled)') || row : row)?.focus();
+      }
     }
     const jobs = board.syncs.filter(s => tracked.has(s.id));
     if (tracked.size && !posting) {

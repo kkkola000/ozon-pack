@@ -1,8 +1,9 @@
 /* A4 previews share the same durable dispatch mechanism as labels. */
 (() => {
-  function setup() {
-    const root = document.querySelector('[data-a4-print]');
-    if (!root || !window.PackPrinting) return;
+  const mounted = new WeakSet();
+  function setup(root) {
+    if (!root || mounted.has(root) || !window.PackPrinting) return;
+    mounted.add(root);
     const spec = JSON.parse(root.dataset.a4Print);
     const button = root.querySelector('[data-a4-button], [data-print-sheet]');
     const status = root.querySelector('[data-a4-status]');
@@ -49,6 +50,8 @@
     });
     if (root.dataset.a4Auto === 'true' && (spec.kind !== 'pack:sheet' || root.querySelector('tbody tr'))) print(false);
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup, {once:true});
-  else queueMicrotask(setup);
+  window.PackA4 = Object.freeze({attach: setup});
+  const start = () => document.querySelectorAll('[data-a4-print]').forEach(setup);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
+  else queueMicrotask(start);
 })();

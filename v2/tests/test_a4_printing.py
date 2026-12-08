@@ -164,6 +164,65 @@ def test_picking_list_save_downloads_pdf_without_dispatch_or_print_job(printing,
         assert not list(tx.scalars(select(PrintJob.id)))
 
 
+@pytest.mark.parametrize("width", [1440, 390])
+def test_picking_list_opens_in_dialog_and_keeps_explicit_print_and_pdf(
+    printing, owner, print_page, width
+):
+    setup_a4(printing, owner)
+    page, calls = print_page
+    page.set_viewport_size({"width": width, "height": 844})
+    requests = []
+    page.on("request", lambda req: requests.append(req.url) if "preview=true" in req.url else None)
+    page.goto("/pack")
+    origin = page.url
+    tabs = len(page.context.pages)
+    page.get_by_role("link", name="Лист заказов", exact=True).click()
+    dialog = page.get_by_role("dialog", name="Лист заказов", exact=True)
+    expect(dialog).to_be_visible()
+    expect(dialog.locator("tbody tr")).to_have_count(2)
+    assert page.url == origin and len(page.context.pages) == tabs and not calls
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    expect(dialog.get_by_role("button", name="Печать", exact=True)).to_be_in_viewport()
+    expect(dialog.get_by_role("button", name="Сохранить", exact=True)).to_be_in_viewport()
+    dialog.locator(".orders-sheet-content").evaluate("e => e.scrollTop = e.scrollHeight")
+    expect(dialog.get_by_role("button", name="Печать", exact=True)).to_be_in_viewport()
+    with page.expect_download() as saved:
+        dialog.get_by_role("button", name="Сохранить", exact=True).click()
+    document = PdfReader(io.BytesIO(Path(saved.value.path()).read_bytes()))
+    assert "59511155-0034-1" in "\n".join(p.extract_text() for p in document.pages)
+    assert not calls
+    dialog.get_by_role("button", name="Печать", exact=True).click()
+    expect(dialog.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
+    assert len(calls) == 1 and calls[0][0]["printer"] == "Labels"
+    assert calls[0][0]["options"]["size"] == {"width": 210, "height": 297}
+    page.screenshot(path=f"/tmp/ozon-pack-v2-orders-sheet-dialog-{width}.png", full_page=True)
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(page.locator("#assembly-home-code")).to_be_focused()
+    page.get_by_role("link", name="Лист заказов", exact=True).click()
+    expect(dialog.locator("tbody tr")).to_have_count(2)
+    assert len(requests) == 2 and len(calls) == 1
+    expect(dialog.locator("[data-a4-status]")).to_be_hidden()
+    dialog.get_by_role("button", name="Закрыть лист заказов", exact=True).click()
+    expect(dialog).to_be_hidden()
+    expect(page.locator("#assembly-home-code")).to_be_focused()
+
+
+def test_picking_preview_requires_pack_permission_and_uses_the_same_snapshot(
+    printing, owner, client, identity
+):
+    snapshot = printing.assembly.sheet(owner)
+    response = client.get("/pack/orders-sheet", params={"preview": True})
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert snapshot["basis"] in response.text and "59511155-0034-1" in response.text
+    assert "data-a4-print=" in response.text and "<script" not in response.text
+    assert client.get("/pack/orders-sheet", params={"preview": True, "account_id": uuid4()}).status_code == 404
+    identity.create_user(owner, "reports-only-preview", PASSWORD, "packer", frozenset({"reports"}))
+    client.cookies.clear()
+    login(client, "reports-only-preview")
+    assert client.get("/pack/orders-sheet", params={"preview": True}).status_code == 403
+
+
 def test_picking_pdf_checks_permissions_scope_and_changed_snapshot(printing, owner, client, identity):
     snapshot = printing.assembly.sheet(owner)
     response = client.get("/pack/orders-sheet.pdf", params={"basis": snapshot["basis"]})

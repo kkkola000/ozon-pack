@@ -114,7 +114,7 @@ def test_page_and_sheet_follow_same_scope_and_escape_marketplace_text(assembly, 
     assert "&lt;script&gt;" in response.text and "<script>window.bad" not in response.text
     assert "<h1>Сборка</h1>" not in response.text
     assert "Повторить проверку" not in response.text
-    assert "assembly-scan-icon" not in response.text and "Сканер готов" not in response.text
+    assert "assembly-scan-icon" not in response.text and "data-home-scanner-status" in response.text
     assert re.findall(r"<th>([^<]+)</th>", response.text) == [
         "Фото",
         "Товары",
@@ -122,6 +122,7 @@ def test_page_and_sheet_follow_same_scope_and_escape_marketplace_text(assembly, 
         "Кабинет / Склад",
         "Статус площадки",
     ]
+    assert 'aria-label="Перейти к сборке отправления 59511155-0034-1"' in response.text
     board = client.get("/api/v2/assembly/board").json()
     assert board["count"] == 1 and board["queue"][0]["items"]
     sheet = client.get("/pack/orders-sheet")
@@ -202,6 +203,8 @@ def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client)
         page.goto("http://testserver/pack")
         home = page.locator("#assembly-home-code")
         expect(home).to_be_focused()
+        expect(page.locator("[data-home-scanner-status]")).to_have_text("Сканер готов")
+        expect(page.locator("[data-scan-form] .assembly-scanner-key")).to_have_text("Enter ↵")
         page.mouse.click(2, 500)
         expect(home).to_be_focused()
         expect(page.locator("[data-queue-count]")).to_have_text("1")
@@ -245,7 +248,7 @@ def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client)
             )
         expect(row).to_be_focused()
         page.screenshot(path="/tmp/ozon-pack-v2-assembly-board-desktop.png", full_page=True)
-        page.get_by_role("button", name="Открыть отправление 59511155-0034-1", exact=True).click()
+        page.get_by_role("button", name="Перейти к сборке отправления 59511155-0034-1", exact=True).click()
         expect(page.locator("[data-assembly-message]")).to_contain_text("Получаем актуальный состав")
         work(assembly)
         expect(page.locator("[data-assembly-count]")).to_have_text("0 из 3", timeout=15000)

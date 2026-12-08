@@ -121,14 +121,14 @@ def build_router():
         return request.app.state.assembly.refresh(_actor(request, write=True).user, payload.account_id)
 
     @router.get("/pack/orders-sheet")
-    def sheet(request: Request, account_id: AccountFilter = None):
+    def sheet(request: Request, account_id: AccountFilter = None, preview: bool = False):
         from datetime import UTC, datetime
 
         saved = _actor(request)
         snapshot = request.app.state.assembly.sheet(saved.user, account_id)
         response = render(
             request,
-            "assembly_sheet.html",
+            "_assembly_sheet_preview.html" if preview else "assembly_sheet.html",
             saved=saved,
             **snapshot,
             print_spec={
