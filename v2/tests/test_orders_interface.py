@@ -174,21 +174,27 @@ def test_tabs_shared_picker_calendar_and_bulk_selection(order_page, workspace, w
     expect(popup).to_be_visible()
     page.screenshot(path=f"/tmp/ozon-pack-v2-orders-select-{width}.png", full_page=False)
     popup.get_by_role("option", name="ANEX", exact=True).click()
+    expect(page).to_have_url(re.compile(r"account_id=" + str(workspace[1])))
     expect(page.locator('select[name="account_id"]')).to_have_value(str(workspace[1]))
+    expect(page.locator("[data-shipment-id]")).to_have_count(2)
     expect(popup).to_be_hidden()
     field = page.get_by_label("Дата с", exact=True)
     field.fill("2026-12-08")
+    expect(page).to_have_url(re.compile(r"since=2026-12-08"))
+    expect(page.locator("[data-shipment-id]")).to_have_count(1)
     field.click()
     expect(popup).to_have_attribute("role", "dialog")
     page.screenshot(path=f"/tmp/ozon-pack-v2-orders-calendar-{width}.png", full_page=False)
     expect(popup.locator("[aria-pressed=true]")).to_have_attribute("data-date", "2026-12-08")
     page.keyboard.press("ArrowRight")
     page.keyboard.press("Enter")
+    expect(page).to_have_url(re.compile(r"since=2026-12-09"))
     expect(field).to_have_value("2026-12-09")
+    expect(page.locator("[data-shipment-id]")).to_have_count(0)
     field.click()
     popup.get_by_role("button", name="Очистить", exact=True).click()
+    expect(page).to_have_url(re.compile(r"since=&"))
     expect(field).to_have_value("")
-    page.locator(".orders-filters").get_by_role("button", name="Найти", exact=True).click()
     expect(page.locator("[data-shipment-id]")).to_have_count(2)
     page.get_by_role("link", name=re.compile("^Ожидают отгрузки")).click()
     expect(page.locator(".orders-tabs [aria-current=page]")).to_contain_text("Ожидают отгрузки")
@@ -201,6 +207,59 @@ def test_tabs_shared_picker_calendar_and_bulk_selection(order_page, workspace, w
     page.screenshot(path=f"/tmp/ozon-pack-v2-orders-tabs-{width}.png", full_page=True)
     page.locator(".orders-open a").first.click()
     expect(page.locator("h1.shipment-number")).to_be_visible()
+
+
+def test_automatic_filters_preserve_context_and_wait_for_a_valid_period(order_page, workspace):
+    page = order_page
+    _, account, _, remote = workspace
+    calls = len(remote.calls)
+    page.goto("http://testserver/orders?state=awaiting_dispatch&q=PF-M02&page=2")
+    page.locator('select[name="account_id"]').select_option(str(account))
+    expect(page).to_have_url(re.compile(r"account_id=" + str(account)))
+    params = parse_qs(urlparse(page.url).query)
+    assert params["state"] == ["awaiting_dispatch"] and params["q"] == ["PF-M02"]
+    assert "page" not in params
+    expect(page.locator("[data-shipment-id]")).to_have_count(2)
+
+    search = page.locator('.orders-filters input[name="q"]')
+    url = page.url
+    search.fill("ii-test-2")
+    page.get_by_role("heading", name="Заказы", exact=True).click()
+    expect(page).to_have_url(url)
+    expect(page.locator("[data-shipment-id]")).to_have_count(2)
+    page.locator(".orders-filters").get_by_role("button", name="Найти", exact=True).click()
+    expect(page).to_have_url(re.compile(r"q=ii-test-2"))
+    expect(page.locator("[data-shipment-id]")).to_have_count(1)
+    search.fill("PF-M02")
+    search.press("Enter")
+    expect(page).to_have_url(url)
+    expect(page.locator("[data-shipment-id]")).to_have_count(2)
+
+    since, until = page.get_by_label("Дата с", exact=True), page.get_by_label("Дата по", exact=True)
+    until.fill("2026-12-08")
+    expect(page).to_have_url(re.compile(r"until=2026-12-08"))
+    expect(page.locator("[data-shipment-id]")).to_have_count(1)
+    url = page.url
+    since.fill("2026-12-09")
+    expect(until).to_have_js_property(
+        "validationMessage", "Дата окончания периода не может быть раньше даты начала."
+    )
+    page.locator(".orders-filters").get_by_role("button", name="Найти", exact=True).click()
+    expect(page).to_have_url(url)
+    expect(since).to_have_value("2026-12-09")
+    until.click()
+    page.locator('#pack-control-picker [data-date="2026-12-09"]').click()
+    expect(page).to_have_url(re.compile(r"until=2026-12-09"))
+    expect(page.locator("[data-shipment-id]")).to_have_count(1)
+    expect(page.locator(".shipment-number")).to_have_text("11000003-0001-1")
+    expect(page.locator('[data-order-state-count="awaiting_dispatch"]')).to_have_text("1")
+    params = parse_qs(urlparse(page.url).query)
+    assert params["since"] == params["until"] == ["2026-12-09"]
+    assert params["account_id"] == [str(account)] and params["q"] == ["PF-M02"]
+    page.locator('select[name="account_id"]').select_option("")
+    expect(page).to_have_url(re.compile(r"account_id=&"))
+    assert parse_qs(urlparse(page.url).query)["state"] == ["awaiting_dispatch"]
+    assert len(remote.calls) == calls
 
 
 def test_custom_select_inside_native_dialog_preserves_keyboard_and_value(order_page):
