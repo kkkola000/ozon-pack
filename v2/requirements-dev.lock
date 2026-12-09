@@ -27,7 +27,11 @@ click==8.5.1
 cryptography==50.0.1
     # via ozon-pack-v2 (pyproject.toml)
 defusedxml==0.7.1
-    # via fpdf2
+    # via
+    #   ozon-pack-v2 (pyproject.toml)
+    #   fpdf2
+et-xmlfile==2.0.0
+    # via openpyxl
 fastapi==0.141.1
     # via ozon-pack-v2 (pyproject.toml)
 fonttools==4.68.0
@@ -62,6 +66,8 @@ markupsafe==3.0.4
     # via
     #   jinja2
     #   mako
+openpyxl==3.1.5
+    # via ozon-pack-v2 (pyproject.toml)
 packaging==26.3
     # via pytest
 pillow==13.0.0

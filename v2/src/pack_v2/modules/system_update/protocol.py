@@ -100,4 +100,9 @@ def runtime_guard(directory):
             allowed = acquired and not read(directory).get("maintenance", False)
         except (OSError, ValueError, KeyError):
             allowed = False
+        # Denied work must not keep a shared lock while the worker sleeps or an
+        # HTTP 503 is sent. Only an operation that is actually allowed to run
+        # participates in draining before the updater switches code.
+        if not allowed:
+            stack.close()
         yield allowed

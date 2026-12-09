@@ -1,5 +1,6 @@
 import ast
 import os
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
@@ -9,11 +10,16 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import inspect, text
 
+from pack_v2 import __version__
 from pack_v2.bootstrap.app import SCHEMA_REVISION, create_app
 from pack_v2.cli import generate_env, migration_config
 from pack_v2.infrastructure.config import Settings
 from pack_v2.infrastructure.crypto import SecretBox
 from pack_v2.infrastructure.database import Base
+
+
+def test_distribution_version_matches_running_panel():
+    assert version("ozon-pack-v2") == __version__
 
 
 def test_real_migration_matches_models(settings, db):

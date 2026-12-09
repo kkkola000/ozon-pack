@@ -5,6 +5,7 @@ import json
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -169,6 +170,56 @@ def test_runtime_guard_does_not_swallow_application_errors(tmp_path):
             raise ValueError("application")
     with protocol.locked(tmp_path / "runtime.lock") as acquired:
         assert acquired
+
+
+@pytest.mark.parametrize("broken_state", [False, True])
+def test_denied_runtime_guard_does_not_hold_up_the_updater(tmp_path, broken_state):
+    initial(tmp_path, maintenance=True)
+    if broken_state:
+        (tmp_path / "status.json").write_text("invalid-json")
+    with protocol.runtime_guard(tmp_path) as allowed:
+        assert not allowed
+        # The worker may be sleeping and a 503 response may still be streaming.
+        # Neither is a business operation that should block the switch.
+        with protocol.locked(tmp_path / "runtime.lock") as acquired:
+            assert acquired
+
+
+def test_running_operation_still_blocks_switch_until_it_finishes(tmp_path):
+    initial(tmp_path)
+    with protocol.runtime_guard(tmp_path) as allowed:
+        assert allowed
+        initial(tmp_path, maintenance=True)
+        with protocol.locked(tmp_path / "runtime.lock") as acquired:
+            assert not acquired
+    with protocol.locked(tmp_path / "runtime.lock") as acquired:
+        assert acquired
+
+
+def test_paused_worker_releases_lock_before_waiting(tmp_path, monkeypatch):
+    from pack_v2 import cli
+
+    initial(tmp_path, maintenance=True)
+    switches = []
+
+    class Pause:
+        stopped = False
+
+        def is_set(self):
+            return self.stopped
+
+        def wait(self, seconds):
+            assert seconds == 2
+            with protocol.locked(tmp_path / "runtime.lock") as acquired:
+                switches.append(acquired)
+            self.stopped = True
+
+    pause = Pause()
+    monkeypatch.setattr(cli, "threading", SimpleNamespace(Event=lambda: pause))
+    monkeypatch.setattr(cli, "signal", SimpleNamespace(SIGTERM=15, SIGINT=2, signal=lambda *_: None))
+    # No database methods are available: a paused worker must not claim a job.
+    worker(object(), object(), once=False, updates_state_dir=tmp_path)
+    assert switches == [True]
 
 
 def test_preflight_counts_real_active_sessions_and_ignores_expired_leases(assembly, owner, db, settings):
