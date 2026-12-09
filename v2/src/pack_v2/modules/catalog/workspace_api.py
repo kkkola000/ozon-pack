@@ -187,12 +187,17 @@ def page(
         syncs=catalog.sync_status(saved.user),
         queued=request.query_params.get("queued"),
         sync_statuses=SYNC_STATUSES,
+        table_export_url="/api/v2/catalog/matching-table.xlsx?"
+        + urlencode({"cab": cab, "market": market, "q": q}),
         msk=msk,
     )
 
 
 def build_router():
     router = APIRouter()
+    from .matching_table_api import build_router as table_router
+
+    router.include_router(table_router())
 
     def service(request):
         return request.app.state.catalog.workspace

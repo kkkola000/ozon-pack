@@ -37,6 +37,9 @@ def own_code(value):
 class Warehouse:
     def __init__(self, db, connections):
         self.db, self.connections = db, connections
+        from .matching_table import MatchingTable
+
+        self.matching_table = MatchingTable(self)
 
     def _write(self, actor, command_id, action, payload, operation):
         actor.require("settings")
@@ -66,9 +69,19 @@ class Warehouse:
                         details={
                             "action": action,
                             "product_id": outcome.get("id"),
+                            **(
+                                {
+                                    "groups": outcome["changed_groups"],
+                                    "command_id": str(command_id),
+                                    "file_sha256": payload["file_sha256"],
+                                }
+                                if action == "linked_table"
+                                else {}
+                            ),
                             "message": {
                                 "saved": "Карточка товара сохранена",
                                 "linked": "Карточки сопоставлены",
+                                "linked_table": "Сопоставления загружены из таблицы",
                                 "unlinked": "Карточки отвязаны",
                                 "composition": "Состав товара изменён",
                                 "skip": "Предложение сопоставления изменено",
@@ -307,165 +320,173 @@ class Warehouse:
             "composition_from": composition_from,
         }
 
-        def operation(tx):
-            selected = list(
-                tx.scalars(
-                    select(Offer)
-                    .where(Offer.id.in_([e["id"] for e in entries]))
-                    .order_by(Offer.id)
-                    .with_for_update()
-                )
-            )
-            if len(selected) != len(entries):
-                raise NotFound("Карточка площадки не найдена")
-            expected = {UUID(str(e["id"])): e for e in entries}
-            for o in selected:
-                e = expected[o.id]
-                if o.revision != e["revision"] or (str(o.product_id) if o.product_id else None) != (
-                    str(e["product_id"]) if e.get("product_id") else None
-                ):
-                    raise Conflict("Карточка или её сопоставление изменились. Обновите список")
-            source_ids = {o.product_id for o in selected if o.product_id}
-            if product_id:
-                target = self._product(tx, product_id, revision)
-                source_ids.add(target.id)
-            else:
-                target = None
-            products = {
-                p.id: p
-                for p in tx.scalars(
-                    select(Product).where(Product.id.in_(source_ids)).order_by(Product.id).with_for_update()
-                )
-            }
-            for o in selected:
-                if o.product_id and expected[o.id].get("product_revision") != products[o.product_id].revision:
-                    raise Conflict("Сопоставленный товар изменился. Обновите список")
-            members = list(
-                tx.scalars(select(Offer).where(Offer.product_id.in_(source_ids)).with_for_update())
-            )
-            members = {o.id: o for o in members + selected}
-            main = members.get(main_offer_id)
-            if not main:
-                raise DomainError("Основная карточка должна входить в сопоставление")
-            recipes = [
-                p
-                for p in products.values()
-                if tx.scalar(
-                    select(ProductComponent.part_key).where(ProductComponent.product_id == p.id).limit(1)
-                )
-            ]
-            if len(recipes) > 1 and composition_from not in {p.id for p in recipes}:
-                raise Conflict("У товаров разные составы. Явно выберите, чей состав сохранить")
-            recipe = next((p for p in recipes if p.id == composition_from), recipes[0] if recipes else None)
-            if target is None:
-                target = products.get(main.product_id)
-                if target is None:
-                    target = Product(
-                        id=uuid4(),
-                        name=main.name,
-                        article=(main.article or "")[:200] or None,
-                        use_source_name=True,
-                        use_source_article=True,
-                    )
-                    tx.add(target)
-                    tx.flush()
-            target.main_offer_id = None
-            # Preserve exactly one chosen recipe; no implicit destructive choice.
-            parts = (
-                list(tx.scalars(select(ProductComponent).where(ProductComponent.product_id == recipe.id)))
-                if recipe
-                else []
-            )
-            if any(r.component_id in source_ids | {target.id} for r in parts):
-                raise Conflict(
-                    "Объединение создаёт состав из самого себя. Исправьте состав перед сопоставлением"
-                )
-            own = list(tx.scalars(select(ProductCode).where(ProductCode.product_id.in_(source_ids))))
-            all_codes = list(dict.fromkeys(r.value for r in own))
-            code_kinds = {r.value: r.kind for r in own}
-            if len(all_codes) > 50:
-                raise Conflict("После объединения будет больше 50 собственных ШК")
-            for p in products.values():
-                p.main_offer_id = None
-            tx.flush()
-            tx.execute(delete(ProductCode).where(ProductCode.product_id.in_(source_ids)))
-            snapshots = [(r.part_key, r.component_id, r.quantity, r.position) for r in parts]
-            tx.execute(
-                delete(ProductComponent).where(ProductComponent.product_id.in_(source_ids | {target.id}))
-            )
-            if recipe:
-                target.composition_kind, target.composition_active = (
-                    recipe.composition_kind,
-                    recipe.composition_active,
-                )
-                tx.add_all(
-                    ProductComponent(
-                        product_id=target.id, part_key=k, component_id=c, quantity=q, position=pos
-                    )
-                    for k, c, q, pos in snapshots
-                )
-            if target.composition_active and tx.scalar(
-                select(ProductComponent.product_id)
-                .where(ProductComponent.component_id.in_(source_ids | {target.id}))
-                .limit(1)
-            ):
-                raise Conflict(
-                    "Объединение создаст вложенный состав. Сначала измените составы, где используется товар"
-                )
-            # Replace references in other recipes and combine duplicate component quantities.
-            parent_ids = set(
-                tx.scalars(
-                    select(ProductComponent.product_id).where(
-                        ProductComponent.component_id.in_(source_ids - {target.id})
-                    )
-                )
-            )
-            for parent_id in parent_ids:
-                parent = self._product(tx, parent_id)
-                if parent_id == target.id:
-                    raise Conflict("Сопоставление создаёт цикл в составе")
-                affected = list(
-                    tx.scalars(
-                        select(ProductComponent).where(
-                            ProductComponent.product_id == parent_id,
-                            ProductComponent.component_id.in_(source_ids | {target.id}),
-                        )
-                    )
-                )
-                qty = sum(r.quantity for r in affected)
-                if qty > 1000:
-                    raise Conflict("После объединения количество компонента превышает 1000")
-                position = min(r.position for r in affected)
-                for r in affected:
-                    tx.delete(r)
-                tx.flush()
-                tx.add(
-                    ProductComponent(
-                        product_id=parent_id,
-                        part_key=target.id.hex,
-                        component_id=target.id,
-                        quantity=qty,
-                        position=position,
-                    )
-                )
-                parent.revision += 1
-            for o in members.values():
-                o.product_id = target.id
-            for p in products.values():
-                if p.id != target.id:
-                    p.merged_into_id = target.id
-                    p.archived = True
-                    p.revision += 1
-            tx.flush()
-            target.main_offer_id = main.id
-            target.revision += 1
-            tx.add_all(
-                ProductCode(product_id=target.id, kind=code_kinds[v], value=v, origin="manual")
-                for v in all_codes
-            )
-            return {"id": str(target.id), "revision": target.revision}
+        return self._write(
+            actor,
+            command_id,
+            "linked",
+            payload,
+            lambda tx: self._link_in(
+                tx,
+                entries=entries,
+                main_offer_id=main_offer_id,
+                product_id=product_id,
+                revision=revision,
+                composition_from=composition_from,
+            ),
+        )
 
-        return self._write(actor, command_id, "linked", payload, operation)
+    def _link_in(self, tx, *, entries, main_offer_id, product_id=None, revision=None, composition_from=None):
+        if not 1 <= len(entries) <= 100 or len({e["id"] for e in entries}) != len(entries):
+            raise DomainError("Выберите от 1 до 100 разных карточек")
+        if product_id and revision is None:
+            raise DomainError("Не указана версия товара")
+        selected = list(
+            tx.scalars(
+                select(Offer)
+                .where(Offer.id.in_([e["id"] for e in entries]))
+                .order_by(Offer.id)
+                .with_for_update()
+            )
+        )
+        if len(selected) != len(entries):
+            raise NotFound("Карточка площадки не найдена")
+        expected = {UUID(str(e["id"])): e for e in entries}
+        for o in selected:
+            e = expected[o.id]
+            if o.revision != e["revision"] or (str(o.product_id) if o.product_id else None) != (
+                str(e["product_id"]) if e.get("product_id") else None
+            ):
+                raise Conflict("Карточка или её сопоставление изменились. Обновите список")
+        source_ids = {o.product_id for o in selected if o.product_id}
+        if product_id:
+            target = self._product(tx, product_id, revision)
+            source_ids.add(target.id)
+        else:
+            target = None
+        products = {
+            p.id: p
+            for p in tx.scalars(
+                select(Product).where(Product.id.in_(source_ids)).order_by(Product.id).with_for_update()
+            )
+        }
+        for o in selected:
+            if o.product_id and expected[o.id].get("product_revision") != products[o.product_id].revision:
+                raise Conflict("Сопоставленный товар изменился. Обновите список")
+        members = list(tx.scalars(select(Offer).where(Offer.product_id.in_(source_ids)).with_for_update()))
+        members = {o.id: o for o in members + selected}
+        main = members.get(main_offer_id)
+        if not main:
+            raise DomainError("Основная карточка должна входить в сопоставление")
+        recipes = [
+            p
+            for p in products.values()
+            if tx.scalar(
+                select(ProductComponent.part_key).where(ProductComponent.product_id == p.id).limit(1)
+            )
+        ]
+        if len(recipes) > 1 and composition_from not in {p.id for p in recipes}:
+            raise Conflict("У товаров разные составы. Явно выберите, чей состав сохранить")
+        recipe = next((p for p in recipes if p.id == composition_from), recipes[0] if recipes else None)
+        if target is None:
+            target = products.get(main.product_id)
+            if target is None:
+                target = Product(
+                    id=uuid4(),
+                    name=main.name,
+                    article=(main.article or "")[:200] or None,
+                    use_source_name=True,
+                    use_source_article=True,
+                )
+                tx.add(target)
+                tx.flush()
+        target.main_offer_id = None
+        # Preserve exactly one chosen recipe; no implicit destructive choice.
+        parts = (
+            list(tx.scalars(select(ProductComponent).where(ProductComponent.product_id == recipe.id)))
+            if recipe
+            else []
+        )
+        if any(r.component_id in source_ids | {target.id} for r in parts):
+            raise Conflict("Объединение создаёт состав из самого себя. Исправьте состав перед сопоставлением")
+        own = list(tx.scalars(select(ProductCode).where(ProductCode.product_id.in_(source_ids))))
+        all_codes = list(dict.fromkeys(r.value for r in own))
+        code_kinds = {r.value: r.kind for r in own}
+        if len(all_codes) > 50:
+            raise Conflict("После объединения будет больше 50 собственных ШК")
+        for p in products.values():
+            p.main_offer_id = None
+        tx.flush()
+        tx.execute(delete(ProductCode).where(ProductCode.product_id.in_(source_ids)))
+        snapshots = [(r.part_key, r.component_id, r.quantity, r.position) for r in parts]
+        tx.execute(delete(ProductComponent).where(ProductComponent.product_id.in_(source_ids | {target.id})))
+        if recipe:
+            target.composition_kind, target.composition_active = (
+                recipe.composition_kind,
+                recipe.composition_active,
+            )
+            tx.add_all(
+                ProductComponent(product_id=target.id, part_key=k, component_id=c, quantity=q, position=pos)
+                for k, c, q, pos in snapshots
+            )
+        if target.composition_active and tx.scalar(
+            select(ProductComponent.product_id)
+            .where(ProductComponent.component_id.in_(source_ids | {target.id}))
+            .limit(1)
+        ):
+            raise Conflict(
+                "Объединение создаст вложенный состав. Сначала измените составы, где используется товар"
+            )
+        # Replace references in other recipes and combine duplicate component quantities.
+        parent_ids = set(
+            tx.scalars(
+                select(ProductComponent.product_id).where(
+                    ProductComponent.component_id.in_(source_ids - {target.id})
+                )
+            )
+        )
+        for parent_id in parent_ids:
+            parent = self._product(tx, parent_id)
+            if parent_id == target.id:
+                raise Conflict("Сопоставление создаёт цикл в составе")
+            affected = list(
+                tx.scalars(
+                    select(ProductComponent).where(
+                        ProductComponent.product_id == parent_id,
+                        ProductComponent.component_id.in_(source_ids | {target.id}),
+                    )
+                )
+            )
+            qty = sum(r.quantity for r in affected)
+            if qty > 1000:
+                raise Conflict("После объединения количество компонента превышает 1000")
+            position = min(r.position for r in affected)
+            for r in affected:
+                tx.delete(r)
+            tx.flush()
+            tx.add(
+                ProductComponent(
+                    product_id=parent_id,
+                    part_key=target.id.hex,
+                    component_id=target.id,
+                    quantity=qty,
+                    position=position,
+                )
+            )
+            parent.revision += 1
+        for o in members.values():
+            o.product_id = target.id
+        for p in products.values():
+            if p.id != target.id:
+                p.merged_into_id = target.id
+                p.archived = True
+                p.revision += 1
+        tx.flush()
+        target.main_offer_id = main.id
+        target.revision += 1
+        tx.add_all(
+            ProductCode(product_id=target.id, kind=code_kinds[v], value=v, origin="manual") for v in all_codes
+        )
+        return {"id": str(target.id), "revision": target.revision}
 
     def detach(self, actor, command_id, product_id, revision, *, offer_id=None):
         def operation(tx):

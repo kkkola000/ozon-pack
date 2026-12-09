@@ -10,13 +10,17 @@ from pack_v2.shared.errors import NotFound
 from .models import LinkSkip, Offer, OfferCode, OfferRef, Product, ProductCode, ProductComponent
 
 
-def rows(tx, products=(), offers=()):
+def rows(tx, products=(), offers=(), *, include_products=True):
     products = list(products)
     ids = {p.id for p in products}
     found = list(
         tx.scalars(select(Offer).where(Offer.product_id.in_(ids)).order_by(Offer.created_at, Offer.id))
     )
-    found.extend(o for o in offers if o.id not in {r.id for r in found})
+    known = {o.id for o in found}
+    for offer in offers:
+        if offer.id not in known:
+            found.append(offer)
+            known.add(offer.id)
     account_ids = {o.account_id for o in found}
     accounts = {account_id: Connections.account_label(tx, account_id) for account_id in account_ids}
     codes, refs, own, components = {}, {}, {}, {}
@@ -63,6 +67,8 @@ def rows(tx, products=(), offers=()):
             "product_revision": p.revision if p else None,
             "product_composition_kind": p.composition_kind if p else "ordinary",
         }
+    if not include_products:
+        return [], cards
     result = []
     for p in products:
         members = [c for c in cards.values() if c["product_id"] == str(p.id)]

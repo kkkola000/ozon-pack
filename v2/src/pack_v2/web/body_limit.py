@@ -30,6 +30,12 @@ class AuthBodyLimit:
             "/layout"
         )
         limit = 65_536 if layout else self.limit
+        if scope.get("path") in {
+            "/api/v2/catalog/matching-table/preview",
+            "/api/v2/catalog/matching-table/apply",
+        }:
+            # The workbook has its own compressed/expanded bounds; other catalogue commands stay small.
+            limit = 4 * 1024 * 1024 + 65_536
         chunks, size = [], 0
         while True:
             message = await receive()

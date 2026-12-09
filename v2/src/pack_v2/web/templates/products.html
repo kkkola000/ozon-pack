@@ -22,6 +22,7 @@
     </a>
     {% endfor %}
   </nav>
+  {% if user.can('settings') %}{% include '_matching_table.html' %}{% endif %}
   <form class="panel products-filters" method="get" action="/products">
     <input type="hidden" name="tab" value="{{ tab }}"><input type="hidden" name="cab" value="{{ selected_ids|join(',') }}"><input type="hidden" name="view" value="{{ view }}">
     <div class="catalog-filters products-main-filters">
