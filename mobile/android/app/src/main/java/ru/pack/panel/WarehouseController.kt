@@ -49,6 +49,12 @@ class WarehouseController(
     var returnTab = "acceptance"
         private set
 
+    var market = ""
+        private set
+
+    var requestedAccountScan: String? = null
+        private set
+
     var account = ""
         private set
 
@@ -252,13 +258,49 @@ class WarehouseController(
     fun switchSection(value: String) {
         if (busy || pending != null) return
         if (value !in user.strings("sections")) return
+        if (section == value) {
+            changed()
+            return
+        }
         section = value
+        market = ""
         account = ""
         returnsPage = 1
         act = null
         returnId = null
         display("")
         refresh()
+    }
+
+    fun selectedAccounts() = MobileWorkspace.accounts(bootstrap, section, market, account)
+
+    fun setMarket(value: String) {
+        if (busy || pending != null || value !in listOf("", "ozon", "yandex", "avito")) return
+        if (section == "pack" && session != null || section == "returns" && act != null) return
+        market = value
+        account = ""
+        returnsPage = 1
+        returnId = null
+        refresh()
+    }
+
+    fun cancelScanAccountChoice() {
+        requestedAccountScan = null
+    }
+
+    fun chooseScanAccount(value: String) {
+        val raw = requestedAccountScan ?: return
+        if (selectedAccounts().none { it.text("id") == value }) return
+        requestedAccountScan = null
+        account = value
+        scan(raw)
+    }
+
+    fun leaveReceipt() {
+        if (!busy && pending == null) {
+            returnId = null
+            changed()
+        }
     }
 
     fun setAccount(value: String) {
@@ -284,6 +326,7 @@ class WarehouseController(
     }
 
     fun setReturnTab(value: String) {
+        if (busy || pending != null || value !in listOf("pickup", "acceptance")) return
         returnTab = value
         act = null
         returnId = null
@@ -303,57 +346,87 @@ class WarehouseController(
                 board = it
                 lastBoard = System.currentTimeMillis()
             }
-        else
+        else {
+            val selectedDay = day
+            val selectedPage = returnsPage
+            val ids =
+                if (account.isNotEmpty()) listOf(account)
+                else if (market.isNotEmpty()) selectedAccounts().map { it.text("id") }
+                else listOf("")
             work({
-                client.request(
-                    "/api/v2/mobile/returns?" +
-                        query(
-                            "account_id" to account,
-                            "day" to day,
-                            "page" to returnsPage.toString(),
+                MobileWorkspace.mergeReturns(
+                    ids.map { aid ->
+                        client.request(
+                            "/api/v2/mobile/returns?" +
+                                query(
+                                    "account_id" to aid,
+                                    "day" to selectedDay,
+                                    "page" to selectedPage.toString(),
+                                )
                         )
+                    },
+                    selectedDay,
+                    selectedPage,
+                    returns,
                 )
             }) {
                 returns = it
                 lastReturns = System.currentTimeMillis()
             }
+        }
     }
 
-    fun syncOrders() {
-        mutate(
+    private fun scopedMutation(
+        path: String,
+        body: JSONObject,
+        kind: String,
+        command: Boolean = false,
+    ) {
+        val targets =
+            if (account.isNotEmpty() || market.isEmpty()) null
+            else selectedAccounts().map { it.text("id") }
+        if (targets != null && targets.isEmpty()) {
+            display("На выбранной площадке нет доступных кабинетов", true)
+            return
+        }
+        mutate(path, body, kind, command, targets)
+    }
+
+    fun syncOrders() =
+        scopedMutation(
             "/api/v2/assembly/refresh",
             json("account_id" to account.ifEmpty { null }),
             "sync",
-            false,
         )
-    }
 
-    fun syncReturns() {
-        mutate(
+    fun syncReturns() =
+        scopedMutation(
             "/api/v2/returns/sync",
             json("account_id" to account.ifEmpty { null }, "day" to day),
             "sync",
-            false,
         )
-    }
 
-    fun createActs() {
-        mutate(
+    fun createActs() =
+        scopedMutation(
             "/api/v2/returns/daily-acts",
             json("day" to day, "account_id" to account.ifEmpty { null }),
             "create-acts",
+            true,
         )
-    }
 
-    fun openShipment(id: String) {
+    fun openShipment(id: String, accountId: String = account) {
         mutate(
             "/api/v2/assembly/open",
-            json("shipment_id" to id, "account_id" to account.ifEmpty { null }),
+            json("shipment_id" to id, "account_id" to accountId.ifEmpty { null }),
             "open",
         )
     }
 
     fun scan(raw: String) {
+        if (requestedAccountScan != null) {
+            display("Сначала выберите кабинет для скана", true)
+            return
+        }
         if (raw.isEmpty() || raw.length > 4096) return
         if (api == null || bootstrap == null) {
             display("Войдите в панель", true)
@@ -371,12 +444,26 @@ class WarehouseController(
             return
         }
         if (section == "returns") {
+            if (market.isNotEmpty() && selectedAccounts().isEmpty()) {
+                display("На выбранной площадке нет доступных кабинетов", true)
+                return
+            }
             if (act != null && returnId != null && !receiptDone())
                 changeAct("scan", json("code" to raw, "return_id" to returnId))
             else
                 mutate(
                     "/api/v2/returns/scan",
-                    json("code" to raw, "account_id" to account.ifEmpty { null }),
+                    json(
+                        "code" to raw,
+                        "account_id" to
+                            account
+                                .ifEmpty {
+                                    if (market.isNotEmpty() && selectedAccounts().size == 1)
+                                        selectedAccounts().single().text("id")
+                                    else ""
+                                }
+                                .ifEmpty { null },
+                    ),
                     "lookup-return",
                     false,
                 )
@@ -384,12 +471,26 @@ class WarehouseController(
         }
         val s = session
         when (s?.text("status")) {
-            null ->
+            null -> {
+                val aid =
+                    if (account.isNotEmpty()) account
+                    else if (market.isEmpty()) ""
+                    else MobileWorkspace.scanAccount(board, selectedAccounts(), raw)
+                if (aid == null) {
+                    if (selectedAccounts().isEmpty())
+                        display("На выбранной площадке нет доступных кабинетов", true)
+                    else {
+                        requestedAccountScan = raw
+                        display("Выберите кабинет для этого скана")
+                    }
+                    return
+                }
                 mutate(
                     "/api/v2/assembly/open",
-                    json("code" to raw, "account_id" to account.ifEmpty { null }),
+                    json("code" to raw, "account_id" to aid.ifEmpty { null }),
                     "open",
                 )
+            }
             "scanning" -> assemblyAction("scan", json("code" to raw))
             "blocked" -> assemblyAction("retry")
             "opening" -> {
@@ -434,6 +535,7 @@ class WarehouseController(
                 if (record != null) "Сканируйте ШК товара"
                 else "Сначала стикер отправления или возврата"
             )
+            drain()
         }
     }
 
@@ -464,13 +566,20 @@ class WarehouseController(
         )
     }
 
-    private fun mutate(path: String, body: JSONObject, kind: String, command: Boolean = true) {
+    private fun mutate(
+        path: String,
+        body: JSONObject,
+        kind: String,
+        command: Boolean = true,
+        accounts: List<String>? = null,
+    ) {
         if (busy || pending != null) {
             display("Дождитесь результата предыдущего запроса", true)
             return
         }
         if (command) body.put("command_id", UUID.randomUUID().toString())
         val request = json("path" to path, "body" to body, "kind" to kind)
+        if (accounts != null) request.put("accounts", JSONArray(accounts))
         try {
             vault.put(key("pending"), request)
             pending = request
@@ -484,13 +593,24 @@ class WarehouseController(
         if (!busy) pending?.let { transmit(it) }
     }
 
+    private fun executeRequest(client: PanelApi, request: JSONObject): JSONObject {
+        if (!request.has("accounts"))
+            return client.request(request.text("path"), request.obj("body"))
+        val results =
+            request.strings("accounts").map { aid ->
+                val body = MobileWorkspace.accountBody(request.obj("body"), aid)
+                client.request(request.text("path"), body)
+            }
+        return MobileWorkspace.scopedReply(request.text("kind"), results)
+    }
+
     private fun transmit(request: JSONObject) {
         val client = api ?: return
         busy = true
         changed()
         executor.execute {
             try {
-                val result = client.request(request.text("path"), request.obj("body"))
+                val result = executeRequest(client, request)
                 val kind = request.text("kind")
                 if (
                     kind == "print" && result.text("id").isEmpty() ||
@@ -498,6 +618,11 @@ class WarehouseController(
                             kind != "sync" &&
                             result.opt("ok") !is Boolean ||
                         kind.startsWith("act-") && result.optJSONObject("act") == null ||
+                        kind == "create-acts" &&
+                            (result.opt("ok") != true || result.optJSONArray("act_ids") == null) ||
+                        kind == "sync" &&
+                            (result.optJSONArray("run_ids") == null ||
+                                result.optJSONArray("errors") == null) ||
                         kind == "lookup-return" && result.text("id").isEmpty()
                 )
                     throw java.io.IOException("Ответ операции не подтверждён")
@@ -526,6 +651,14 @@ class WarehouseController(
                                 resolve(request, e.body, true)
                             } catch (saved: Exception) {
                                 display(saved.message ?: "Не удалось сохранить ответ", true)
+                            }
+                            if (
+                                request.text("kind") == "lookup-return" &&
+                                    e.status == 409 &&
+                                    market.isNotEmpty() &&
+                                    selectedAccounts().size > 1
+                            ) {
+                                requestedAccountScan = request.obj("body").text("code")
                             }
                         }
                     } else {
@@ -561,6 +694,13 @@ class WarehouseController(
                     refresh()
                 }
                 "lookup-return" -> {
+                    if (market.isNotEmpty() && result.text("marketplace") != market) {
+                        display(
+                            "Этот возврат относится к другой площадке. Выберите её вверху",
+                            true,
+                        )
+                        return
+                    }
                     val id = result.text("act_id")
                     if (id.isNotEmpty()) openAct(id, result.text("id"))
                     else
@@ -577,14 +717,19 @@ class WarehouseController(
                     startPrints()
                 }
                 "sync" -> {
-                    display("Обновление запрошено. Данные загружаются в фоне")
+                    val errors = result.strings("errors")
+                    display(
+                        if (errors.isEmpty()) "Обновление запрошено. Данные загружаются в фоне"
+                        else "Не все кабинеты обновлены: " + errors.joinToString("; "),
+                        errors.isNotEmpty(),
+                    )
                     lastBoard = 0
                     lastReturns = 0
                 }
                 else -> {
                     result.optJSONObject("act")?.let { act = it }
                     display(
-                        if (receiptDone()) "Возврат принят. Сканируйте следующий стикер"
+                        if (receiptDone()) "Возврат обработан. Сканируйте следующий стикер"
                         else result.text("message", "Данные сохранены")
                     )
                 }
@@ -603,7 +748,12 @@ class WarehouseController(
     }
 
     private fun drain() {
-        if (!busy && pending == null && queue.isNotEmpty() && session?.text("status") != "opening")
+        if (
+            !busy &&
+                pending == null &&
+                queue.isNotEmpty() &&
+                (section != "pack" || session?.text("status") != "opening")
+        )
             scan(queue.removeFirst())
     }
 
@@ -671,7 +821,8 @@ class WarehouseController(
                 } else if (act != null && section == "returns") {
                     work({ client.request("/api/v2/returns/acts/${act!!.text("id")}") }) {
                         act = it
-                        pollLater(4000)
+                        drain()
+                        if (!busy) pollLater(4000)
                     }
                 } else if (
                     section == "pack" && now - lastBoard > 8000 ||

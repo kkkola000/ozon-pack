@@ -393,9 +393,9 @@ class NativeInstrumentedTest {
     }
 }
 
-private data class Reply(val bytes: ByteArray, val type: String = "application/json")
+internal data class Reply(val bytes: ByteArray, val type: String = "application/json")
 
-private class TinyHttp(private val handle: (String, ByteArray) -> Reply?) : AutoCloseable {
+internal class TinyHttp(private val handle: (String, ByteArray) -> Reply?) : AutoCloseable {
     private val server = ServerSocket(0)
     val port
         get() = server.localPort

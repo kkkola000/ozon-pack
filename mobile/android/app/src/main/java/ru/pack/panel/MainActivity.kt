@@ -32,6 +32,14 @@ class MainActivity : ComponentActivity() {
     private lateinit var frame: LinearLayout
     private var scanner: ScanField? = null
     private var scroll: ScrollView? = null
+    private var settingsOpen = false
+    private var settingsBuilt = false
+    private var settingsNotice = ""
+    private var settingsFeedback: TextView? = null
+    private val settingsActions = mutableListOf<View>()
+    private val navItems = mutableListOf<Pair<String, View>>()
+    private var marketplaceScroll = 0
+    private var marketStrip: HorizontalScrollView? = null
     private var modal = false
     private var foreground = false
     private var scanTarget: EditText? = null
@@ -189,20 +197,370 @@ class MainActivity : ComponentActivity() {
                 }
         }
 
+    private fun iconButton(
+        resource: Int,
+        label: String,
+        enabled: Boolean = true,
+        action: () -> Unit,
+    ) =
+        ImageButton(this).apply {
+            setImageResource(resource)
+            setColorFilter(Color.rgb(30, 36, 44))
+            background = shape()
+            contentDescription = label
+            isEnabled = enabled
+            alpha = if (enabled) 1f else .45f
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setOnClickListener { action() }
+        }
+
+    private fun bottomNavigation() {
+        navItems.clear()
+        val nav =
+            row().apply {
+                setPadding(dp(8), dp(4), dp(8), dp(3))
+                setBackgroundColor(Color.WHITE)
+            }
+        val selected = if (settingsOpen) "settings" else controller.section
+        for ((key, title, resource) in
+            listOf(
+                Triple("pack", "Сборка", R.drawable.ic_home),
+                Triple("returns", "Возвраты", R.drawable.ic_returns),
+                Triple("settings", "Настройки", R.drawable.ic_settings),
+            )) {
+            val active = key == selected
+            val tab =
+                column().apply {
+                    gravity = Gravity.CENTER
+                    contentDescription = title
+                    tag = "nav-$key"
+                    isSelected = active
+                    isEnabled =
+                        !controller.busy &&
+                            controller.pending == null &&
+                            (key == "settings" || key in controller.user.strings("sections"))
+                    isClickable = true
+                    isFocusable = true
+                }
+            val indicator =
+                View(this).apply {
+                    setBackgroundColor(if (active) Color.BLACK else Color.TRANSPARENT)
+                }
+            tab.addView(
+                indicator,
+                LinearLayout.LayoutParams(dp(22), dp(2)).apply { bottomMargin = dp(7) },
+            )
+            tab.addView(
+                ImageView(this).apply {
+                    setImageResource(resource)
+                    setColorFilter(if (active) Color.BLACK else Color.rgb(137, 145, 156))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },
+                LinearLayout.LayoutParams(dp(23), dp(23)),
+            )
+            tab.addView(
+                text(title, 11f, active, if (active) Color.BLACK else Color.rgb(137, 145, 156))
+                    .apply {
+                        gravity = Gravity.CENTER
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    },
+                LinearLayout.LayoutParams(-1, -2),
+            )
+            tab.setOnClickListener {
+                if (key == "settings") settings()
+                else {
+                    settingsOpen = false
+                    settingsBuilt = false
+                    controller.switchSection(key)
+                }
+            }
+            nav.addView(tab, LinearLayout.LayoutParams(0, dp(62), 1f))
+            navItems.add(key to tab)
+        }
+        frame.addView(nav)
+    }
+
+    private fun marketPicker() {
+        val strip =
+            HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                tag = "market-strip"
+                clipToPadding = false
+            }
+        val chips = row().apply { setPadding(dp(16), dp(10), dp(16), dp(8)) }
+        val permitted = controller.bootstrap?.obj("accounts")?.rows(controller.section).orEmpty()
+        for ((key, title) in
+            listOf(
+                "" to "Все",
+                "ozon" to "Ozon",
+                "yandex" to "Яндекс Маркет",
+                "avito" to "Авито",
+            )) {
+            val ids =
+                permitted
+                    .filter { key.isEmpty() || it.text("marketplace") == key }
+                    .map { it.text("id") }
+                    .toSet()
+            val count =
+                if (controller.section == "pack")
+                    controller.board
+                        .rows("accounts")
+                        .filter { it.text("id") in ids }
+                        .sumOf { it.optInt("count") }
+                else
+                    controller.returns
+                        .obj("preview")
+                        .obj("account_counts")
+                        .obj(if (controller.returnTab == "pickup") "pickup" else "acceptance")
+                        .let { counts -> ids.sumOf { counts.optInt(it) } }
+            val chip =
+                button(
+                        "$title  $count",
+                        controller.market == key,
+                        !controller.busy &&
+                            controller.pending == null &&
+                            (controller.section != "pack" || controller.session == null),
+                    ) {
+                        marketplaceScroll = strip.scrollX
+                        controller.setMarket(key)
+                    }
+                    .apply {
+                        tag = "market-$key"
+                        isSelected = controller.market == key
+                        contentDescription = title
+                        textSize = 14f
+                    }
+            chips.addView(chip, LinearLayout.LayoutParams(-2, dp(42)).apply { marginEnd = dp(8) })
+        }
+        strip.addView(chips)
+        frame.addView(strip, LinearLayout.LayoutParams(-1, dp(60)))
+        marketStrip = strip
+        strip.post { strip.scrollTo(marketplaceScroll, 0) }
+    }
+
+    private fun returnTabs() {
+        val tabs = row().apply { setPadding(dp(16), dp(7), dp(16), 0) }
+        val counters = controller.returns.obj("preview").obj("counters")
+        for ((key, title) in listOf("pickup" to "К выдаче", "acceptance" to "Приемка возвратов")) {
+            val active = controller.returnTab == key
+            val tab =
+                column().apply {
+                    gravity = Gravity.CENTER
+                    tag = "returns-$key"
+                    isSelected = active
+                    isClickable = true
+                    isEnabled = !controller.busy && controller.pending == null
+                    setOnClickListener { controller.setReturnTab(key) }
+                }
+            tab.addView(
+                text(
+                        "$title  ${counters.optInt(key)}",
+                        12f,
+                        active,
+                        if (active) Color.BLACK else muted,
+                    )
+                    .apply { gravity = Gravity.CENTER },
+                LinearLayout.LayoutParams(-1, dp(45)),
+            )
+            tab.addView(
+                View(this).apply {
+                    setBackgroundColor(if (active) Color.BLACK else Color.TRANSPARENT)
+                },
+                LinearLayout.LayoutParams(-1, dp(2)),
+            )
+            tabs.addView(tab, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        frame.addView(tabs)
+    }
+
+    private fun returnDateTools() {
+        val block = column().apply { setPadding(dp(16), dp(8), dp(16), 0) }
+        block.addView(text("Дата получения", 10f, color = muted))
+        val controls = row()
+        val label =
+            try {
+                LocalDate.parse(controller.day).format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))
+            } catch (_: Exception) {
+                controller.day
+            }
+        val date =
+            button(label, enabled = !controller.busy && controller.pending == null) { pickDay() }
+                .apply {
+                    setCompoundDrawablesRelativeWithIntrinsicBounds(
+                        null,
+                        null,
+                        getDrawable(R.drawable.ic_calendar)?.apply {
+                            setBounds(0, 0, dp(17), dp(17))
+                        },
+                        null,
+                    )
+                    textSize = 12f
+                }
+        controls.addView(date, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(8) })
+        controls.addView(
+            button(
+                    "Сформировать акт",
+                    true,
+                    !controller.busy &&
+                        controller.pending == null &&
+                        controller.returns.obj("preview").optInt("count") > 0,
+                ) {
+                    controller.createActs()
+                }
+                .apply { textSize = 12f },
+            LinearLayout.LayoutParams(0, dp(44), 1.15f),
+        )
+        block.addView(controls)
+        frame.addView(block)
+    }
+
+    private fun listHeading(
+        parent: LinearLayout,
+        title: String,
+        count: String,
+        subtitle: String,
+        resource: Int,
+        actionLabel: String,
+        action: () -> Unit,
+    ) {
+        val heading = row().apply { setPadding(0, dp(5), 0, dp(9)) }
+        val words = column()
+        words.addView(text(if (count.isEmpty()) title else "$title  $count", 18f, true))
+        if (subtitle.isNotEmpty()) words.addView(text(subtitle, 11f, color = muted))
+        heading.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
+        val eligibleAccounts =
+            MobileWorkspace.accounts(controller.bootstrap, controller.section, controller.market)
+        if (eligibleAccounts.size > 1 && controller.act == null && controller.session == null)
+            heading.addView(
+                iconButton(
+                    R.drawable.ic_filter,
+                    "Выбрать кабинет",
+                    !controller.busy && controller.pending == null,
+                ) {
+                    chooseAccount()
+                },
+                LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(6) },
+            )
+        heading.addView(
+            iconButton(
+                resource,
+                actionLabel,
+                !controller.busy && controller.pending == null,
+                action,
+            ),
+            LinearLayout.LayoutParams(dp(40), dp(40)),
+        )
+        parent.addView(heading)
+    }
+
+    private fun emptyState(parent: LinearLayout, title: String, description: String) {
+        val box = card(parent)
+        box.setPadding(dp(18), dp(28), dp(18), dp(28))
+        box.addView(text(title, 15f, true).apply { gravity = Gravity.CENTER })
+        box.addView(text(description, 12f, color = muted).apply { gravity = Gravity.CENTER })
+    }
+
+    private fun queuePage(parent: LinearLayout) {
+        val queue = MobileWorkspace.queue(controller.board, controller.market, controller.account)
+        val subtitle =
+            if (controller.account.isNotEmpty())
+                controller.selectedAccounts().firstOrNull()?.text("title").orEmpty()
+            else "Всего собрано сегодня: ${controller.board.optInt("assembled") }"
+        listHeading(
+            parent,
+            "К сборке",
+            queue.size.toString(),
+            subtitle,
+            R.drawable.ic_refresh,
+            "Обновить заказы",
+        ) {
+            controller.syncOrders()
+        }
+        if (queue.isEmpty()) {
+            emptyState(
+                parent,
+                "Заказов к сборке нет",
+                "На выбранной площадке нет отправлений в очереди",
+            )
+            return
+        }
+        for (order in queue) {
+            val box = card(parent)
+            val top = row()
+            val number = column()
+            number.addView(text(order.text("posting_number"), 16f, true))
+            if (order.text("secondary_number").isNotEmpty())
+                number.addView(text(order.text("secondary_number"), 10f, color = muted))
+            top.addView(number, LinearLayout.LayoutParams(0, -2, 1f))
+            val occupied = order.optBoolean("busy") && !order.optBoolean("mine")
+            top.addView(
+                iconButton(
+                    R.drawable.ic_arrow,
+                    if (occupied) "Собирает другой сотрудник"
+                    else "Открыть сборку ${order.text("posting_number")}",
+                    !occupied && !controller.busy && controller.pending == null,
+                ) {
+                    controller.openShipment(order.text("id"), order.text("account_id"))
+                },
+                LinearLayout.LayoutParams(dp(36), dp(36)),
+            )
+            box.addView(top)
+            box.addView(
+                text(
+                    "${market(order.text("marketplace"))} · ${order.text("account_title")}\nСклад ${order.text("warehouse")}",
+                    11f,
+                    color = muted,
+                )
+            )
+            for (item in order.rows("items")) product(
+                box,
+                item,
+                "${item.optInt("quantity",1)} шт.",
+                compact = true,
+            )
+            val footer = row()
+            footer.addView(
+                text("Отгрузить до\n${date(order.text("deadline"))}", 10f, color = muted),
+                LinearLayout.LayoutParams(0, -2, 1f),
+            )
+            val dispatch = order.text("state") == "awaiting_dispatch"
+            footer.addView(
+                text(
+                        if (dispatch) "Ожидает отгрузки" else "Ожидает сборки",
+                        10f,
+                        color = if (dispatch) green else Color.rgb(66, 106, 171),
+                    )
+                    .apply {
+                        background =
+                            shape(
+                                if (dispatch) Color.rgb(237, 245, 240) else Color.rgb(238, 243, 252)
+                            )
+                        setPadding(dp(7), dp(5), dp(7), dp(5))
+                    }
+            )
+            box.addView(footer)
+        }
+    }
+
     private fun render() {
         if (isFinishing || isDestroyed || modal) return
+        if (settingsOpen && settingsBuilt && controller.bootstrap != null) {
+            updateSettingsStatus()
+            return
+        }
         val offset = scroll?.scrollY ?: 0
         val unfinishedScan = scanner?.text?.toString().orEmpty()
+        marketStrip?.let { marketplaceScroll = it.scrollX }
         frame.removeAllViews()
         scanner = null
-        val heading = row().apply { setPadding(dp(16), dp(8), dp(16), dp(6)) }
-        heading.addView(text("Pack Склад", 22f, true), LinearLayout.LayoutParams(0, -2, 1f))
-        heading.addView(
-            button("⚙", enabled = !controller.busy && !controller.printing) { settings() },
-            LinearLayout.LayoutParams(dp(48), dp(44)),
-        )
-        frame.addView(heading)
+        marketStrip = null
+        navItems.clear()
         if (controller.api == null) {
+            settingsOpen = false
+            settingsBuilt = false
+            frame.addView(
+                text("Pack Склад", 22f, true).apply { setPadding(dp(20), dp(14), dp(20), dp(10)) }
+            )
             loginView()
             return
         }
@@ -221,63 +579,58 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (foreground) hardware.start()
-        frame.addView(
-            text(
-                    "${controller.user.text("login")} · ${if(controller.busy)"Обработка…" else "Подключено"}",
-                    12f,
-                    color = muted,
-                )
-                .apply { setPadding(dp(16), 0, dp(16), dp(4)) }
-        )
-        scannerPanel()
-        scanner?.setText(unfinishedScan)
-        val body = column().apply { setPadding(dp(16), dp(12), dp(16), dp(16)) }
+        if (settingsOpen) {
+            val heading = column().apply { setPadding(dp(16), dp(14), dp(16), dp(9)) }
+            heading.addView(text("Настройки", 24f, true))
+            heading.addView(text("Приложение и сетевой принтер", 12f, color = muted))
+            frame.addView(heading)
+        } else if (controller.section == "returns") {
+            returnTabs()
+            if (controller.act == null) {
+                if (controller.returnTab == "acceptance") returnDateTools()
+                marketPicker()
+            }
+            if (controller.returnTab == "acceptance") scannerPanel()
+        } else {
+            marketPicker()
+            scannerPanel()
+        }
+        val body = column().apply { setPadding(dp(16), dp(7), dp(16), dp(16)) }
         scroll =
             ScrollView(this).apply {
                 isFillViewport = true
                 addView(body)
             }
         frame.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        if (controller.message.isNotEmpty())
-            card(body)
-                .addView(text(controller.message, color = if (controller.error) red else green))
-        if (controller.pending != null)
-            body.addView(
-                button("Повторить прежний запрос", true, !controller.busy) { controller.retry() }
-            )
-        if (controller.section == "pack") pack(body) else returns(body)
-        if (controller.printerMessage.isNotEmpty())
-            card(body).addView(text(controller.printerMessage, color = muted))
-        val nav =
-            row().apply {
-                setPadding(dp(12), dp(6), dp(12), dp(6))
-                setBackgroundColor(Color.WHITE)
-            }
-        for ((section, title) in listOf("pack" to "Сборка", "returns" to "Возвраты")) if (
-            section in controller.user.strings("sections")
-        )
-            nav.addView(
-                button(
-                    title,
-                    controller.section == section,
-                    !controller.busy && controller.pending == null,
-                ) {
-                    controller.switchSection(section)
-                },
-                LinearLayout.LayoutParams(0, dp(48), 1f).apply {
-                    marginStart = dp(4)
-                    marginEnd = dp(4)
-                },
-            )
-        frame.addView(nav)
-        scroll?.post { scroll?.scrollTo(0, offset) }
+        if (settingsOpen) {
+            settingsPage(body)
+            settingsBuilt = true
+        } else {
+            if (controller.message.isNotEmpty())
+                card(body)
+                    .addView(text(controller.message, color = if (controller.error) red else green))
+            if (controller.pending != null)
+                body.addView(
+                    button("Повторить прежний запрос", true, !controller.busy) {
+                        controller.retry()
+                    }
+                )
+            if (controller.section == "pack") pack(body) else returns(body)
+            if (controller.printerMessage.isNotEmpty())
+                card(body).addView(text(controller.printerMessage, color = muted))
+        }
+        bottomNavigation()
+        scroll?.post { scroll?.scrollTo(0, if (settingsOpen) 0 else offset) }
+        scanner?.setText(unfinishedScan)
         scanner?.post {
-            if (!modal) {
+            if (!modal && !settingsOpen) {
                 scanner?.requestFocus()
                 (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
                     .hideSoftInputFromWindow(scanner?.windowToken, 0)
             }
         }
+        if (controller.requestedAccountScan != null && !settingsOpen)
+            frame.post { if (!modal && !isDestroyed) chooseAccount(forScan = true) }
     }
 
     private fun loginView() {
@@ -315,29 +668,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun scannerPanel() {
-        val block = column().apply { setPadding(dp(16), dp(5), dp(16), dp(5)) }
+        val block = column().apply { setPadding(dp(16), dp(4), dp(16), dp(3)) }
         val hint =
             when {
                 controller.section == "returns" &&
                     controller.returnId != null &&
-                    !controller.receiptDone() -> "Сканируйте ШК возвращённого товара"
+                    !controller.receiptDone() -> "ШК возвращённого товара"
                 controller.section == "returns" -> "Стикер отправления или возврата"
                 controller.session?.obj("data")?.text("pending_unit_id")?.isNotEmpty() == true ->
                     "Сканируйте Честный знак"
-                else -> "ШК товара или стикер отправления"
+                else -> "Товар или стикер отправления"
             }
-        block.addView(
-            text(
-                if (controller.busy) "Обрабатываем запрос…" else "● Сканер готов",
-                12f,
-                color = if (controller.busy) muted else green,
-            )
-        )
+        val fieldBox = FrameLayout(this)
         scanner =
             ScanField(this).apply {
                 this.hint = hint
-                textSize = 16f
-                setPadding(dp(12), dp(12), dp(12), dp(12))
+                contentDescription = "Поле скана"
+                tag = "scan-field"
+                textSize = 15f
+                setPadding(dp(14), dp(12), dp(64), dp(12))
                 background = shape()
                 setOnKeyListener { _, key, event ->
                     if (key == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_UP) {
@@ -354,26 +703,50 @@ class MainActivity : ComponentActivity() {
                     true
                 }
             }
-        block.addView(scanner, LinearLayout.LayoutParams(-1, dp(58)))
-        val actions = row()
-        actions.addView(
-            button("Камера", enabled = controller.pending == null) {
-                camera.launch(Intent(this, CameraActivity::class.java))
+        fieldBox.addView(scanner, FrameLayout.LayoutParams(-1, dp(60)))
+        val cameraButton =
+            iconButton(R.drawable.ic_camera, "Сканировать камерой", controller.pending == null) {
+                    camera.launch(Intent(this, CameraActivity::class.java))
+                }
+                .apply {
+                    tag = "scan-camera"
+                    background = shape(Color.rgb(242, 244, 245))
+                }
+        fieldBox.addView(
+            cameraButton,
+            FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                marginEnd = dp(6)
             },
-            LinearLayout.LayoutParams(0, dp(44), 1f),
         )
-        actions.addView(
-            button("Ввести код", enabled = !controller.busy && controller.pending == null) {
-                input("Введите код", "") { receive(it, "manual") }
+        block.addView(fieldBox, LinearLayout.LayoutParams(-1, dp(60)))
+        val meta = row()
+        meta.addView(
+            text(
+                if (controller.busy) "Обрабатываем запрос…" else "● Сканер готов",
+                11f,
+                color = if (controller.busy) muted else green,
+            ),
+            LinearLayout.LayoutParams(0, dp(32), 1f),
+        )
+        meta.addView(
+            TextView(this).apply {
+                text = "Ввести код"
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTextColor(muted)
+                isEnabled = !controller.busy && controller.pending == null
+                setPadding(dp(8), 0, 0, 0)
+                setOnClickListener { input("Введите код", "") { receive(it, "manual") } }
             },
-            LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(8) },
+            LinearLayout.LayoutParams(-2, dp(32)),
         )
-        block.addView(actions)
+        block.addView(meta)
         frame.addView(block)
     }
 
     private fun receive(raw: String, source: String) {
         if (!foreground || raw.isEmpty()) return
+        if (settingsOpen) return
         if (modal) {
             scanTarget?.setText(raw)
             return
@@ -388,92 +761,52 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun account(parent: LinearLayout) {
-        val accounts =
-            controller.bootstrap?.obj("accounts")?.rows(controller.section) ?: emptyList()
-        val selected = accounts.firstOrNull { it.text("id") == controller.account }
         parent.addView(
-            button(
-                selected?.let { "${market(it.text("marketplace"))} · ${it.text("title")}" }
-                    ?: "Все кабинеты",
-                enabled = !controller.busy && controller.pending == null,
+            iconButton(
+                R.drawable.ic_filter,
+                "Выбрать кабинет",
+                !controller.busy && controller.pending == null,
             ) {
-                modal = true
-                AlertDialog.Builder(this)
-                    .setTitle("Кабинет")
-                    .setItems(
-                        (listOf("Все кабинеты") +
-                                accounts.map {
-                                    "${market(it.text("marketplace"))} · ${it.text("title")}"
-                                })
-                            .toTypedArray()
-                    ) { _, index ->
-                        controller.setAccount(
-                            if (index == 0) "" else accounts[index - 1].text("id")
-                        )
-                    }
-                    .create()
-                    .also {
-                        it.setOnDismissListener {
-                            modal = false
-                            render()
-                        }
-                        it.show()
-                    }
+                chooseAccount()
             }
         )
+    }
+
+    private fun chooseAccount(forScan: Boolean = false) {
+        if (modal) return
+        val accounts =
+            MobileWorkspace.accounts(controller.bootstrap, controller.section, controller.market)
+        if (accounts.isEmpty()) {
+            controller.cancelScanAccountChoice()
+            return
+        }
+        val choices =
+            if (forScan) accounts.map { "${market(it.text("marketplace"))} · ${it.text("title")}" }
+            else
+                listOf("Все кабинеты") +
+                    accounts.map { "${market(it.text("marketplace"))} · ${it.text("title")}" }
+        modal = true
+        AlertDialog.Builder(this)
+            .setTitle(if (forScan) "Выберите кабинет для скана" else "Кабинет")
+            .setItems(choices.toTypedArray()) { _, index ->
+                if (forScan) controller.chooseScanAccount(accounts[index].text("id"))
+                else controller.setAccount(if (index == 0) "" else accounts[index - 1].text("id"))
+            }
+            .create()
+            .also {
+                it.setOnDismissListener {
+                    if (forScan) controller.cancelScanAccountChoice()
+                    modal = false
+                    render()
+                }
+                it.show()
+            }
     }
 
     private fun pack(parent: LinearLayout) {
         val s = controller.session
         if (s == null) {
-            account(parent)
-            parent.addView(
-                text(
-                    "К сборке: ${controller.board.optInt("count")}    Собрано сегодня: ${controller.board.optInt("assembled")}",
-                    16f,
-                    true,
-                )
-            )
-            parent.addView(
-                button(
-                    "Обновить заказы",
-                    enabled = !controller.busy && controller.pending == null,
-                ) {
-                    controller.syncOrders()
-                }
-            )
-            for (order in controller.board.rows("queue")) {
-                val box = card(parent)
-                box.addView(text(order.text("posting_number"), 18f, true))
-                if (order.text("secondary_number").isNotEmpty())
-                    box.addView(text(order.text("secondary_number"), 12f, color = muted))
-                box.addView(
-                    text(
-                        "${market(order.text("marketplace"))} · ${order.text("account_title")}\n${order.text("warehouse")}",
-                        13f,
-                        color = muted,
-                    )
-                )
-                box.addView(
-                    text("Отгрузить до ${date(order.text("deadline"))}", 12f, color = muted)
-                )
-                for (item in order.rows("items")) product(
-                    box,
-                    item,
-                    item.optInt("quantity", 1).toString() + " шт.",
-                )
-                val occupied = order.optBoolean("busy") && !order.optBoolean("mine")
-                box.addView(
-                    button(
-                        if (occupied) "Собирает другой сотрудник" else "Открыть сборку",
-                        enabled = !occupied && !controller.busy && controller.pending == null,
-                    ) {
-                        controller.openShipment(order.text("id"))
-                    }
-                )
-            }
-            if (controller.board.rows("queue").isEmpty())
-                parent.addView(text("Заказов к сборке нет", color = muted))
+            queuePage(parent)
             return
         }
         parent.addView(text(s.text("posting_number"), 24f, true))
@@ -659,56 +992,227 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun returns(parent: LinearLayout) {
-        account(parent)
-        val tabs = row()
-        val counters = controller.returns.obj("preview").obj("counters")
-        for ((tab, title) in
-            listOf("pickup" to "К выдаче", "acceptance" to "Приемка возвратов")) tabs.addView(
-            button(
-                "$title ${counters.optInt(tab)}",
-                controller.returnTab == tab,
-                !controller.busy && controller.pending == null,
-            ) {
-                controller.setReturnTab(tab)
-            },
-            LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) },
-        )
-        parent.addView(tabs)
         val current = controller.act
         if (current != null) {
-            parent.addView(
-                text(
-                    "Акт №${current.optInt("sequence")} · ${current.text("account_title")}",
-                    20f,
-                    true,
-                )
-            )
-            parent.addView(
-                text(
-                    "Отмечено ${current.optInt("marked")} из ${current.optInt("total")}",
-                    16f,
-                    true,
-                )
-            )
-            val receipt = controller.returnId
-            val lines =
-                current.rows("lines").filter { receipt == null || it.text("return_id") == receipt }
-            if (receipt != null)
-                parent.addView(
+            actPage(parent, current)
+            return
+        }
+        if (controller.returnTab == "pickup") {
+            val listing = controller.returns.obj("pickup")
+            listHeading(
+                parent,
+                "К выдаче",
+                listing.optInt("total").toString(),
+                "Готовы к получению",
+                R.drawable.ic_refresh,
+                "Обновить возвраты",
+            ) {
+                controller.syncReturns()
+            }
+            parent.addView(button("Лист получения PDF", enabled = !controller.busy) { tripPdf() })
+            for (record in listing.rows("items")) {
+                val box = card(parent)
+                box.addView(text(record.text("posting_number"), 16f, true))
+                if (record.text("external_id").isNotEmpty())
+                    box.addView(text(record.text("external_id"), 10f, color = muted))
+                box.addView(
                     text(
-                        if (controller.receiptDone()) "Возврат принят. Сканируйте следующий стикер"
-                        else "Сканируйте ШК товара",
-                        color = green,
+                        "${market(record.text("marketplace"))} · ${record.text("account_title")}",
+                        11f,
+                        color = muted,
                     )
                 )
-            for (line in lines) {
+                for (item in record.rows("items")) product(
+                    box,
+                    item,
+                    "${item.optInt("quantity",1)} шт.",
+                    compact = true,
+                )
+                box.addView(text(record.text("status_label"), 11f, color = green))
+                box.addView(
+                    text(
+                        "${record.text("place")}\nЗабрать до ${date(record.text("pickup_until"))}",
+                        10f,
+                        color = muted,
+                    )
+                )
+            }
+            if (listing.rows("items").isEmpty())
+                emptyState(
+                    parent,
+                    "Возвратов к выдаче нет",
+                    "На выбранной площадке нет возвратов для получения",
+                )
+            val page = listing.optInt("page", 1)
+            val pages = listing.optInt("pages", 1)
+            if (pages > 1) {
+                parent.addView(text("Страница $page из $pages", color = muted))
+                if (page > 1)
+                    parent.addView(
+                        button("Предыдущие возвраты", enabled = !controller.busy) {
+                            controller.setReturnsPage(page - 1)
+                        }
+                    )
+                if (page < pages)
+                    parent.addView(
+                        button("Следующие возвраты", enabled = !controller.busy) {
+                            controller.setReturnsPage(page + 1)
+                        }
+                    )
+            }
+        } else {
+            val acts = controller.returns.rows("acts")
+            listHeading(
+                parent,
+                "Акты",
+                acts.size.toString(),
+                "К формированию: ${controller.returns.obj("preview").optInt("acts")}",
+                R.drawable.ic_refresh,
+                "Обновить возвраты",
+            ) {
+                controller.syncReturns()
+            }
+            if (acts.isEmpty())
+                emptyState(parent, "Актов пока нет", "Выберите дату и нажмите «Сформировать акт»")
+            for (act in acts) {
+                val box = card(parent)
+                val top = row()
+                top.addView(
+                    text("Акт №${act.optInt("sequence")}", 16f, true),
+                    LinearLayout.LayoutParams(0, -2, 1f),
+                )
+                top.addView(
+                    iconButton(
+                        R.drawable.ic_arrow,
+                        "Открыть акт №${act.optInt("sequence")}",
+                        !controller.busy && controller.pending == null,
+                    ) {
+                        controller.openAct(act.text("id"))
+                    },
+                    LinearLayout.LayoutParams(dp(36), dp(36)),
+                )
+                box.addView(top)
+                box.addView(
+                    text("${act.text("day")}\n${act.text("account_title")}", 11f, color = muted)
+                )
+                box.addView(
+                    text(
+                        "Отмечено ${act.optInt("marked")} из ${act.optInt("total")} · Не подтверждён",
+                        11f,
+                        color = muted,
+                    )
+                )
+            }
+            for (record in controller.returns.obj("review").rows("items")) card(parent).apply {
+                addView(
+                    text(
+                        "${record.text("posting_number")} · Требуется подтверждение получения",
+                        13f,
+                        true,
+                    )
+                )
+                addView(
+                    button(
+                        "Подтвердить получение",
+                        enabled = !controller.busy && controller.pending == null,
+                    ) {
+                        confirm("Этот возврат фактически получен?") {
+                            controller.confirmReceive(record)
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    private fun tripPdf() {
+        fun open(account: String) =
+            controller.pdf(
+                "/returns/trip.pdf" + if (account.isNotEmpty()) "?account_id=$account" else ""
+            )
+        if (controller.market.isEmpty() || controller.account.isNotEmpty()) {
+            open(controller.account)
+            return
+        }
+        val accounts = controller.selectedAccounts()
+        if (accounts.size == 1) {
+            open(accounts.single().text("id"))
+            return
+        }
+        if (accounts.isEmpty()) return
+        modal = true
+        AlertDialog.Builder(this)
+            .setTitle("Кабинет для листа получения")
+            .setItems(accounts.map { it.text("title") }.toTypedArray()) { _, index ->
+                open(accounts[index].text("id"))
+            }
+            .setNegativeButton("Отмена", null)
+            .setOnDismissListener {
+                modal = false
+                render()
+            }
+            .show()
+    }
+
+    private fun actPage(parent: LinearLayout, current: JSONObject) {
+        listHeading(
+            parent,
+            "Акт №${current.optInt("sequence")}",
+            "",
+            "${current.text("day")} · ${current.text("account_title")}",
+            R.drawable.ic_document,
+            "PDF акта",
+        ) {
+            controller.pdf("/returns/acts/${current.text("id")}/document.pdf")
+        }
+        parent.addView(
+            text(
+                "Отмечено ${current.optInt("marked")} из ${current.optInt("total")}",
+                12f,
+                color = muted,
+            )
+        )
+        val receipt = controller.returnId
+        if (receipt == null) {
+            for ((returnId, lines) in current.rows("lines").groupBy { it.text("return_id") }) {
+                val box = card(parent)
+                box.addView(text(lines.first().text("posting_number"), 16f, true))
+                for (line in lines) box.addView(
+                    text(
+                        "${line.text("name")}\nАртикул ${line.text("article")} · ${line.optInt("quantity")} шт.",
+                        13f,
+                        true,
+                    )
+                )
+                box.addView(
+                    text(
+                        if (lines.all { it.text("decision").isNotEmpty() }) "Обработан"
+                        else "Ожидает приёмки",
+                        11f,
+                        color = if (lines.all { it.text("decision").isNotEmpty() }) green else muted,
+                    )
+                )
+                box.addView(button("Товары возврата") { returnPreview(returnId, lines) })
+            }
+            parent.addView(
+                text("Для приёмки отсканируйте стикер отправления или возврата", 12f, color = muted)
+            )
+        } else {
+            parent.addView(
+                text(
+                    if (controller.receiptDone()) "Возврат обработан. Сканируйте следующий стикер"
+                    else "Сканируйте ШК товара",
+                    color = green,
+                )
+            )
+            for (line in current.rows("lines").filter { it.text("return_id") == receipt }) {
                 val box = card(parent)
                 box.addView(text(line.text("posting_number"), 15f, true))
                 box.addView(text(line.text("name"), 16f, true))
                 box.addView(
                     text(
                         "Артикул ${line.text("article")} · ${line.optInt("scanned")} / ${line.optInt("quantity")}",
-                        13f,
+                        12f,
                         color = muted,
                     )
                 )
@@ -732,163 +1236,64 @@ class MainActivity : ComponentActivity() {
                         }
                     )
             }
-            if (current.optBoolean("can_confirm") && current.text("confirmed_at").isEmpty())
-                parent.addView(
-                    button(
-                        "Подтвердить акт",
-                        true,
-                        !controller.busy && controller.pending == null,
-                    ) {
-                        confirm(
-                            "Подтвердить акт? ЧЗ возвращённых товаров будет отвязан по правилам панели."
-                        ) {
-                            controller.changeAct("confirm")
-                        }
-                    }
-                )
-            parent.addView(
-                button("PDF акта", enabled = !controller.busy) {
-                    controller.pdf("/returns/acts/${current.text("id")}/document.pdf")
-                }
-            )
             parent.addView(
                 button(
-                    "К списку возвратов",
+                    "К возвратам акта",
                     enabled = !controller.busy && controller.pending == null,
                 ) {
-                    controller.leaveAct()
+                    controller.leaveReceipt()
                 }
             )
-            return
         }
+        if (current.optBoolean("can_confirm") && current.text("confirmed_at").isEmpty())
+            parent.addView(
+                button("Подтвердить акт", true, !controller.busy && controller.pending == null) {
+                    confirm(
+                        "Подтвердить акт? ЧЗ возвращённых товаров будет отвязан по правилам панели."
+                    ) {
+                        controller.changeAct("confirm")
+                    }
+                }
+            )
+        if (current.text("confirmed_at").isNotEmpty())
+            parent.addView(text("Акт подтверждён", color = green))
         parent.addView(
-            button(
-                "Дата: ${controller.day}",
-                enabled = !controller.busy && controller.pending == null,
-            ) {
-                pickDay()
+            button("К списку актов", enabled = !controller.busy && controller.pending == null) {
+                controller.leaveAct()
             }
         )
-        parent.addView(
-            button("Обновить возвраты", enabled = !controller.busy && controller.pending == null) {
-                controller.syncReturns()
-            }
-        )
-        if (controller.returnTab == "pickup") {
-            parent.addView(
-                button("Лист получения PDF", enabled = !controller.busy) {
-                    controller.pdf(
-                        "/returns/trip.pdf" +
-                            if (controller.account.isNotEmpty()) "?account_id=${controller.account}"
-                            else ""
-                    )
-                }
-            )
-            for (record in controller.returns.obj("pickup").rows("items")) {
-                val box = card(parent)
-                box.addView(text(record.text("posting_number"), 18f, true))
-                box.addView(
-                    text(
-                        "${market(record.text("marketplace"))} · ${record.text("account_title")}",
-                        13f,
-                        color = muted,
-                    )
-                )
-                for (item in record.rows("items")) product(
-                    box,
-                    item,
-                    "${item.optInt("quantity",1)} шт.",
-                )
-                box.addView(text(record.text("status_label"), color = green))
-                box.addView(
-                    text(
-                        "${record.text("place")}\nЗабрать до ${date(record.text("pickup_until"))}",
-                        12f,
-                        color = muted,
-                    )
-                )
-            }
-            if (controller.returns.obj("pickup").rows("items").isEmpty())
-                parent.addView(text("Возвратов к выдаче нет", color = muted))
-            val listing = controller.returns.obj("pickup")
-            val page = listing.optInt("page", 1)
-            val pages = listing.optInt("pages", 1)
-            if (pages > 1) {
-                parent.addView(text("Страница $page из $pages", color = muted))
-                if (page > 1)
-                    parent.addView(
-                        button("Предыдущие возвраты", enabled = !controller.busy) {
-                            controller.setReturnsPage(page - 1)
-                        }
-                    )
-                if (page < pages)
-                    parent.addView(
-                        button("Следующие возвраты", enabled = !controller.busy) {
-                            controller.setReturnsPage(page + 1)
-                        }
-                    )
-            }
-        } else {
-            val preview = controller.returns.obj("preview")
-            parent.addView(
-                text(
-                    "К составлению актов: ${preview.optInt("acts")} · Возвратов: ${preview.optInt("count")}",
-                    16f,
-                    true,
-                )
-            )
-            parent.addView(
-                button(
-                    "Составить акт",
-                    true,
-                    !controller.busy && controller.pending == null && preview.optInt("count") > 0,
-                ) {
-                    controller.createActs()
-                }
-            )
-            for (act in controller.returns.rows("acts")) card(parent).apply {
-                addView(
-                    text("Акт №${act.optInt("sequence")} · ${act.text("account_title")}", 17f, true)
-                )
-                addView(
-                    text(
-                        "${act.text("day")} · Отмечено ${act.optInt("marked")} из ${act.optInt("total")}",
-                        13f,
-                        color = muted,
-                    )
-                )
-                addView(
-                    button(
-                        "Открыть акт",
-                        enabled = !controller.busy && controller.pending == null,
-                    ) {
-                        controller.openAct(act.text("id"))
-                    }
-                )
-            }
-            for (record in controller.returns.obj("review").rows("items")) card(parent).apply {
-                addView(
-                    text(
-                        "${record.text("posting_number")} · Требуется подтверждение получения",
-                        15f,
-                        true,
-                    )
-                )
-                addView(
-                    button(
-                        "Подтвердить получение",
-                        enabled = !controller.busy && controller.pending == null,
-                    ) {
-                        confirm("Этот возврат фактически получен?") {
-                            controller.confirmReceive(record)
-                        }
-                    }
-                )
-            }
-        }
     }
 
-    private fun product(parent: LinearLayout, item: JSONObject, quantity: String) {
+    private fun returnPreview(id: String, lines: List<JSONObject>) {
+        modal = true
+        val body = column().apply { setPadding(dp(18), dp(8), dp(18), dp(10)) }
+        body.addView(text(lines.firstOrNull()?.text("posting_number").orEmpty(), 16f, true))
+        for (line in lines) body.addView(
+            text(
+                "${line.text("name")}\nАртикул ${line.text("article")} · ${line.optInt("quantity")} шт.",
+                14f,
+            )
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Товары возврата")
+            .setView(ScrollView(this).apply { addView(body) })
+            .setPositiveButton("Закрыть", null)
+            .create()
+            .also {
+                it.setOnDismissListener {
+                    modal = false
+                    render()
+                }
+                it.show()
+            }
+    }
+
+    private fun product(
+        parent: LinearLayout,
+        item: JSONObject,
+        quantity: String,
+        compact: Boolean = false,
+    ) {
         val block = row()
         val image =
             ImageView(this).apply {
@@ -899,10 +1304,11 @@ class MainActivity : ComponentActivity() {
         block.addView(image, LinearLayout.LayoutParams(dp(54), dp(72)).apply { marginEnd = dp(10) })
         ImageLoader.load(item.text("image_url"), image)
         val info = column()
-        info.addView(text(item.text("name"), 15f, true))
+        info.addView(text(item.text("name"), if (compact) 13f else 15f, true))
         info.addView(text("Артикул ${item.text("article","—")} · $quantity", 12f, color = muted))
         val codes = item.strings("codes")
-        if (codes.isNotEmpty()) info.addView(text(codes.joinToString(", "), 11f, color = muted))
+        if (codes.isNotEmpty() && !compact)
+            info.addView(text(codes.joinToString(", "), 11f, color = muted))
         block.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
         parent.addView(
             block,
@@ -1132,111 +1538,160 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun settings() {
-        if (controller.busy || controller.printing) return
-        modal = true
+        if (controller.busy || controller.pending != null) return
+        settingsOpen = true
+        settingsBuilt = false
+        settingsNotice = ""
+        scroll?.scrollTo(0, 0)
+        render()
+    }
+
+    private fun settingsPage(parent: LinearLayout) {
+        settingsActions.clear()
+        val about = card(parent)
+        about.addView(text(controller.user.text("login"), 16f, true))
+        about.addView(text("● Подключено к панели v2", 11f, color = green))
+        val box = card(parent)
+        box.addView(text("Принтер XP-420B", 17f, true))
+        box.addView(text("Прямая печать по локальной сети", 12f, color = muted))
         val saved = vault.get("printer") ?: JSONObject()
-        val box = column().apply { setPadding(dp(20), dp(8), dp(20), dp(12)) }
-        box.addView(
-            text(
-                "${controller.user.text("login")}\nAndroid ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.MODEL}\nПриложение ${BuildConfig.VERSION_NAME}",
-                13f,
-                color = muted,
-            )
-        )
-        box.addView(text("XP-420B · прямая печать TSPL", 18f, true))
-        val host = field("IP принтера, например 192.168.1.100", saved.text("host"))
-        val port =
-            field("Порт", saved.optInt("port", 9100).toString()).apply {
-                inputType = InputType.TYPE_CLASS_NUMBER
-            }
-        val width =
-            field("Ширина тестовой этикетки, мм", saved.optDouble("width", 58.0).toString()).apply {
-                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            }
-        val height =
-            field("Высота тестовой этикетки, мм", saved.optDouble("height", 40.0).toString())
-                .apply {
+        fun setting(
+            target: LinearLayout,
+            label: String,
+            value: String,
+            numeric: Boolean = false,
+        ): EditText {
+            target.addView(text(label, 11f, color = muted))
+            return field(label, value).apply {
+                if (numeric)
                     inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-                }
-        val gap =
-            field("Зазор этикеток, мм", saved.optDouble("gap", 2.0).toString()).apply {
-                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                target.addView(this)
             }
-        val automatic =
-            CheckBox(this).apply {
-                text = "Автопечать при сборке"
-                isChecked = saved.optBoolean("automatic", true)
-            }
-        for (view in listOf(host, port, width, height, gap, automatic)) box.addView(view)
-        box.addView(
-            text(
-                "Телефон/ТСД и принтер должны быть в одной локальной сети. Рабочий размер стикера задаётся в настройках панели. PDF актов А4 открывается отдельно.",
-                12f,
-                color = muted,
+        }
+        val host = setting(box, "IP-адрес принтера", saved.text("host"))
+        val port = setting(box, "Порт", saved.optInt("port", 9100).toString(), true)
+        val paper = row()
+        val left = column()
+        val right = column()
+        paper.addView(left, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
+        paper.addView(right, LinearLayout.LayoutParams(0, -2, 1f))
+        box.addView(paper)
+        val width =
+            setting(
+                left,
+                "Ширина тестовой этикетки, мм",
+                saved.optDouble("width", 58.0).toString(),
+                true,
             )
-        )
+        val height =
+            setting(
+                right,
+                "Высота тестовой этикетки, мм",
+                saved.optDouble("height", 40.0).toString(),
+                true,
+            )
+        val gap = setting(box, "Зазор этикеток, мм", saved.optDouble("gap", 2.0).toString(), true)
+        val automatic =
+            Switch(this).apply {
+                text = "Автопечать при сборке"
+                textSize = 13f
+                isChecked = saved.optBoolean("automatic", true)
+                setPadding(0, dp(10), 0, dp(10))
+            }
+        box.addView(automatic)
         fun save(): Boolean {
+            val h = host.text.toString().trim()
             val p = port.text.toString().toIntOrNull()
             val w = width.text.toString().replace(',', '.').toDoubleOrNull()
-            val h = height.text.toString().replace(',', '.').toDoubleOrNull()
+            val heightValue = height.text.toString().replace(',', '.').toDoubleOrNull()
             val g = gap.text.toString().replace(',', '.').toDoubleOrNull()
             if (
-                p == null ||
+                h.contains('/') ||
+                    h.contains(':') ||
+                    h.any { it.isWhitespace() } ||
+                    p == null ||
                     p !in 1..65535 ||
                     w == null ||
                     w !in 20.0..108.0 ||
-                    h == null ||
-                    h !in 10.0..300.0 ||
+                    heightValue == null ||
+                    heightValue !in 10.0..300.0 ||
                     g == null ||
                     g !in 0.0..10.0
             ) {
-                Toast.makeText(this, "Проверьте порт и размер этикетки", Toast.LENGTH_LONG).show()
+                settingsNotice = "Проверьте IP, порт и размер этикетки"
+                updateSettingsStatus()
                 return false
             }
-            vault.put(
-                "printer",
-                json(
-                    "host" to host.text.toString().trim(),
-                    "port" to p,
-                    "width" to w,
-                    "height" to h,
-                    "gap" to g,
-                    "automatic" to automatic.isChecked,
-                ),
-            )
-            return true
+            return try {
+                vault.put(
+                    "printer",
+                    json(
+                        "host" to h,
+                        "port" to p,
+                        "width" to w,
+                        "height" to heightValue,
+                        "gap" to g,
+                        "automatic" to automatic.isChecked,
+                    ),
+                )
+                true
+            } catch (e: Exception) {
+                settingsNotice = e.message ?: "Не удалось сохранить настройки"
+                updateSettingsStatus()
+                false
+            }
         }
-        val dialog =
-            AlertDialog.Builder(this)
-                .setTitle("Настройки приложения")
-                .setView(ScrollView(this).apply { addView(box) })
-                .setNegativeButton("Закрыть", null)
-                .setNeutralButton("Тест печати", null)
-                .setPositiveButton("Сохранить", null)
-                .create()
+        val actions = row()
+        val test =
+            button("Тест печати", enabled = !controller.printing) {
+                if (save()) {
+                    settingsNotice = "Отправляем тест…"
+                    controller.testPrinter()
+                }
+            }
+        val saveButton =
+            button("Сохранить", true, !controller.printing) {
+                if (save()) {
+                    settingsNotice = "Настройки сохранены"
+                    updateSettingsStatus()
+                }
+            }
+        actions.addView(test, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
+        actions.addView(saveButton, LinearLayout.LayoutParams(0, -2, 1f))
+        box.addView(actions)
+        settingsActions.add(test)
+        settingsActions.add(saveButton)
+        settingsFeedback = text(settingsNotice, 12f, color = muted)
+        box.addView(settingsFeedback)
         box.addView(
-            button(
-                "Выйти из панели",
-                enabled = controller.api != null && controller.pending == null,
-            ) {
-                dialog.dismiss()
-                controller.logout()
-            }
+            text(
+                "ТСД и принтер должны быть в одной сети. Размер рабочей этикетки задаётся в панели.",
+                11f,
+                color = muted,
+            )
         )
-        dialog.setOnDismissListener {
-            modal = false
-            render()
-        }
-        dialog.show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            if (save()) dialog.dismiss()
-        }
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-            if (save()) {
-                dialog.dismiss()
-                controller.testPrinter()
-            }
-        }
+        card(parent)
+            .addView(
+                text(
+                    "О приложении\nPack Склад ${BuildConfig.VERSION_NAME}\nAndroid ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.MODEL}",
+                    13f,
+                    color = muted,
+                )
+            )
+        parent.addView(
+            button("Выйти из панели", enabled = controller.pending == null) { controller.logout() }
+        )
+    }
+
+    private fun updateSettingsStatus() {
+        if (!controller.printing && settingsNotice == "Отправляем тест…")
+            settingsNotice = controller.printerMessage
+        settingsFeedback?.text = settingsNotice.ifEmpty { controller.printerMessage }
+        for (view in settingsActions) view.isEnabled = !controller.printing
+        for ((section, view) in navItems) view.isEnabled =
+            !controller.busy &&
+                controller.pending == null &&
+                (section == "settings" || section in controller.user.strings("sections"))
     }
 
     private fun openPdf(file: File) {
@@ -1267,8 +1722,14 @@ class MainActivity : ComponentActivity() {
 
     private fun back() {
         if (controller.busy || controller.pending != null) return
+        if (settingsOpen) {
+            settingsOpen = false
+            settingsBuilt = false
+            render()
+            return
+        }
         if (controller.act != null) {
-            controller.leaveAct()
+            if (controller.returnId != null) controller.leaveReceipt() else controller.leaveAct()
             return
         }
         if (controller.session != null) {
