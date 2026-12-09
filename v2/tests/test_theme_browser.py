@@ -124,7 +124,7 @@ def test_all_sections_fit_and_icons_stay_centered(theme_page, width):
                 page.locator("[data-printer-rows] > tr").get_by_label("Принтер", exact=True)
             ).to_have_count(7)
         result = geometry(page)
-        assert result["background"] == "rgb(247, 245, 244)"
+        assert result["background"] == "rgb(248, 249, 250)"
         assert not result["overflow"], (route, width)
         assert not result["misaligned"], (route, result["misaligned"])
         assert not result["misalignedText"], (route, result["misalignedText"])

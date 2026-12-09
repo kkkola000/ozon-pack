@@ -1,26 +1,28 @@
 :root {
-  --warn: #3566b8;
-  --warn-soft: rgba(53,102,184,.07);
-  --canvas:#f7f5f4;
+  --warn: #2864db;
+  --warn-soft: #edf3ff;
+  --canvas:#f8f9fa;
   --bg:#fff;
-  --surface:#f7f5f4;
-  --surface-2:#f7f5f4;
-  --line:#d3d3d3;
-  --line-strong:#b4b4b4;
+  --surface:#f3f4f6;
+  --surface-2:#f3f5f8;
+  --line:#e2e5e9;
+  --line-strong:#b7c0cd;
   --text:#000;
-  --muted:rgba(0,0,0,.58);
+  --muted:#536073;
+  --neutral:#8792a1;
+  --row-hover:#fafbfd;
   --accent:#000;
   --accent-hover:#262626;
-  --accent-soft:#f7f5f4;
-  --info:#3566b8;
-  --info-soft:rgba(53,102,184,.07);
+  --accent-soft:#f3f5f8;
+  --info:#2864db;
+  --info-soft:#edf3ff;
   --ok:#247047;
-  --ok-soft:rgba(36,112,71,.07);
+  --ok-soft:#eaf7ef;
   --err:#bd3c3c;
-  --err-soft:rgba(189,60,60,.07);
+  --err-soft:#fceef0;
   --lime:#c0ffa4;
   --radius:20px;
-  --shadow:none;
+  --shadow:0 4px 22px rgba(30,49,76,.035);
 }
 
 .account-card + .account-card, .account-add {

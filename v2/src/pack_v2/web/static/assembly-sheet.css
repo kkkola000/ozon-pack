@@ -20,4 +20,10 @@ img { object-fit: contain; max-width: 100%; aspect-ratio: 3 / 4; }
 .postings { margin-top: 5px; font-size: 10px; }
 thead { display: table-header-group; }
 tr { break-inside: avoid; }
+@media screen {
+  html { background:#f8f9fa; }
+  header p,.sheet-actions { color:#536073; }
+  button,th,td { border-color:#e2e5e9; }
+  th { background:#f3f4f6; }
+}
 @media print { html, body { background: #fff; } body { margin: 0; padding: 0; max-width: none; } .sheet-actions, [data-a4-status], .ui-symbols { display: none; } }

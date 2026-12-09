@@ -17,3 +17,8 @@
 .picking-sheet .postings { margin-top:1.3mm; font-size:8.25pt; }
 .picking-sheet thead { display:table-header-group; }
 .picking-sheet tr { break-inside:avoid; }
+@media screen {
+ .picking-sheet th,.picking-sheet td { border-bottom-color:var(--line,#e2e5e9); }
+ .picking-sheet th { background:var(--surface,#f3f4f6); color:var(--muted,#536073); }
+ .picking-sheet header p { color:var(--muted,#536073); }
+}
