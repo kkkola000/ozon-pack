@@ -22,6 +22,7 @@ class AuthBodyLimit:
                 "/orders/sync",
                 "/products/sync",
                 "/api/v2/system-update",
+                "/api/v2/mobile",
             )
         )
         if scope["type"] != "http" or scope.get("method") not in {"POST", "PATCH"} or not protected:

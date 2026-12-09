@@ -51,6 +51,7 @@ from pack_v2.modules.instance_data.public import InstanceData
 from pack_v2.modules.legacy_import.api import build_router as legacy_router
 from pack_v2.modules.legacy_import.public import LegacyMigration
 from pack_v2.modules.marking.public import Marking
+from pack_v2.modules.mobile.api import build_router as mobile_router
 from pack_v2.modules.operations.api import build_router as operations_router
 from pack_v2.modules.operations.public import Operations
 from pack_v2.modules.orders.api import build_router as orders_router
@@ -101,6 +102,7 @@ def create_app(
     )
     app.state.settings, app.state.db = settings, db
     app.state.identity = Identity(db, settings)
+    app.include_router(mobile_router())
     app.state.updates = Updates(db, settings)
     app.include_router(updates_router())
     app.state.connections = Connections(
@@ -218,7 +220,9 @@ def create_app(
     app.state.templates.env.globals["market_title"] = market_title
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     app.add_middleware(AuthBodyLimit)
-    app.add_middleware(UpdateMaintenance, directory=settings.updates_state_dir if settings.updates_enabled else None)
+    app.add_middleware(
+        UpdateMaintenance, directory=settings.updates_state_dir if settings.updates_enabled else None
+    )
     app.mount("/static-v2", StaticFiles(directory=web / "static"), name="static-v2")
 
     @app.middleware("http")
