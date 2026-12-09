@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_product_ui.html' import shop,photo,picker %}
+{% from '_product_ui.html' import shop,photo,picker,selection %}
 {% block content %}
 <section class="products-page" data-catalog-workspace data-cab="{{ refresh_ids|join(',') }}" data-empty-scope="{{ 'true' if empty_scope else 'false' }}" data-tab="{{ tab }}">
   <div class="section-heading products-heading">
@@ -51,14 +51,15 @@
     <div class="warehouse-subtabs products-actions"><a class="chip {{ 'active' if view=='new' }}" href="{{ url(view='new',page=1) }}">Новые</a><a class="chip {{ 'active' if view=='linked' }}" href="{{ url(view='linked',page=1) }}">Сопоставленные</a><a class="chip {{ 'active' if view=='skipped' }}" href="{{ url(view='skipped',page=1) }}">Не сопоставлять</a>{% if user.can('settings') %}<button class="btn" type="button" data-catalog-link>+ Сопоставить вручную</button>{% endif %}</div>
   {% endif %}
   {% if tab=='match' and view in ('new','skipped') %}
-    <div class="catalog-summary"><span class="muted small">{{ result.total }} предложений · совпадение артикула требует подтверждения</span>{% if user.can('settings') and view=='new' and result['items'] %}<button class="btn small" type="button" data-confirm-selected>Подтвердить выбранные</button>{% endif %}</div>
+    <div class="catalog-summary"><span class="muted small">{{ result.total }} предложений · совпадение артикула требует подтверждения</span>{% if user.can('settings') and view=='new' and result['items'] %}{{ selection() }}<button class="btn small" type="button" data-confirm-selected disabled>Подтвердить выбранные</button>{% endif %}</div>
     {% include '_product_matches.html' %}
   {% else %}
+  {% if user.can('settings') and result['items'] %}<div class="catalog-summary products-selection-bar">{{ selection() }}<button class="btn small" type="button" data-catalog-link-selected disabled>Сопоставить выбранные</button></div>{% endif %}
   <section class="panel products-table"><div class="table-scroll"><table>
     <thead><tr><th>Товар</th><th>Карточки площадок</th><th>Тип товара</th><th></th></tr></thead>
     <tbody>{% for item in result['items'] %}{% set href='/products/items/'~item.id if item.id else '/products/offers/'~item.offer_id %}
       <tr data-product-row>
-        <td><div class="product-name products-name">{{ photo(item) }}<div>
+        <td><div class="product-name products-name">{% if user.can('settings') %}<input type="checkbox" data-product-select="{{ item.cards|tojson|forceescape }}" aria-label="Выбрать товар {{ item.name }}">{% endif %}{{ photo(item) }}<div>
           <a class="warehouse-name" href="{{ href }}">{{ item.name }}</a>
           <div class="muted small products-article">Артикул {{ item.article or '—' }}</div>
           <div class="products-codes">{% for code in item.codes[:3] %}<div class="code-value">{{ code }}</div>{% else %}<span class="muted small">Штрихкод не указан</span>{% endfor %}

@@ -15,6 +15,14 @@
 .products-sync { margin:0 0 24px; color:var(--muted); font-size:12px; }
 .products-sync>summary { margin-bottom:14px; }
 .products-actions { margin:0 0 20px; }
+.products-selection-controls { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
+.products-select-all { display:inline-flex; align-items:center; gap:9px; margin:0; color:var(--text); font-size:13px; cursor:pointer; }
+.products-select-all input,.products-name>input[type=checkbox] { flex:0 0 auto; margin:0; }
+.products-selection-bar { margin:0 0 14px; }
+.products-page .catalog-summary { flex-wrap:wrap; margin-bottom:14px; }
+.products-table tr.is-selected>td { background:var(--surface-2); }
+.warehouse-match.is-selected { outline:1px solid var(--text); outline-offset:-1px; }
+.catalog-picker [data-picker-selection] { margin:12px 0; }
 .products-table { margin:0; }
 .products-table table { min-width:830px; table-layout:fixed; }
 .products-table th:first-child { width:51%; }

@@ -35,7 +35,7 @@
   }
   async function run(operation) {
     if (busy || unknown) return;
-    busy = true; buttons(true); notice('');
+    busy = true; buttons(true); syncSelection(); syncPickerSelection(); notice('');
     try { await operation(); }
     catch (error) {
       notice(error.message, true);
@@ -49,9 +49,40 @@
         });
         message.append(document.createTextNode(' '), retry);
       }
-    } finally { busy = false; buttons(false); }
+    } finally { busy = false; buttons(false); syncSelection(); syncPickerSelection(); }
   }
   const entry = c => ({ id: c.id, revision: c.revision, product_id: c.product_id, product_revision: c.product_revision });
+  const selections = () => [...root.querySelectorAll('[data-product-select], [data-match-select]')];
+  const selectedCards = () => [...new Map(selections().filter(c => c.checked && c.hasAttribute('data-product-select'))
+    .flatMap(c => JSON.parse(c.dataset.productSelect)).map(c => [c.id, c])).values()];
+  function syncSelection() {
+    const choices = selections().filter(c => !c.dataset.selectionDone);
+    const selected = choices.filter(c => c.checked);
+    const master = root.querySelector('[data-catalog-select-all]');
+    if (master) {
+      master.checked = choices.length > 0 && selected.length === choices.length;
+      master.indeterminate = selected.length > 0 && selected.length < choices.length;
+      master.disabled = busy || !!unknown || !choices.length;
+    }
+    for (const c of selections()) {
+      c.disabled = busy || !!unknown || !!c.dataset.selectionDone;
+      c.closest('[data-product-row], [data-match-group]')?.classList.toggle('is-selected', c.checked);
+    }
+    const count = root.querySelector('[data-catalog-selected-count]');
+    if (count) count.textContent = `Выбрано: ${selected.length}`;
+    const link = root.querySelector('[data-catalog-link-selected]');
+    if (link) link.disabled = busy || !!unknown || selectedCards().length < 2;
+    const confirmSelected = root.querySelector('[data-confirm-selected]');
+    if (confirmSelected) confirmSelected.disabled = busy || !!unknown || !selected.length;
+  }
+  root.querySelector('[data-catalog-select-all]')?.addEventListener('change', event => {
+    if (busy || unknown) return;
+    selections().filter(c => !c.disabled).forEach(c => { c.checked = event.target.checked; });
+    syncSelection();
+  });
+  root.addEventListener('change', event => {
+    if (event.target.matches('[data-product-select], [data-match-select]')) syncSelection();
+  });
   function saved(result, composition = false) { dirty = false; location.assign('/products/items/' + result.id + (composition ? '/composition' : '?saved=1')); }
   async function ensureProduct(row) {
     if (row.id && row.own_codes) return row;
@@ -104,9 +135,34 @@
     const groups = [...root.querySelectorAll('[data-match-group]')].filter(g => g.querySelector('[data-match-select]')?.checked);
     if (!groups.length) return notice('Выберите предложения для подтверждения.', true);
     if (!confirm(`Подтвердить выбранные совпадения (${groups.length})? Проверьте модель, размер и цвет.`)) return;
-    run(async () => { let count = 0; try { for (const group of groups) { await confirmGroup(group); count++; group.querySelector('[data-match-select]').checked = false; } notice(`Подтверждено: ${count}. Обновите список.`); } catch (e) { throw new Error(`Подтверждено: ${count}. ${e.message}`); } });
+    run(async () => { let count = 0; try { for (const group of groups) { await confirmGroup(group); count++; const checkbox=group.querySelector('[data-match-select]');checkbox.checked=false;checkbox.dataset.selectionDone='true';syncSelection(); } notice(`Подтверждено: ${count}. Обновите список.`); } catch (e) { throw new Error(`Подтверждено: ${count}. ${e.message}`); } });
   });
-  let pickerMode = null, picked = new Map(), lookupPage = 1, lookupSequence = 0, lookupTimer, lookupController;
+  let pickerMode = null, picked = new Map(), lookupRows = new Map(), lookupLoading = false;
+  let lookupPage = 1, lookupSequence = 0, lookupTimer, lookupController;
+  function syncPickerSelection() {
+    if (!dialog) return;
+    const toolbar = dialog.querySelector('[data-picker-selection]');
+    toolbar.hidden = !['link', 'attach'].includes(pickerMode);
+    const master = dialog.querySelector('[data-picker-select-all]');
+    const selected = [...lookupRows.keys()].filter(id => picked.has(id)).length;
+    master.checked = lookupRows.size > 0 && selected === lookupRows.size;
+    master.indeterminate = selected > 0 && selected < lookupRows.size;
+    master.disabled = busy || !!unknown || lookupLoading || !lookupRows.size;
+    dialog.querySelector('[data-picker-selected-count]').textContent = `Выбрано: ${picked.size}`;
+  }
+  function pickCards(cards) {
+    const next = new Map([...picked, ...cards.map(c => [c.id, c])]);
+    if (next.size > 100) {
+      const error = dialog.querySelector('[data-picker-error]');error.textContent='Для одного сопоставления выберите не больше 100 карточек.';error.hidden=false;
+      syncPickerSelection(); return;
+    }
+    picked = next; selectedRows();
+  }
+  dialog?.querySelector('[data-picker-select-all]').addEventListener('change', event => {
+    if (busy || unknown || lookupLoading) return;
+    if (event.target.checked) pickCards([...lookupRows.values()]);
+    else { for (const id of lookupRows.keys()) picked.delete(id); selectedRows(); }
+  });
   function selectedRows() {
     const target = dialog.querySelector('[data-picker-selected]'); target.replaceChildren();
     const candidates = pickerMode === 'attach' ? [...item.cards, ...picked.values()] : [...picked.values()];
@@ -123,10 +179,12 @@
     const choice = dialog.querySelector('[data-recipe-choice]'); choice.hidden = recipeSources.size < 2;
     const select = dialog.querySelector('[data-recipe-source]'); select.replaceChildren(new Option('Выберите состав', ''));
     for (const [id, name] of recipeSources) select.add(new Option(name, id));
+    syncPickerSelection();
   }
   async function lookup(append = false) {
     const sequence = ++lookupSequence;
     lookupController?.abort(); lookupController = new AbortController();
+    lookupLoading = true; syncPickerSelection();
     const q = dialog.querySelector('[data-picker-search]').value;
     const cab = dialog.querySelector('[data-picker-cab]').value;
     const endpoint = pickerMode === 'component' ? 'warehouse' : 'offers';
@@ -135,31 +193,40 @@
       const response = await fetch(`/api/v2/catalog/${endpoint}?${params}`, { credentials: 'same-origin', signal: lookupController.signal });
       if (!response.ok) throw new Error('Не удалось загрузить каталог.');
       const data = await response.json(); if (sequence !== lookupSequence) return;
-      const list = dialog.querySelector('[data-picker-results]'); if (!append) list.replaceChildren();
+      const list = dialog.querySelector('[data-picker-results]'); if (!append) { list.replaceChildren(); lookupRows.clear(); }
       for (const row of data.items) {
+        lookupRows.set(row.id, row);
         const el = make('div', 'catalog-picker-row'); const info = make('div'); info.append(make('b', '', row.name), make('div', 'muted small', `${row.article || '—'}${row.account_title ? ' · ' + row.account_title : ''}`), make('div', 'code-value', row.codes.join(', ')));
         if (row.product_id) info.append(make('span', 'badge', 'В сопоставленном товаре'));
         const choose = make('button', 'btn small', 'Выбрать'); choose.type = 'button'; choose.addEventListener('click', () => {
-          if (busy || unknown) return;
+          if (busy || unknown || lookupLoading) return;
           if (pickerMode === 'component') return run(async () => { const product = await ensureProduct(row); if (product.id === item.id) throw new Error('Товар не может входить в собственный состав.'); const previous = parts.find(p => p.id === product.id); if (previous) previous.quantity++; else parts.push({ ...product, quantity: 1 }); dirty = true; renderParts(); dialog.close(); });
           if (pickerMode === 'new-set' || pickerMode === 'new-kit') return run(async () => { const product = await ensureProduct(row); dirty = false; location.assign(`/products/items/${product.id}/composition?kind=${pickerMode === 'new-kit' ? 'kit' : 'set'}`); });
-          picked.set(row.id, row); selectedRows();
+          pickCards([row]);
         }); el.append(info, choose); list.append(el);
       }
       dialog.querySelector('[data-picker-count]').textContent = `${data.total} карточек · страница ${data.page} из ${data.pages}`;
       dialog.querySelector('[data-picker-more]').hidden = data.page >= data.pages;
     } catch (error) { if (error.name !== 'AbortError') { const target = dialog.querySelector('[data-picker-error]'); target.textContent = error.message; target.hidden = false; } }
+    finally { if (sequence === lookupSequence) { lookupLoading = false; syncPickerSelection(); } }
   }
-  function openPicker(mode) {
+  function openPicker(mode, initial = []) {
     if (busy || unknown) return;
     if (dirty && mode !== 'component') return notice('Сначала сохраните изменения карточки.', true);
-    pickerMode = mode; picked = new Map(); lookupPage = 1;
+    pickerMode = mode; picked = new Map(initial.map(c => [c.id, c])); lookupRows = new Map(); lookupPage = 1;
     dialog.querySelector('[data-picker-title]').textContent = mode === 'component' ? 'Добавить компонент' : mode.startsWith('new-') ? 'Выберите товар, который собирается по составу' : 'Сопоставить карточки';
     dialog.querySelector('[data-picker-search]').value = ''; dialog.querySelector('[data-picker-error]').hidden = true;
     dialog.querySelector('[data-picker-save]').hidden = ['component', 'new-set', 'new-kit'].includes(mode);
     selectedRows(); dialog.showModal(); lookup(); dialog.querySelector('[data-picker-search]').focus();
   }
   root.querySelector('[data-catalog-link]')?.addEventListener('click', () => openPicker('link'));
+  root.querySelector('[data-catalog-link-selected]')?.addEventListener('click', () => {
+    if (selections().some(c => c.checked && c.hasAttribute('data-product-select') && !JSON.parse(c.dataset.productSelect).length))
+      return notice('У выбранного товара нет карточек площадки. Сначала добавьте карточки в его редакторе.', true);
+    const cards = selectedCards();
+    if (cards.length > 100) return notice('Для одного сопоставления выберите не больше 100 карточек.', true);
+    if (cards.length >= 2) openPicker('link', cards);
+  });
   root.querySelector('[data-catalog-attach]')?.addEventListener('click', () => openPicker('attach'));
   root.querySelector('[data-add-component]')?.addEventListener('click', () => openPicker('component'));
   root.querySelectorAll('[data-new-composition]').forEach(b => b.addEventListener('click', () => openPicker('new-' + b.dataset.newComposition)));
@@ -201,5 +268,5 @@
     img.addEventListener('error', fallback, { once: true });
     if (img.complete && !img.naturalWidth) fallback();
   });
-  ownRows(); renderParts();
+  ownRows(); renderParts(); syncSelection(); syncPickerSelection();
 })();
