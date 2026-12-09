@@ -224,12 +224,9 @@ def test_automatic_filters_preserve_context_and_wait_for_a_valid_period(order_pa
     search = page.locator('.orders-filters input[name="q"]')
     url = page.url
     search.fill("ii-test-2")
-    page.get_by_role("heading", name="Заказы", exact=True).click()
-    expect(page).to_have_url(url)
-    expect(page.locator("[data-shipment-id]")).to_have_count(2)
-    page.locator(".orders-filters").get_by_role("button", name="Найти", exact=True).click()
     expect(page).to_have_url(re.compile(r"q=ii-test-2"))
     expect(page.locator("[data-shipment-id]")).to_have_count(1)
+    expect(search).to_be_focused()
     search.fill("PF-M02")
     search.press("Enter")
     expect(page).to_have_url(url)

@@ -13,6 +13,7 @@
   {% if active_tab=='pack' %}<link rel="stylesheet" href="/static-v2/orders-sheet.css?v={{ version }}"><link rel="stylesheet" href="/static-v2/picking-sheet.css?v={{ version }}">{% endif %}
   <script src="/static-v2/app.js?v={{ version }}" defer></script>
   <script src="/static-v2/controls.js?v={{ version }}" defer></script>
+  <script src="/static-v2/filters.js?v={{ version }}" defer></script>
   {% if user and (active_tab=='pack' or selected|default('') == 'printing') %}<script src="/static-v2/downloads.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab in ('returns','reports') %}<script src="/static-v2/returns.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab=='returns' %}<script src="/static-v2/returns-workspace.js?v={{ version }}" defer></script>{% endif %}
@@ -22,7 +23,7 @@
   {% if selected|default('') == 'printing' %}<script src="/static-v2/report-settings.js?v={{ version }}" defer></script>{% endif %}
   {% if selected|default('') == 'returns' %}<script src="/static-v2/return-settings.js?v={{ version }}" defer></script>{% endif %}
   {% if selected|default('') == 'printing' %}<script src="/static-v2/printing-settings.js?v={{ version }}" defer></script>{% endif %}
-  {% if active_tab=='orders' %}<script src="/static-v2/order-filters.js?v={{ version }}" defer></script><script src="/static-v2/order-refresh.js?v={{ version }}" defer></script><script src="/static-v2/order-operations.js?v={{ version }}" defer></script>{% endif %}
+  {% if active_tab=='orders' %}<script src="/static-v2/order-refresh.js?v={{ version }}" defer></script><script src="/static-v2/order-operations.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab=='stickers' %}<script src="/static-v2/stickers.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab=='products' %}<script src="/static-v2/products.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab=='products' %}<script src="/static-v2/matching-table.js?v={{ version }}" defer></script>{% endif %}

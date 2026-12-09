@@ -20,7 +20,7 @@
   </nav>
   <p class="notice" data-returns-message hidden role="status"></p>
   {% if selected_tab == 'pickup' %}
-  <form class="panel catalog-filters returns-search" method="get" action="/returns">
+  <form class="panel catalog-filters returns-search" method="get" action="/returns" data-auto-filters>
     <input type="hidden" name="tab" value="pickup"><input type="hidden" name="account_id" value="{{ selected_account or '' }}">
     <label class="returns-day-filter">Дата возвратов · МСК<input type="date" name="day" data-return-day value="{{ selected_day }}" max="{{ today }}" aria-label="Дата возвратов" required></label>
     <label>Поиск<input name="q" type="search" value="{{ q }}" maxlength="256" placeholder="Номер отправления, возврата или штрихкод"></label>

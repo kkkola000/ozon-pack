@@ -1,7 +1,11 @@
 """Real-page geometry checks for the approved monochrome theme and portrait photos."""
 
 import shutil
+from datetime import date, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
+from urllib.parse import parse_qs, urlparse
 from uuid import UUID
 
 import pytest
@@ -82,6 +86,144 @@ def geometry(page):
       return {overflow:document.documentElement.scrollWidth>innerWidth, misaligned, misalignedText, photos,
         background:getComputedStyle(document.body).backgroundColor};
     }""")
+
+
+@pytest.fixture
+def filter_page(theme_page, client):
+    """A local HTTP bridge exercises native POST redirects, which page.route bypasses."""
+    class Handler(BaseHTTPRequestHandler):
+        def handle_request(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            response = client.request(self.command, self.path, headers=dict(self.headers), content=body)
+            self.send_response(response.status_code)
+            for name, value in response.headers.items():
+                if name.lower() not in {"content-length", "transfer-encoding", "content-encoding"}:
+                    self.send_header(name, value)
+            self.send_header("Content-Length", str(len(response.content)))
+            self.end_headers()
+            self.wfile.write(response.content)
+
+        do_GET = do_POST = handle_request
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    while server.server_port == 50002:  # Reserved Cloud service port.
+        server.server_close()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield theme_page, f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_all_lists_apply_selected_filters_without_find(filter_page):
+    page, origin = filter_page
+    cases = [
+        ("/orders", "account_id", None),
+        ("/products", "market", "ozon"),
+        ("/returns", "day", None),
+        ("/reports", "account_id", None),
+        ("/reports/returns", "account_id", None),
+        ("/reports/stickers", "account_id", None),
+        ("/logs", "account_id", None),
+        ("/reports/legacy", "category", "events"),
+    ]
+    for path, name, value in cases:
+        assert page.goto(origin + path).status == 200
+        form = page.locator("form[data-auto-filters]")
+        expect(form).to_have_count(1)
+        field = form.locator(f"[name={name}]")
+        if name == "day":
+            value = (date.fromisoformat(field.input_value()) - timedelta(days=1)).isoformat()
+        elif value is None:
+            value = field.locator("option").nth(1).get_attribute("value")
+        with page.expect_response(
+            lambda response, path=path: response.request.is_navigation_request()
+            and response.request.method == "GET" and urlparse(response.url).path == path
+        ):
+            if name == "day":
+                field.fill(value)
+            else:
+                field.select_option(value)
+        expect(field).to_have_value(value)
+        if path != "/reports/stickers":
+            assert parse_qs(urlparse(page.url).query)[name] == [value]
+
+
+def test_text_search_debounces_restores_caret_and_resets_page(filter_page):
+    page, origin = filter_page
+    page.goto(origin + "/logs?page=3")
+    requests = []
+    page.on("request", lambda request: requests.append(request) if request.is_navigation_request() else None)
+    search = page.locator("[data-auto-filters] input[name=q]")
+    search.fill("A")
+    search.fill("AB")
+    search.fill("ABC")
+    page.wait_for_url("**/logs?**q=ABC")
+    expect(search).to_be_focused()
+    assert search.evaluate("e => e.selectionStart") == 3
+    assert len(requests) == 1
+    assert "page" not in parse_qs(urlparse(page.url).query)
+    search.fill("ABC")
+    page.wait_for_timeout(650)
+    assert len(requests) == 1
+    search.fill("Запрос с Enter")
+    search.press("Enter")
+    expect(search).to_have_value("Запрос с Enter")
+    page.wait_for_url("**/logs?**q=*")
+    expect(page.locator("[data-auto-filters]")).not_to_have_attribute("aria-busy", "true")
+    page.wait_for_timeout(650)
+    assert len(requests) == 2
+
+
+def test_composing_text_waits_until_input_is_complete(filter_page):
+    page, origin = filter_page
+    page.goto(origin + "/products")
+    search = page.locator("[data-auto-filters] input[name=q]")
+    search.focus()
+    search.evaluate("e => {e.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true})); e.value='Тов'; e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));}")
+    page.wait_for_timeout(650)
+    assert page.url == origin + "/products"
+    search.evaluate("e => {e.value='Товар'; e.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true}));}")
+    page.wait_for_url("**/products?**q=*")
+    expect(search).to_have_value("Товар")
+    expect(search).to_be_focused()
+
+
+def test_sticker_auto_search_uses_post_and_keeps_code_out_of_url(filter_page):
+    page, origin = filter_page
+    page.goto(origin + "/reports/stickers")
+    requests = []
+    page.on("request", lambda request: requests.append(request) if request.is_navigation_request() else None)
+    code = "0104660291070982215LYt2UggT*5gI91EE92JGnr14nXYedcp3o7pJlmZxCT/MhARgMYHaJFcnPwr6M="
+    search = page.locator("[data-auto-filters] input[name=q]")
+    search.fill(code)
+    page.wait_for_url("**/reports/stickers?search=*")
+    expect(search).to_have_value(code)
+    expect(search).to_be_focused()
+    assert code not in page.url and "04660291070982" not in page.url
+    assert [request.method for request in requests] == ["POST", "GET"]
+    assert "csrf=" in requests[0].post_data
+    since, until = page.get_by_label("Дата с", exact=True), page.get_by_label("Дата по", exact=True)
+    until.fill("2026-12-08")
+    expect(until).to_have_value("2026-12-08")
+    page.wait_for_timeout(250)
+    before = len(requests)
+    since.fill("2026-12-09")
+    expect(until).to_have_js_property("validationMessage", "Дата окончания периода не может быть раньше даты начала.")
+    page.wait_for_timeout(650)
+    assert len(requests) == before
+    until.fill("2026-12-10")
+    expect(until).to_have_value("2026-12-10")
+    page.wait_for_timeout(250)
+    assert len(requests) == before + 2
 
 
 @pytest.mark.parametrize("width", [1440, 1024, 390])

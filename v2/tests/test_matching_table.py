@@ -21,7 +21,7 @@ from test_warehouse import warehouse as warehouse  # noqa: F401
 from test_warehouse_browser import browser_page as browser_page  # noqa: F401
 
 from pack_v2.modules.catalog import matching_xlsx as xlsx
-from pack_v2.modules.catalog.models import CatalogCommand, Offer, Product
+from pack_v2.modules.catalog.models import CatalogCommand, Offer, OfferCode, Product
 from pack_v2.shared.errors import Conflict, DomainError
 
 
@@ -89,6 +89,32 @@ def test_previewed_stale_offer_cannot_be_written(sheets, owner, db):
     with pytest.raises(Conflict, match="изменились"):
         service.apply(owner, uuid4(), plan)
     assert counts(db) == (0, 0)
+
+
+def test_export_is_filled_with_all_product_pages_and_preserves_codes(sheets, setup_catalog, owner, db):
+    service, (account, _) = sheets
+    with db.transaction() as tx:
+        for n in range(40):
+            offer = Offer(account_id=account, name=f"Товар для таблицы {n}", article=f"TABLE-{n:03d}")
+            tx.add(offer)
+            tx.flush()
+            tx.add(OfferCode(offer_id=offer.id, kind="barcode", value=f"000{n:010d}", origin="marketplace"))
+    assert service.warehouse.listing(owner, query="TABLE-")["pages"] == 2
+    book = load_workbook(io.BytesIO(service.export(owner, query="TABLE-")))
+    rows = list(book[xlsx.SHEET].iter_rows(min_row=2, values_only=True))
+    book.close()
+    assert len(rows) == 40
+    assert {row[4] for row in rows} == {f"Товар для таблицы {n}" for n in range(40)}
+    assert {row[5] for row in rows} == {f"TABLE-{n:03d}" for n in range(40)}
+    assert {row[6] for row in rows} == {f"000{n:010d}" for n in range(40)}
+    assert all(row[0] and row[1] == "Ozon" and row[2] and row[7] == "Да" and row[8] for row in rows)
+
+
+def test_empty_export_explains_how_to_load_products(sheets, owner):
+    service, _ = sheets
+    for filters in ({"query": "NO-SUCH-TABLE-PRODUCT"}, {"market": "avito"}):
+        with pytest.raises(DomainError, match="Нет товаров для выгрузки"):
+            service.export(owner, **filters)
 
 
 def test_export_filter_keeps_whole_groups_and_splitting_is_reported(sheets, owner):

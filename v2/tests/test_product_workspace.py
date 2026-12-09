@@ -78,7 +78,7 @@ def test_archive_and_legacy_match_routes_remain_available(warehouse, setup_catal
         assert client.get(f"/products?tab=match&view={view}").status_code == 200
 
 
-def test_product_layout_codes_follow_article_and_filters_wait_for_find(browser_page):
+def test_product_layout_codes_follow_article_and_filters_apply_automatically(browser_page):
     page = browser_page
     page.goto("http://testserver/products")
     assert page.locator(".products-table thead th").all_text_contents() == [
@@ -96,10 +96,8 @@ def test_product_layout_codes_follow_article_and_filters_wait_for_find(browser_p
     assert title["y"] + title["height"] <= article["y"]
     assert article["y"] + article["height"] <= codes["y"]
     expect(row.locator(".products-codes")).to_contain_text(MUFT)
-    old_url = page.url
     page.locator("select[name=market]").select_option("ozon")
-    assert page.url == old_url
-    page.get_by_role("button", name="Найти", exact=True).click()
+    page.wait_for_url("**/products?**market=ozon**")
     assert "market=ozon" in page.url
     page.get_by_role("navigation", name="Разделы каталога").get_by_role(
         "link", name="Без сопоставления"

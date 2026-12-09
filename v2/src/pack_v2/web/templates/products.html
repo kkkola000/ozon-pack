@@ -23,7 +23,7 @@
     {% endfor %}
   </nav>
   {% if user.can('settings') %}{% include '_matching_table.html' %}{% endif %}
-  <form class="panel products-filters" method="get" action="/products">
+  <form class="panel products-filters" method="get" action="/products" data-auto-filters>
     <input type="hidden" name="tab" value="{{ tab }}"><input type="hidden" name="cab" value="{{ selected_ids|join(',') }}"><input type="hidden" name="view" value="{{ view }}">
     <div class="catalog-filters products-main-filters">
       <label class="products-market-filter">Площадка<select name="market" aria-label="Площадка">{% for value,label in [('all','Все площадки'),('ozon','Ozon'),('yandex','Яндекс Маркет'),('avito','Авито')] %}<option value="{{ value }}" {{ 'selected' if market==value }}>{{ label }}</option>{% endfor %}</select></label>

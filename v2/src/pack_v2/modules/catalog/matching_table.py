@@ -91,6 +91,10 @@ class MatchingTable:
             )
             if len(ids) > xlsx.MAX_ROWS:
                 raise DomainError("Больше 5000 карточек. Сузьте фильтр площадки, кабинетов или поиск")
+            if not ids:
+                raise DomainError(
+                    "Нет товаров для выгрузки. Сбросьте фильтры или загрузите товары кнопкой «Обновить каталог»"
+                )
             cards, products = self._cards(tx, ids)
             groups = {}
             fallback_main = {}

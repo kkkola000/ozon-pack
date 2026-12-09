@@ -19,7 +19,7 @@
 </nav>
 {% if queued %}<p class="notice success" role="status">{% if queued == '0' %}Новых заданий нет. Проверьте кабинеты и состояние загрузки.{% else %}Загрузка запрошена. Состояние показано ниже.{% endif %}</p>{% endif %}
 <section class="panel orders-filter-panel">
-<form action="/orders" method="get" class="catalog-filters orders-filters">
+<form action="/orders" method="get" class="catalog-filters orders-filters" data-auto-filters>
   <input type="hidden" name="state" value="{{ state }}">
   <label>Кабинет<select name="account_id"><option value="">Все кабинеты</option>{% for account in accounts %}<option value="{{ account.id }}" {% if account.id == selected_account %}selected{% endif %}>{{ account.title }}{% if not account.active %} · отключён{% endif %}</option>{% endfor %}</select></label>
   <fieldset class="orders-period"><legend>Период · МСК</legend><div><input type="date" name="since" aria-label="Дата с" value="{{ since or '' }}"><span aria-hidden="true">—</span><input type="date" name="until" aria-label="Дата по" value="{{ until or '' }}"></div></fieldset>

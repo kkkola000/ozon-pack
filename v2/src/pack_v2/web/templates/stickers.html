@@ -3,7 +3,7 @@
 {% block content %}
 <div class="section-heading"><h1>Стикеры</h1></div>
 <section class="panel" data-sticker-archive>
-<form action="/reports/stickers/search" method="post" class="catalog-filters stickers-filters" data-pending>
+<form action="/reports/stickers/search" method="post" class="catalog-filters stickers-filters" data-pending data-auto-filters>
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <label>Кабинет<select name="account_id"><option value="">Все кабинеты</option>{% for account in accounts %}<option value="{{ account.id }}" {% if account.id|string == result.filters.account_id %}selected{% endif %}>{{ account.title }}{% if not account.active %} · отключён{% endif %}</option>{% endfor %}</select></label>
 <fieldset class="stickers-period"><legend>Дата</legend><div class="stickers-period-inputs">
