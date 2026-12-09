@@ -42,6 +42,11 @@ textarea { resize:vertical; }
 input::placeholder, textarea::placeholder { color:var(--neutral); opacity:1; }
 input:disabled, select:disabled, textarea:disabled { background:var(--surface); color:var(--muted); }
 input[type=checkbox], input[type=radio] { accent-color:var(--accent); width:16px; height:16px; margin:0; vertical-align:middle; flex:0 0 16px; cursor:pointer; }
+.updates-panel { max-width:1100px; }
+.updates-setup-command { overflow-wrap:anywhere; white-space:pre-wrap; font-size:12px; padding:14px; border-radius:10px; background:var(--surface-2); }
+.updates-log { padding:0; list-style:none; font-size:12px; }
+.updates-log li { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 16px; padding:9px 0; border-bottom:1px solid var(--line); }
+.updates-log time { flex:0 0 100px; color:var(--muted); }
 input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible, button:focus-visible, summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 .catalog-filters, .account-form, .warehouse-edit-grid { font-size:13px; }
 .catalog-filters { gap:12px; }

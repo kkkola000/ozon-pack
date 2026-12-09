@@ -61,8 +61,11 @@ from pack_v2.modules.reports.api import build_router as reports_router
 from pack_v2.modules.reports.public import Reports
 from pack_v2.modules.returns.api import build_router as returns_router
 from pack_v2.modules.returns.public import Returns
+from pack_v2.modules.system_update.api import build_router as updates_router
+from pack_v2.modules.system_update.public import Updates
 from pack_v2.shared.errors import Conflict, DomainError, Forbidden, NotFound, RateLimited
 from pack_v2.web.body_limit import AuthBodyLimit
+from pack_v2.web.maintenance import UpdateMaintenance
 from pack_v2.web.routes import build_router
 from pack_v2.web.views import render
 
@@ -98,6 +101,8 @@ def create_app(
     )
     app.state.settings, app.state.db = settings, db
     app.state.identity = Identity(db, settings)
+    app.state.updates = Updates(db, settings)
+    app.include_router(updates_router())
     app.state.connections = Connections(
         db,
         SecretBox(settings.encryption_key.get_secret_value()),
@@ -213,6 +218,7 @@ def create_app(
     app.state.templates.env.globals["market_title"] = market_title
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     app.add_middleware(AuthBodyLimit)
+    app.add_middleware(UpdateMaintenance, directory=settings.updates_state_dir if settings.updates_enabled else None)
     app.mount("/static-v2", StaticFiles(directory=web / "static"), name="static-v2")
 
     @app.middleware("http")

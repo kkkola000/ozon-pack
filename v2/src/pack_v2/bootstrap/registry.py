@@ -20,4 +20,5 @@ MODULES = (
     Module("documents", "Документы и стикеры", "sticker_archive"),
     Module("printing", "Печать", "local_dispatch"),
     Module("reports", "Отчёты", "completed_assembly"),
+    Module("system_update", "Обновление панели", "native_systemd"),
 )

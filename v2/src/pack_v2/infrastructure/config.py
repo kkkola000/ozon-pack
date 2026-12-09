@@ -26,9 +26,13 @@ class Settings(BaseSettings):
     orders_lookback_days: int = Field(default=30, ge=1, le=90)
     split_orders_on_pack: bool = True
     ozon_label_size: Literal["small", "big"] = "small"
+    updates_enabled: bool = False
+    updates_state_dir: Path = Path("/var/lib/ozon-pack-v2/update")
 
     @model_validator(mode="after")
     def validate_separation(self) -> Self:
+        if self.updates_enabled and not self.updates_state_dir.is_absolute():
+            raise ValueError("PACK_V2_UPDATES_STATE_DIR должен быть абсолютным путём")
         url = make_url(self.database_url.get_secret_value())
         if url.drivername != "postgresql+psycopg" or not url.database:
             raise ValueError("Нужна отдельная PostgreSQL: postgresql+psycopg://…/pack_v2")

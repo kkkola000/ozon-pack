@@ -160,11 +160,13 @@ v2_database_preflight() {
     [[ $v2_exists == 0 ]] || fail 'База или роль ozon_pack_v2 уже существует. Перезапись запрещена.'
 }
 
+v2_install_updater() { bash "$v2_app/deploy/install_updater.sh" --no-restart; }
+
 v2_install() {
     printf '%s\n' 'Установка отдельной v2. Каталог старой панели /opt/ozon-pack не используется.'
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        python3 python3-venv git curl ca-certificates iproute2 postgresql postgresql-client util-linux
+        python3 python3-venv git curl ca-certificates iproute2 postgresql postgresql-client util-linux sudo
     v2_find_python
     v2_check_port
     v2_access_address
@@ -218,6 +220,7 @@ WantedBy=multi-user.target
 UNIT
         chmod 644 "$v2_units_dir/ozon-pack-v2-$v2_part.service"
     done
+    v2_install_updater
     v2_open_firewall
     systemctl daemon-reload
     systemctl enable --now postgresql.service ozon-pack-v2-web.service ozon-pack-v2-worker.service

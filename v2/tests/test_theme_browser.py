@@ -244,6 +244,7 @@ def test_all_sections_fit_and_icons_stay_centered(theme_page, width):
         ("return-settings", "/settings?tab=returns"),
         ("accounts", "/settings?tab=accounts"),
         ("staff", "/settings?tab=staff"),
+        ("updates", "/settings?tab=updates"),
     ]
     for name, route in routes:
         response = page.goto("http://testserver" + route)

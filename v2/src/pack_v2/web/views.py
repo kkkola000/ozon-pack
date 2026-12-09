@@ -24,6 +24,7 @@ TABS = {
     "accounts": ("Кабинеты", ""),
     "returns": ("Возвраты", "Статусы и фоновая загрузка возвратов Ozon."),
     "staff": ("Сотрудники", ""),
+    "updates": ("Обновление", ""),
 }
 ACCOUNT_STATUSES = {
     "unverified": ("Не проверен", ""),
@@ -70,13 +71,17 @@ def settings_page(
     printing_only: bool = False,
 ):
     saved.user.require("printing" if printing_only else "settings")
+    if tab == "updates":
+        request.app.state.updates.authorize(saved.user)
     selected = "printing" if printing_only else tab if tab in TABS else "printing"
     accounts = request.app.state.connections.list_accounts(saved.user) if selected == "accounts" else []
     response = render(
         request,
         "settings.html",
         saved=saved,
-        tabs={"printing": TABS["printing"]} if printing_only else TABS,
+        tabs={"printing": TABS["printing"]} if printing_only else {
+            key: value for key, value in TABS.items() if key != "updates" or saved.user.role == "owner"
+        },
         printing=request.app.state.printing.settings(saved.user) if selected == "printing" else None,
         return_policy=request.app.state.returns.settings(saved.user) if selected == "returns" else None,
         report_settings=request.app.state.reports.settings(saved.user)

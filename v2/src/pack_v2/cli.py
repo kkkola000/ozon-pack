@@ -54,6 +54,8 @@ from pack_v2.modules.orders.public import Orders
 from pack_v2.modules.printing.public import Printing
 from pack_v2.modules.reports.public import Reports
 from pack_v2.modules.returns.public import Returns
+from pack_v2.modules.system_update.protocol import runtime_guard
+from pack_v2.modules.system_update.public import Updates
 from pack_v2.shared.errors import DomainError
 
 
@@ -108,6 +110,7 @@ def worker(
     reports: Reports | None = None,
     operations: Operations | None = None,
     assembly: Assembly | None = None,
+    updates_state_dir: Path | None = None,
 ) -> None:
     # Instance writes use durable dispatch intents and reconcile ambiguous outcomes.
     queue, stopped = Queue(db), threading.Event()
@@ -117,63 +120,69 @@ def worker(
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stopped.set())
     while not stopped.is_set():
-        today = datetime.now(UTC).date().isoformat()
-        if today != scheduled_date:
-            with db.transaction() as tx:
-                enqueue(tx, "identity.cleanup", "identity.cleanup:" + today)
-            if archive:
-                archive.schedule()
-            if reports:
-                reports.schedule()
-            scheduled_date = today
-        for service, minutes, kind in (
-            (catalog, catalog_minutes, "catalog.sync"),
-            (orders, orders_minutes, "orders.sync"),
-            (returns, returns_minutes, "returns.sync"),
-            (documents, 1, "documents.archive"),
-        ):
-            if service and (kind not in scheduled_at or time.monotonic() - scheduled_at[kind] >= 60):
-                try:
-                    service.schedule(minutes)
-                except SQLAlchemyError:
-                    logging.warning("%s scheduler delayed", kind)
+        with runtime_guard(updates_state_dir) as allowed:
+            if not allowed:
+                if once:
+                    return
+                stopped.wait(2)
+                continue
+            today = datetime.now(UTC).date().isoformat()
+            if today != scheduled_date:
+                with db.transaction() as tx:
+                    enqueue(tx, "identity.cleanup", "identity.cleanup:" + today)
+                if archive:
+                    archive.schedule()
+                if reports:
+                    reports.schedule()
+                scheduled_date = today
+            for service, minutes, kind in (
+                (catalog, catalog_minutes, "catalog.sync"),
+                (orders, orders_minutes, "orders.sync"),
+                (returns, returns_minutes, "returns.sync"),
+                (documents, 1, "documents.archive"),
+            ):
+                if service and (kind not in scheduled_at or time.monotonic() - scheduled_at[kind] >= 60):
+                    try:
+                        service.schedule(minutes)
+                    except SQLAlchemyError:
+                        logging.warning("%s scheduler delayed", kind)
+                    else:
+                        scheduled_at[kind] = time.monotonic()
+            job = queue.claim(lease_seconds=120)
+            if job:
+                service = {
+                    "returns.sync": returns,
+                    "returns.sync_day": returns,
+                    "returns.release": returns,
+                    "reports.backfill": reports,
+                    "catalog.sync": catalog,
+                    "orders.sync": orders,
+                    "orders.operation": operations,
+                    "instances.discover": instance_data,
+                    "instances.submit": instance_data,
+                    "assembly.ready": readiness,
+                    "documents.label": documents,
+                    "documents.archive": documents,
+                    "documents.cleanup": archive,
+                }.get(job.kind)
+                if service:
+                    with queue.keep_alive(job):
+                        result = service.perform(job)
+                    if assembly and job.kind == "orders.sync":
+                        assembly.continue_opening(result)
+                elif job.kind != "identity.cleanup":
+                    queue.finish(job, failed=True)
                 else:
-                    scheduled_at[kind] = time.monotonic()
-        job = queue.claim(lease_seconds=120)
-        if job:
-            service = {
-                "returns.sync": returns,
-                "returns.sync_day": returns,
-                "returns.release": returns,
-                "reports.backfill": reports,
-                "catalog.sync": catalog,
-                "orders.sync": orders,
-                "orders.operation": operations,
-                "instances.discover": instance_data,
-                "instances.submit": instance_data,
-                "assembly.ready": readiness,
-                "documents.label": documents,
-                "documents.archive": documents,
-                "documents.cleanup": archive,
-            }.get(job.kind)
-            if service:
-                with queue.keep_alive(job):
-                    result = service.perform(job)
-                if assembly and job.kind == "orders.sync":
-                    assembly.continue_opening(result)
-            elif job.kind != "identity.cleanup":
-                queue.finish(job, failed=True)
-            else:
-                try:
-                    identity.cleanup()
-                    Printing.cleanup_documents(db)
-                except SQLAlchemyError:
-                    logging.warning("identity.cleanup delayed; job=%s", job.id)
-                    queue.finish(job, retry=True)
-                else:
-                    queue.finish(job)
-        if once:
-            return
+                    try:
+                        identity.cleanup()
+                        Printing.cleanup_documents(db)
+                    except SQLAlchemyError:
+                        logging.warning("identity.cleanup delayed; job=%s", job.id)
+                        queue.finish(job, retry=True)
+                    else:
+                        queue.finish(job)
+            if once:
+                return
         if not job:
             stopped.wait(2)
 
@@ -188,6 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     env.add_argument("--database-port", type=int, help="Порт PostgreSQL")
     commands.add_parser("migrate")
     commands.add_parser("check")
+    commands.add_parser("update-preflight", help="Проверка активных сборок для отдельной службы обновления")
     owner = commands.add_parser("create-owner")
     owner.add_argument("--login", required=True)
     work = commands.add_parser("worker")
@@ -222,7 +232,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         db = Database(settings)
         try:
-            if args.command == "check":
+            if args.command == "update-preflight":
+                with db.engine.connect() as conn:
+                    revision = conn.scalar(text("SELECT version_num FROM pack_v2.alembic_version"))
+                print(json.dumps({"active_assemblies": Updates(db, settings).active_assemblies(), "schema": revision}))
+            elif args.command == "check":
                 with db.engine.connect() as conn:
                     revision = conn.scalar(text("SELECT version_num FROM pack_v2.alembic_version"))
                 if revision != SCHEMA_REVISION:
@@ -349,6 +363,7 @@ def main(argv: list[str] | None = None) -> int:
                     reports=reports,
                     operations=operations,
                     assembly=assembly,
+                    updates_state_dir=settings.updates_state_dir if settings.updates_enabled else None,
                 )
         finally:
             db.close()

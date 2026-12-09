@@ -15,6 +15,7 @@ v2_app="$v2_checkout/v2"
 v2_units_dir="$TEST_ROOT/units"
 v2_runtime_dir="$TEST_ROOT/runtime"
 record() { printf '%s\n' "$*" >> "$TEST_ROOT/trace"; }
+v2_install_updater() { record setup-updater; }
 v2_require_root() { :; }
 git() { record git "$@"; mkdir -p "$v2_app"; }
 command() {
@@ -249,6 +250,7 @@ def test_installation_creates_separate_web_and_worker_services(tmp_path):
     assert "generate-env --native-postgres --database-port 5432" in trace
     assert "--host=/var/run/postgresql --port=5432 --username=postgres --dbname=postgres" in trace
     assert "native_database.py --env-file .env.v2" in trace
+    assert "setup-updater" in trace
     assert "docker" not in trace
     assert "ozon-pack-v2-*.service" not in trace
     assert "--no-pager --plain" in trace
