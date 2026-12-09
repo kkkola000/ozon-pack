@@ -310,7 +310,9 @@ class OrderSync(Record, Base):
             "uq_order_syncs_refresh",
             "account_id",
             unique=True,
-            postgresql_where=text("status IN ('queued','running','retrying') AND mode IN ('recent','period')"),
+            postgresql_where=text(
+                "status IN ('queued','running','retrying') AND mode IN ('recent','period')"
+            ),
         ),
     )
 

@@ -38,7 +38,7 @@ def test_owner_checks_updates_runs_and_recovers_progress_after_reload(update_pag
     check = page.get_by_role("button", name="Проверить обновления", exact=True)
     install = page.locator("[data-update-install]")
     expect(check).to_be_enabled()
-    selected = page.locator('.tabs .tab.active').bounding_box()
+    selected = page.locator(".tabs .tab.active").bounding_box()
     assert selected["x"] >= 0 and selected["x"] + selected["width"] <= 390
     expect(install).to_be_disabled()
     check.click()

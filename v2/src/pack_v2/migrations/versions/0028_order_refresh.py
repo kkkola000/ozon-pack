@@ -12,7 +12,10 @@ depends_on = None
 def upgrade():
     op.drop_constraint("ck_order_syncs_mode", "order_syncs", schema="pack_v2")
     op.create_check_constraint(
-        "mode", "order_syncs", "mode IN ('full','working','point','assembly','recent','period')", schema="pack_v2"
+        "mode",
+        "order_syncs",
+        "mode IN ('full','working','point','assembly','recent','period')",
+        schema="pack_v2",
     )
     op.create_index(
         "uq_order_syncs_refresh",

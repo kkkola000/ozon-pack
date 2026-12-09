@@ -235,7 +235,11 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "update-preflight":
                 with db.engine.connect() as conn:
                     revision = conn.scalar(text("SELECT version_num FROM pack_v2.alembic_version"))
-                print(json.dumps({"active_assemblies": Updates(db, settings).active_assemblies(), "schema": revision}))
+                print(
+                    json.dumps(
+                        {"active_assemblies": Updates(db, settings).active_assemblies(), "schema": revision}
+                    )
+                )
             elif args.command == "check":
                 with db.engine.connect() as conn:
                     revision = conn.scalar(text("SELECT version_num FROM pack_v2.alembic_version"))

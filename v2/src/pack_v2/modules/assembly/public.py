@@ -58,9 +58,11 @@ class Assembly:
     def active_count(db):
         """Public maintenance preflight; expired leases do not represent ongoing work."""
         with db.transaction() as tx:
-            return tx.scalar(select(func.count()).select_from(AssemblySession).where(
-                AssemblySession.status.in_(ACTIVE), AssemblySession.lease_until > datetime.now(UTC)
-            ))
+            return tx.scalar(
+                select(func.count())
+                .select_from(AssemblySession)
+                .where(AssemblySession.status.in_(ACTIVE), AssemblySession.lease_until > datetime.now(UTC))
+            )
 
     def continue_opening(self, observation):
         from .opening import advance

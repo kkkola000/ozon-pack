@@ -91,6 +91,7 @@ def geometry(page):
 @pytest.fixture
 def filter_page(theme_page, client):
     """A local HTTP bridge exercises native POST redirects, which page.route bypasses."""
+
     class Handler(BaseHTTPRequestHandler):
         def handle_request(self):
             body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
@@ -145,8 +146,11 @@ def test_all_lists_apply_selected_filters_without_find(filter_page):
         elif value is None:
             value = field.locator("option").nth(1).get_attribute("value")
         with page.expect_response(
-            lambda response, path=path: response.request.is_navigation_request()
-            and response.request.method == "GET" and urlparse(response.url).path == path
+            lambda response, path=path: (
+                response.request.is_navigation_request()
+                and response.request.method == "GET"
+                and urlparse(response.url).path == path
+            )
         ):
             if name == "day":
                 field.fill(value)
@@ -188,10 +192,14 @@ def test_composing_text_waits_until_input_is_complete(filter_page):
     page.goto(origin + "/products")
     search = page.locator("[data-auto-filters] input[name=q]")
     search.focus()
-    search.evaluate("e => {e.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true})); e.value='Тов'; e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));}")
+    search.evaluate(
+        "e => {e.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true})); e.value='Тов'; e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));}"
+    )
     page.wait_for_timeout(650)
     assert page.url == origin + "/products"
-    search.evaluate("e => {e.value='Товар'; e.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true}));}")
+    search.evaluate(
+        "e => {e.value='Товар'; e.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true}));}"
+    )
     page.wait_for_url("**/products?**q=*")
     expect(search).to_have_value("Товар")
     expect(search).to_be_focused()
@@ -217,7 +225,9 @@ def test_sticker_auto_search_uses_post_and_keeps_code_out_of_url(filter_page):
     page.wait_for_timeout(250)
     before = len(requests)
     since.fill("2026-12-09")
-    expect(until).to_have_js_property("validationMessage", "Дата окончания периода не может быть раньше даты начала.")
+    expect(until).to_have_js_property(
+        "validationMessage", "Дата окончания периода не может быть раньше даты начала."
+    )
     page.wait_for_timeout(650)
     assert len(requests) == before
     until.fill("2026-12-10")

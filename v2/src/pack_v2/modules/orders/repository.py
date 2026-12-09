@@ -347,7 +347,9 @@ def candidates(tx, account_id, run_id, after=None, *, states=None, period=None):
     if states is not None:
         query = query.where(Shipment.state.in_(states))
     if period is not None:
-        query = query.where(func.coalesce(Shipment.processing_started_at, Shipment.created_at).between(*period))
+        query = query.where(
+            func.coalesce(Shipment.processing_started_at, Shipment.created_at).between(*period)
+        )
     if after:
         query = query.where(Shipment.id > after)
     return tx.execute(query.order_by(Shipment.id).limit(100)).all()

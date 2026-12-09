@@ -79,9 +79,9 @@ def settings_page(
         request,
         "settings.html",
         saved=saved,
-        tabs={"printing": TABS["printing"]} if printing_only else {
-            key: value for key, value in TABS.items() if key != "updates" or saved.user.role == "owner"
-        },
+        tabs={"printing": TABS["printing"]}
+        if printing_only
+        else {key: value for key, value in TABS.items() if key != "updates" or saved.user.role == "owner"},
         printing=request.app.state.printing.settings(saved.user) if selected == "printing" else None,
         return_policy=request.app.state.returns.settings(saved.user) if selected == "returns" else None,
         report_settings=request.app.state.reports.settings(saved.user)

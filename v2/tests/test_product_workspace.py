@@ -181,13 +181,17 @@ def test_select_all_products_opens_an_explicit_matching_draft(browser_page, setu
     assert len(writes) == 1
 
 
-def test_select_all_match_suggestions_confirms_each_group_separately(browser_page, setup_catalog, warehouse, owner, db):
+def test_select_all_match_suggestions_confirms_each_group_separately(
+    browser_page, setup_catalog, warehouse, owner, db
+):
     catalog, connections, first, _ = setup_catalog
     second = connections.create(owner, "Второй кабинет", "987", SecretStr("test-other-key"))
     execute(catalog, owner, second, db)
     with db.transaction() as tx:
-        tx.add_all(Offer(account_id=account, name="Другой товар", article="SECOND", archived=False)
-                   for account in (first, second))
+        tx.add_all(
+            Offer(account_id=account, name="Другой товар", article="SECOND", archived=False)
+            for account in (first, second)
+        )
     page = browser_page
     page.goto("http://testserver/products?tab=match")
     expect(page.locator("[data-match-group]")).to_have_count(2)
@@ -207,7 +211,9 @@ def test_select_all_match_suggestions_confirms_each_group_separately(browser_pag
     expect(page.locator("[data-catalog-selected-count]")).to_have_text("Выбрано: 0")
 
 
-def test_picker_select_all_respects_visible_filter_and_keeps_other_choices(browser_page, setup_catalog, owner, db):
+def test_picker_select_all_respects_visible_filter_and_keeps_other_choices(
+    browser_page, setup_catalog, owner, db
+):
     catalog, connections, first, _ = setup_catalog
     second = connections.create(owner, "Второй кабинет", "987", SecretStr("test-other-key"))
     execute(catalog, owner, second, db)
@@ -220,7 +226,9 @@ def test_picker_select_all_respects_visible_filter_and_keeps_other_choices(brows
     master = dialog.locator("[data-picker-select-all]")
     master.check()
     expect(dialog.locator("[data-picker-selected] .catalog-picker-row")).to_have_count(2)
-    dialog.locator("[data-picker-selected] .catalog-picker-row").first.get_by_role("button", name="Убрать").click()
+    dialog.locator("[data-picker-selected] .catalog-picker-row").first.get_by_role(
+        "button", name="Убрать"
+    ).click()
     expect(master).to_have_js_property("indeterminate", True)
     master.check()
     expect(dialog.locator("[data-picker-selected] .catalog-picker-row")).to_have_count(2)
