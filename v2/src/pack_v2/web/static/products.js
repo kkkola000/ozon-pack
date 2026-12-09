@@ -85,6 +85,7 @@
     run(async () => saved(await api(`/api/v2/catalog/items/${item.id}/detach`, { method: 'POST', body: { revision: item.revision, offer_id: button.dataset.detach || null } })));
   }));
   root.querySelector('[data-catalog-refresh]')?.addEventListener('submit', event => { event.preventDefault(); run(async () => {
+    if(root.dataset.emptyScope==='true')throw new Error('Нет кабинетов выбранной площадки.');
     const ids = (root.dataset.cab || '').split(',').filter(Boolean);
     for (const account_id of ids.length ? ids : [null]) {
       const response = await fetch('/api/v2/catalog/sync', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ account_id }) });

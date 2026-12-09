@@ -1,0 +1,14 @@
+{% for group in result['items'] %}
+<section class="warehouse-match" data-match-group="{{ group|tojson|forceescape }}">
+  <div class="warehouse-match-heading">
+    <div>{% if user.can('settings') and view=='new' %}<input type="checkbox" data-match-select aria-label="Выбрать {{ group.article }}">{% endif %}<b class="code-value">{{ group.article }}</b> <b>{{ group.name }}</b> <span class="badge warn">Совпал артикул</span>{% if group.different_codes %} <span class="badge err">Штрихкоды разные</span>{% endif %}</div>
+    <div class="catalog-actions">{% if user.can('settings') %}{% if view=='skipped' %}<button class="btn small" type="button" data-match-undo>Вернуть в предложения</button>{% else %}<button class="btn small" type="button" data-match-skip>Не сопоставлять</button><button class="btn primary small" type="button" data-match-confirm>Подтвердить</button>{% endif %}{% endif %}</div>
+  </div>
+  <div class="table-scroll"><table><thead><tr><th>Товар</th><th>Кабинет</th><th>Основная</th></tr></thead><tbody>
+    {% for c in group.cards %}<tr>
+      <td><div class="product-name">{{ photo(c) }}<div>{{ c.name }}<div class="muted small">Артикул {{ c.article or '—' }}</div><div class="products-codes">{% for code in c.codes %}<div class="code-value">{{ code }}</div>{% endfor %}</div></div></div></td>
+      <td>{{ shop(c) }}</td><td><input type="radio" name="main-{{ group.article }}" value="{{ c.id }}" {{ 'checked' if loop.first }} {{ 'disabled' if not user.can('settings') }} aria-label="Основная карточка {{ c.account_title }}"></td>
+    </tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% else %}<p class="empty">Предложений по выбранным условиям нет.</p>{% endfor %}

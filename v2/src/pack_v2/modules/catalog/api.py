@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import RedirectResponse
 
+from pack_v2.shared.errors import DomainError
 from pack_v2.web.deps import current, manager
 from pack_v2.web.query import AccountFilter, SyncRequest
 
@@ -19,6 +20,7 @@ STATES = {
 def build_router() -> APIRouter:
     router = APIRouter()
     from .workspace_api import build_router as workspace_router
+    from .workspace_api import cabinet_ids
     from .workspace_api import page as workspace_page
 
     router.include_router(workspace_router())
@@ -31,7 +33,8 @@ def build_router() -> APIRouter:
         state: Literal["all", "active", "archived", "missing"] = "all",
         page: Annotated[int, Query(ge=1, le=10000)] = 1,
         cab: Annotated[str, Query(max_length=4000)] = "",
-        tab: Literal["catalog", "sets", "match"] = "catalog",
+        tab: Literal["catalog", "linked", "unlinked", "sets", "archive", "match"] = "catalog",
+        market: Literal["all", "ozon", "yandex", "avito"] = "all",
         view: Literal["new", "linked", "skipped"] = "new",
         kind: Literal["all", "ordinary", "set", "kit"] = "all",
     ):
@@ -45,6 +48,7 @@ def build_router() -> APIRouter:
             state=state,
             kind=kind,
             tab=tab,
+            market=market,
             view=view,
             page=page,
         )
@@ -75,14 +79,30 @@ def build_router() -> APIRouter:
 
     @router.post("/products/sync")
     def sync_form(
-        request: Request, csrf: Annotated[str, Form()], account_id: Annotated[AccountFilter, Form()] = None
+        request: Request,
+        csrf: Annotated[str, Form()],
+        account_id: Annotated[AccountFilter, Form()] = None,
+        cab: Annotated[str, Form(max_length=4000)] = "",
+        market: Annotated[Literal["all", "ozon", "yandex", "avito"], Form()] = "all",
     ):
         saved = manager(request, csrf)
-        selected = account_id
-        ids = request.app.state.catalog.request_sync(saved.user, selected)
-        params = {"queued": str(len(ids))}
+        selected = cabinet_ids(cab, account_id)
+        if market != "all":
+            selected = tuple(
+                a.id
+                for a in request.app.state.connections.account_labels(saved.user)
+                if a.marketplace == market and (not selected or a.id in selected)
+            )
+            if not selected:
+                raise DomainError("Нет кабинетов выбранной площадки")
+        ids = []
+        for account in selected or (None,):
+            ids.extend(request.app.state.catalog.request_sync(saved.user, account))
+        params = {"queued": str(len(ids)), "market": market}
         if selected:
-            params["account_id"] = str(selected)
+            params["cab"] = ",".join(map(str, selected))
+        if account_id:
+            params["account_id"] = str(account_id)
         return RedirectResponse("/products?" + urlencode(params), 303)
 
     return router

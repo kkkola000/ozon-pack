@@ -96,7 +96,15 @@ class Warehouse:
             lock(tx, shared=True)
             return queries.detail(tx, product_id)
 
-    def listing(self, actor, *, query="", account_ids=(), state="all", kind="all", page=1):
+    def totals(self, actor, *, account_ids=()):
+        actor.require("products")
+        if len(account_ids) > 100:
+            raise DomainError("Проверьте фильтры каталога")
+        with self.db.transaction() as tx:
+            lock(tx, shared=True)
+            return queries.totals(tx, account_ids=account_ids)
+
+    def listing(self, actor, *, query="", account_ids=(), state="all", kind="all", page=1, link_state="all"):
         actor.require("products")
         if (
             state not in ("all", "active", "archived", "missing")
@@ -104,12 +112,19 @@ class Warehouse:
             or not 1 <= page <= 10000
             or len(query) > 512
             or len(account_ids) > 100
+            or link_state not in ("all", "linked", "unlinked")
         ):
             raise DomainError("Проверьте фильтры каталога")
         with self.db.transaction() as tx:
             lock(tx, shared=True)
             return queries.listing(
-                tx, query=query.strip(), account_ids=account_ids, state=state, kind=kind, page=page
+                tx,
+                query=query.strip(),
+                account_ids=account_ids,
+                state=state,
+                kind=kind,
+                page=page,
+                link_state=link_state,
             )
 
     def offer(self, actor, offer_id):

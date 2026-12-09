@@ -94,6 +94,7 @@ def page(
     state="all",
     kind="all",
     tab="catalog",
+    market="all",
     view="new",
     page=1,
 ):
@@ -101,6 +102,11 @@ def page(
     catalog = request.app.state.catalog
     ids = cabinet_ids(cab, account_id)
     accounts = request.app.state.connections.account_labels(saved.user)
+    effective_ids = ids
+    if market != "all":
+        effective_ids = tuple(a.id for a in accounts if a.marketplace == market and (not ids or a.id in ids))
+    empty_scope = market != "all" and not effective_ids
+    effective_state = "archived" if tab == "archive" else state
     with catalog.db.transaction() as tx:
         from sqlalchemy import func, select
 
@@ -114,17 +120,30 @@ def page(
             ).all()
         )
     result = (
-        catalog.workspace.matches(saved.user, account_ids=ids, query=q, view=view, page=page)
-        if tab == "match"
-        else catalog.workspace.listing(
-            saved.user,
-            account_ids=ids,
-            query=q,
-            state=state,
-            kind=("composed" if kind == "all" and tab == "sets" else kind),
-            page=page,
+        {"items": [], "total": 0, "page": page, "pages": 1, "offer_count": 0}
+        if empty_scope
+        else (
+            catalog.workspace.matches(saved.user, account_ids=effective_ids, query=q, view=view, page=page)
+            if tab == "match"
+            else catalog.workspace.listing(
+                saved.user,
+                account_ids=effective_ids,
+                query=q,
+                state=effective_state,
+                kind=("composed" if kind == "all" and tab == "sets" else kind),
+                page=page,
+                link_state=tab if tab in ("linked", "unlinked") else "all",
+            )
         )
     )
+    totals = (
+        {"all": 0, "unlinked": 0}
+        if empty_scope
+        else catalog.workspace.totals(saved.user, account_ids=effective_ids)
+    )
+    active_tab = ("linked" if view == "linked" else "unlinked") if tab == "match" else tab
+    if tab == "catalog" and state == "archived":
+        active_tab = "archive"
 
     def url(**changes):
         params = {
@@ -134,6 +153,7 @@ def page(
             "state": state,
             "kind": kind,
             "view": view,
+            "market": market,
             "page": page,
         }
         params.update(changes)
@@ -147,12 +167,20 @@ def page(
         active_tab="products",
         result=result,
         accounts=accounts,
+        sync_accounts=[
+            a for a in accounts if not empty_scope and (not effective_ids or a.id in effective_ids)
+        ],
+        refresh_ids=effective_ids,
+        empty_scope=empty_scope,
+        totals=totals,
+        active_product_tab=active_tab,
         counts=counts,
         selected_ids=ids,
         q=q,
-        state=state,
+        state=effective_state,
         kind=kind,
         tab=tab,
+        market=market,
         view=view,
         url=url,
         page_url=lambda number: url(page=number),

@@ -62,7 +62,7 @@ def test_match_primary_and_grouped_catalog(browser_page, warehouse, setup_catalo
     page.get_by_role("button", name="Подтвердить", exact=True).click()
     expect(page.locator("[data-match-group]")).to_have_count(0)
     page.goto("http://testserver/products")
-    expect(page.get_by_text("Сопоставлен · 2", exact=True)).to_be_visible()
+    expect(page.get_by_text("Сопоставлено карточек: 2", exact=True)).to_be_visible()
     page.screenshot(path="/tmp/ozon-pack-v2-a18-catalog.png", full_page=True)
 
 

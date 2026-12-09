@@ -1,18 +1,82 @@
-{% extends 'base.html' %}{% from '_product_ui.html' import shop,photo,picker %}
+{% extends 'base.html' %}
+{% from '_product_ui.html' import shop,photo,picker %}
 {% block content %}
-<section data-catalog-workspace data-cab="{{ selected_ids|join(',') }}" data-tab="{{ tab }}">
-<div class="section-heading"><h1>Товары</h1><div class="catalog-actions">{% if user.can('settings') %}<form action="/products/sync" method="post" data-catalog-refresh><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="account_id" value="{{ selected_ids[0] if selected_ids|length==1 else '' }}"><button class="btn" type="submit">Обновить каталоги</button></form><a class="btn primary" href="/products/new">Добавить товар</a>{% endif %}</div></div>
-<p class="notice" data-catalog-message hidden role="status"></p>{% if queued %}<p class="notice success">Загрузка каталога запрошена.</p>{% endif %}
-{% include '_sync_status.html' %}
-<section class="panel"><div class="warehouse-cabinets"><a class="chip {{ 'active' if not selected_ids }}" href="{{ url(cab='',account_id='',page=1) }}">Все кабинеты <span class="badge">{{ counts.values()|sum }}</span></a>{% for a in accounts %}{% set ids=(selected_ids|reject('equalto',a.id)|list) if a.id in selected_ids else selected_ids|list+[a.id] %}<a class="chip {{ 'active' if a.id in selected_ids }}" href="{{ url(cab=ids|join(','),account_id='',page=1) }}"><i class="catalog-dot {{ a.marketplace }}"></i>{{ market_title(a.marketplace) }} · {{ a.title }} <span class="badge">{{ counts.get(a.id,0) }}</span></a>{% endfor %}</div></section>
-<section class="panel"><div class="warehouse-tabs"><a class="{{ 'active' if tab=='catalog' }}" href="{{ url(tab='catalog',kind='all',page=1) }}">Каталог</a><a class="{{ 'active' if tab=='sets' }}" href="{{ url(tab='sets',kind='all',page=1) }}">Наборы и комплекты</a><a class="{{ 'active' if tab=='match' }}" href="{{ url(tab='match',kind='all',page=1) }}">Сопоставление</a></div>
-{% if tab=='match' %}<div class="warehouse-subtabs"><a class="chip {{ 'active' if view=='new' }}" href="{{ url(view='new',page=1) }}">Новые</a><a class="chip {{ 'active' if view=='linked' }}" href="{{ url(view='linked',page=1) }}">Сопоставленные</a><a class="chip {{ 'active' if view=='skipped' }}" href="{{ url(view='skipped',page=1) }}">Не сопоставлять</a>{% if user.can('settings') %}<button class="btn" type="button" data-catalog-link>+ Сопоставить вручную</button>{% endif %}</div>{% endif %}
-<form class="catalog-filters" method="get"><input type="hidden" name="tab" value="{{ tab }}"><input type="hidden" name="cab" value="{{ selected_ids|join(',') }}"><input type="hidden" name="view" value="{{ view }}"><label class="catalog-search">Поиск<input type="search" name="q" maxlength="512" value="{{ q }}" placeholder="Название, артикул, SKU или штрихкод"></label>{% if tab!='match' %}<label>Состояние<select name="state">{% for value,label in {'all':'Все состояния','active':'Активные','archived':'В архиве','missing':'Нет в последней загрузке'}.items() %}<option value="{{ value }}" {{ 'selected' if state==value }}>{{ label }}</option>{% endfor %}</select></label><label>Вид<select name="kind">{% for value,label in {'all':'Все виды','ordinary':'Обычный','set':'Набор','kit':'Комплект'}.items() if tab!='sets' or value!='ordinary' %}<option value="{{ value }}" {{ 'selected' if kind==value }}>{{ label }}</option>{% endfor %}</select></label>{% endif %}<button class="btn" type="submit">Найти</button><a class="btn" href="{{ url(q='',page=1) }}">Сбросить</a></form>
-{% if tab=='sets' and user.can('settings') %}<div class="catalog-actions"><button class="btn primary" type="button" data-new-composition="set">Создать набор</button><button class="btn" type="button" data-new-composition="kit">Создать комплект</button></div>{% endif %}
-{% if tab=='match' and view in ('new','skipped') %}
-<div class="catalog-summary"><span class="muted small">{{ result.total }} предложений · совпадение артикула требует подтверждения</span>{% if user.can('settings') and view=='new' and result['items'] %}<button class="btn small" type="button" data-confirm-selected>Подтвердить выбранные</button>{% endif %}</div>
-{% for group in result['items'] %}<section class="warehouse-match" data-match-group="{{ group|tojson|forceescape }}"><div class="warehouse-match-heading"><div>{% if user.can('settings') and view=='new' %}<input type="checkbox" data-match-select aria-label="Выбрать {{ group.article }}">{% endif %}<b class="code-value">{{ group.article }}</b> <b>{{ group.name }}</b> <span class="badge warn">Совпал артикул</span>{% if group.different_codes %} <span class="badge err">Штрихкоды разные</span>{% endif %}</div><div class="catalog-actions">{% if user.can('settings') %}{% if view=='skipped' %}<button class="btn small" type="button" data-match-undo>Вернуть в предложения</button>{% else %}<button class="btn small" type="button" data-match-skip>Не сопоставлять</button><button class="btn primary small" type="button" data-match-confirm>Подтвердить</button>{% endif %}{% endif %}</div></div><div class="table-scroll"><table><thead><tr><th>Товар</th><th>Кабинет</th><th>Штрихкоды</th><th>Основная</th></tr></thead><tbody>{% for c in group.cards %}<tr><td><div class="product-name">{{ photo(c) }}<div>{{ c.name }}<div class="muted small">{{ c.article or '—' }}</div></div></div></td><td>{{ shop(c) }}</td><td>{% for code in c.codes %}<div class="code-value">{{ code }}</div>{% endfor %}</td><td><input type="radio" name="main-{{ group.article }}" value="{{ c.id }}" {{ 'checked' if loop.first }} {{ 'disabled' if not user.can('settings') }} aria-label="Основная карточка {{ c.account_title }}"></td></tr>{% endfor %}</tbody></table></div></section>{% else %}<p class="empty">Предложений по выбранным условиям нет.</p>{% endfor %}
-{% else %}<p class="muted small">{{ result.total }} товаров{% if result.offer_count is defined %} · {{ result.offer_count }} карточек площадок{% endif %}</p><div class="table-scroll"><table><thead><tr><th>Товар</th><th>Штрихкоды</th><th>Карточки площадок</th><th>Состав</th><th></th></tr></thead><tbody>{% for item in result['items'] %}<tr><td><div class="product-name">{{ photo(item) }}<div><a class="warehouse-name" href="{{ '/products/items/'~item.id if item.id else '/products/offers/'~item.offer_id }}">{{ item.name }}</a><div class="muted small">Артикул {{ item.article or '—' }}</div>{% if item.cards|length>1 %}<span class="badge ok">Сопоставлен · {{ item.cards|length }}</span>{% endif %}</div></div></td><td>{% for code in item.codes[:3] %}<div class="code-value">{{ code }}</div>{% else %}<span class="muted">—</span>{% endfor %}{% if item.codes|length>3 %}<details><summary>Ещё {{ item.codes|length-3 }}</summary>{% for code in item.codes[3:] %}<div class="code-value">{{ code }}</div>{% endfor %}</details>{% endif %}</td><td>{% for card in item.cards %}{{ shop(card) }}{% else %}<span class="muted small">Без карточки площадки</span>{% endfor %}{% if item.cards %}<details class="warehouse-source"><summary>Карточки и SKU</summary>{% for c in item.cards %}<div>{{ shop(c) }} <span class="small">{{ c.article or '—' }}</span>{% for k,v in c.references if k in ('sku','product_id') %}<div class="code-value">{{ 'SKU' if k=='sku' else 'ID' }} {{ v }}</div>{% endfor %}</div>{% endfor %}</details>{% endif %}</td><td>{% if item.composition_kind in ('set','kit') %}<a href="/products/items/{{ item.id }}/composition"><span class="badge accent">{{ 'Набор' if item.composition_kind=='set' else 'Комплект' }}</span></a><div class="muted small">{{ item.component_count }} частей{{ ' · отключён' if not item.composition_active }}</div>{% else %}<span class="muted">Обычный</span>{% endif %}</td><td><a class="btn small" href="{{ '/products/items/'~item.id if item.id else '/products/offers/'~item.offer_id }}">Открыть</a></td></tr>{% else %}<tr><td colspan="5" class="muted">Товары по выбранным условиям не найдены. Добавьте кабинет или обновите каталог.</td></tr>{% endfor %}</tbody></table></div>{% endif %}
-<div class="catalog-pagination"><span>Страница {{ result.page }} из {{ result.pages }}</span><div>{% if result.page>1 %}<a class="btn" href="{{ url(page=result.page-1) }}">Назад</a>{% endif %}{% if result.page<result.pages %}<a class="btn" href="{{ url(page=result.page+1) }}">Ещё</a>{% endif %}</div></div></section>
-{% if user.can('settings') %}{{ picker(accounts) }}{% endif %}</section>
+<section class="products-page" data-catalog-workspace data-cab="{{ refresh_ids|join(',') }}" data-empty-scope="{{ 'true' if empty_scope else 'false' }}" data-tab="{{ tab }}">
+  <div class="section-heading products-heading">
+    <div><p class="eyebrow">Каталог и сопоставления</p><h1>Товары</h1></div>
+    {% if user.can('settings') %}<div class="catalog-actions">
+      <form action="/products/sync" method="post" data-catalog-refresh>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="account_id" value="{{ refresh_ids[0] if refresh_ids|length==1 else '' }}">
+        <input type="hidden" name="cab" value="{{ selected_ids|join(',') }}"><input type="hidden" name="market" value="{{ market }}">
+        <button class="btn" type="submit" {{ 'disabled' if empty_scope }}>{{ icon('refresh') }} Обновить каталог</button>
+      </form>
+      <a class="btn primary" href="/products/new">{{ icon('plus') }} Добавить товар</a>
+    </div>{% endif %}
+  </div>
+  <p class="notice" data-catalog-message hidden role="status"></p>
+  {% if queued %}<p class="notice success">Загрузка каталога запрошена.</p>{% endif %}
+  <nav class="tabs products-tabs" aria-label="Разделы каталога">
+    {% for value,label in [('catalog','Все товары'),('linked','Сопоставленные'),('unlinked','Без сопоставления'),('sets','Наборы и комплекты'),('archive','Архив')] %}
+    <a class="tab {{ 'active' if active_product_tab == value }}" href="{{ url(tab=value,state='archived' if value=='archive' else 'all',kind='all',view='new',page=1) }}" {% if active_product_tab==value %}aria-current="page"{% endif %}>
+      <span>{{ label }}</span>{% if value in ('catalog','unlinked') %}<span class="products-tab-count">{{ totals['all' if value=='catalog' else 'unlinked'] }}</span>{% endif %}
+    </a>
+    {% endfor %}
+  </nav>
+  <form class="panel products-filters" method="get" action="/products">
+    <input type="hidden" name="tab" value="{{ tab }}"><input type="hidden" name="cab" value="{{ selected_ids|join(',') }}"><input type="hidden" name="view" value="{{ view }}">
+    <div class="catalog-filters products-main-filters">
+      <label class="products-market-filter">Площадка<select name="market" aria-label="Площадка">{% for value,label in [('all','Все площадки'),('ozon','Ozon'),('yandex','Яндекс Маркет'),('avito','Авито')] %}<option value="{{ value }}" {{ 'selected' if market==value }}>{{ label }}</option>{% endfor %}</select></label>
+      <label class="catalog-search">Поиск<input type="search" name="q" maxlength="512" value="{{ q }}" placeholder="Название, артикул, SKU или штрихкод"></label>
+      <button class="btn primary" type="submit">Найти</button>
+    </div>
+    <details class="products-extra" {% if selected_ids or state not in ('all','archived') or kind!='all' %}open{% endif %}>
+      <summary>Дополнительные фильтры</summary>
+      {% if tab not in ('match','archive') %}<div class="catalog-filters products-extra-fields">
+        <label>Состояние<select name="state">{% for value,label in {'all':'Все состояния','active':'Активные','archived':'В архиве','missing':'Нет в последней загрузке'}.items() %}<option value="{{ value }}" {{ 'selected' if state==value }}>{{ label }}</option>{% endfor %}</select></label>
+        <label>Вид<select name="kind">{% for value,label in {'all':'Все виды','ordinary':'Обычный','set':'Набор','kit':'Комплект'}.items() if tab!='sets' or value!='ordinary' %}<option value="{{ value }}" {{ 'selected' if kind==value }}>{{ label }}</option>{% endfor %}</select></label>
+      </div>{% endif %}
+      <div class="warehouse-cabinets products-cabinets">
+        <a class="chip {{ 'active' if not selected_ids }}" href="{{ url(cab='',account_id='',page=1) }}">Все кабинеты <span class="badge">{{ counts.values()|sum }}</span></a>
+        {% for a in accounts %}{% set ids=(selected_ids|reject('equalto',a.id)|list) if a.id in selected_ids else selected_ids|list+[a.id] %}
+        <a class="chip {{ 'active' if a.id in selected_ids }}" href="{{ url(cab=ids|join(','),account_id='',page=1) }}">{{ market_title(a.marketplace) }} · {{ a.title }} <span class="badge">{{ counts.get(a.id,0) }}</span></a>{% endfor %}
+      </div>
+      <a class="btn small" href="{{ url(state='archived' if tab=='archive' else 'all',kind='all',cab='',page=1) }}">Сбросить дополнительные фильтры</a>
+    </details>
+  </form>
+  {% if sync_accounts %}<details class="products-sync"><summary>Состояние синхронизации</summary>{% with accounts=sync_accounts %}{% include '_sync_status.html' %}{% endwith %}</details>{% endif %}
+  {% if tab=='sets' and user.can('settings') %}<div class="catalog-actions products-actions"><button class="btn primary" type="button" data-new-composition="set">{{ icon('plus') }} Создать набор</button><button class="btn" type="button" data-new-composition="kit">Создать комплект</button></div>{% endif %}
+  {% if tab=='unlinked' %}<div class="catalog-actions products-actions"><a class="btn" href="{{ url(tab='match',view='new',page=1) }}">Предложения по артикулу</a>{% if user.can('settings') %}<button class="btn" type="button" data-catalog-link>+ Сопоставить вручную</button>{% endif %}</div>{% endif %}
+  {% if tab=='match' %}
+    <div class="warehouse-subtabs products-actions"><a class="chip {{ 'active' if view=='new' }}" href="{{ url(view='new',page=1) }}">Новые</a><a class="chip {{ 'active' if view=='linked' }}" href="{{ url(view='linked',page=1) }}">Сопоставленные</a><a class="chip {{ 'active' if view=='skipped' }}" href="{{ url(view='skipped',page=1) }}">Не сопоставлять</a>{% if user.can('settings') %}<button class="btn" type="button" data-catalog-link>+ Сопоставить вручную</button>{% endif %}</div>
+  {% endif %}
+  {% if tab=='match' and view in ('new','skipped') %}
+    <div class="catalog-summary"><span class="muted small">{{ result.total }} предложений · совпадение артикула требует подтверждения</span>{% if user.can('settings') and view=='new' and result['items'] %}<button class="btn small" type="button" data-confirm-selected>Подтвердить выбранные</button>{% endif %}</div>
+    {% include '_product_matches.html' %}
+  {% else %}
+  <section class="panel products-table"><div class="table-scroll"><table>
+    <thead><tr><th>Товар</th><th>Карточки площадок</th><th>Тип товара</th><th></th></tr></thead>
+    <tbody>{% for item in result['items'] %}{% set href='/products/items/'~item.id if item.id else '/products/offers/'~item.offer_id %}
+      <tr data-product-row>
+        <td><div class="product-name products-name">{{ photo(item) }}<div>
+          <a class="warehouse-name" href="{{ href }}">{{ item.name }}</a>
+          <div class="muted small products-article">Артикул {{ item.article or '—' }}</div>
+          <div class="products-codes">{% for code in item.codes[:3] %}<div class="code-value">{{ code }}</div>{% else %}<span class="muted small">Штрихкод не указан</span>{% endfor %}
+          {% if item.codes|length>3 %}<details><summary>Ещё {{ item.codes|length-3 }}</summary>{% for code in item.codes[3:] %}<div class="code-value">{{ code }}</div>{% endfor %}</details>{% endif %}</div>
+          {% if item.archived %}<span class="badge plain">В архиве</span>{% endif %}
+        </div></div></td>
+        <td>{% set markets=item.cards|map(attribute='marketplace')|unique|list %}<div class="products-market-tags">{% for value,label in [('ozon','Ozon'),('yandex','Яндекс'),('avito','Авито')] if value in markets %}<span class="products-market-tag">{{ label }}</span>{% endfor %}</div>
+          <div class="muted small">{% if item.cards|length>1 %}Сопоставлено карточек: {{ item.cards|length }}{% elif item.cards %}1 карточка площадки{% else %}Без карточки площадки{% endif %}</div>
+          {% if item.cards %}<details class="warehouse-source products-source"><summary>Карточки и SKU</summary>{% for c in item.cards %}<div>{{ shop(c) }}<div class="muted small">{{ c.article or '—' }}</div>{% for k,v in c.references if k in ('sku','product_id') %}<div class="code-value">{{ 'SKU' if k=='sku' else 'ID' }} {{ v }}</div>{% endfor %}</div>{% endfor %}</details>{% endif %}
+        </td>
+        <td>{% if item.composition_kind in ('set','kit') %}<a class="products-type" href="/products/items/{{ item.id }}/composition">{{ 'Набор' if item.composition_kind=='set' else 'Комплект' }}</a><div class="muted small">{{ item.component_count }} частей{{ ' · отключён' if not item.composition_active }}</div>{% else %}<span class="products-type">Обычный</span>{% endif %}
+          {% if item.cards|selectattr('marking_declared','equalto',true)|list %}<div class="muted small">Честный знак</div>{% endif %}
+        </td>
+        <td><a class="btn small" href="{{ href }}">Открыть</a></td>
+      </tr>
+    {% else %}<tr><td colspan="4" class="muted">Товары по выбранным условиям не найдены. Добавьте кабинет или обновите каталог.</td></tr>{% endfor %}</tbody>
+  </table></div><div class="catalog-pagination"><span>Товаров: {{ result.total }} · Страница {{ result.page }} из {{ result.pages }}</span><div>{% if result.page>1 %}<a class="btn" href="{{ url(page=result.page-1) }}">Назад</a>{% endif %}{% if result.page<result.pages %}<a class="btn" href="{{ url(page=result.page+1) }}">Ещё</a>{% endif %}</div></div></section>
+  {% endif %}
+  {% if tab=='match' and view in ('new','skipped') %}<div class="catalog-pagination"><span>Страница {{ result.page }} из {{ result.pages }}</span><div>{% if result.page>1 %}<a class="btn" href="{{ url(page=result.page-1) }}">Назад</a>{% endif %}{% if result.page<result.pages %}<a class="btn" href="{{ url(page=result.page+1) }}">Ещё</a>{% endif %}</div></div>{% endif %}
+  {% if user.can('settings') %}{{ picker(accounts) }}{% endif %}
+</section>
 {% endblock %}

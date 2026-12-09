@@ -57,6 +57,7 @@ def rows(tx, products=(), offers=()):
             "references": refs.get(o.id, []),
             "archived": o.archived,
             "source_present": o.source_present,
+            "marking_declared": o.marking_declared,
             "revision": o.revision,
             "product_id": str(o.product_id) if o.product_id else None,
             "product_revision": p.revision if p else None,
@@ -165,13 +166,14 @@ def conditions(query, account_ids, state):
     return result
 
 
-def listing(tx, *, query="", account_ids=(), state="all", kind="all", page=1, linked_only=False):
+def _selection(*, query="", account_ids=(), state="all", kind="all", link_state="all"):
     cond = conditions(query, account_ids, state)
     product_filter = [Product.merged_into_id.is_(None)]
-    if linked_only:
-        product_filter.append(
-            select(func.count(Offer.id)).where(Offer.product_id == Product.id).scalar_subquery() > 1
-        )
+    card_count = select(func.count(Offer.id)).where(Offer.product_id == Product.id).scalar_subquery()
+    if link_state == "linked":
+        product_filter.append(card_count > 1)
+    elif link_state == "unlinked":
+        product_filter.append(card_count <= 1)
     if kind == "composed":
         product_filter.append(Product.composition_kind.in_(("set", "kit")))
     elif kind != "all":
@@ -217,15 +219,38 @@ def listing(tx, *, query="", account_ids=(), state="all", kind="all", page=1, li
         Product.id.label("id"),
         Product.created_at.label("created_at"),
         func.cast(True, Boolean).label("warehouse"),
+        (card_count > 1).label("linked"),
     ).where(*product_filter)
     offer_query = select(
         Offer.id.label("id"),
         Offer.created_at.label("created_at"),
         func.cast(False, Boolean).label("warehouse"),
+        func.cast(False, Boolean).label("linked"),
     ).where(Offer.product_id.is_(None), *cond)
-    if linked_only or kind not in ("all", "ordinary"):
+    if link_state == "linked" or kind not in ("all", "ordinary"):
         offer_query = offer_query.where(False)
     union = product_query.union_all(offer_query).subquery()
+    return union, product_filter, cond
+
+
+def totals(tx, *, account_ids=()):
+    union, _, _ = _selection(account_ids=account_ids)
+    total, unlinked = tx.execute(
+        select(func.count(), func.count().filter(union.c.linked.is_(False))).select_from(union)
+    ).one()
+    return {"all": total, "unlinked": unlinked}
+
+
+def listing(
+    tx, *, query="", account_ids=(), state="all", kind="all", page=1, linked_only=False, link_state="all"
+):
+    union, product_filter, cond = _selection(
+        query=query,
+        account_ids=account_ids,
+        state=state,
+        kind=kind,
+        link_state="linked" if linked_only else link_state,
+    )
     total = tx.scalar(select(func.count()).select_from(union))
     selected = tx.execute(
         select(union).order_by(union.c.created_at.desc(), union.c.id).offset((page - 1) * 30).limit(30)
@@ -250,6 +275,7 @@ def listing(tx, *, query="", account_ids=(), state="all", kind="all", page=1, li
             "composition_kind": "ordinary",
             "composition_active": False,
             "component_count": 0,
+            "archived": o.archived is True,
         }
     return {
         "items": [index[str(r.id)] for r in selected],
