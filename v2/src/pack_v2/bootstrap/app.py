@@ -67,6 +67,7 @@ from pack_v2.modules.system_update.public import Updates
 from pack_v2.shared.errors import Conflict, DomainError, Forbidden, NotFound, RateLimited
 from pack_v2.web.body_limit import AuthBodyLimit
 from pack_v2.web.maintenance import UpdateMaintenance
+from pack_v2.web.navigation import Navigation
 from pack_v2.web.routes import build_router
 from pack_v2.web.views import render
 
@@ -214,6 +215,7 @@ def create_app(
         app.state.assembly,
     )
     app.state.printing.returns = app.state.returns
+    app.state.navigation = Navigation(app.state.assembly, app.state.orders, app.state.returns)
     web = Path(__file__).resolve().parents[1] / "web"
     app.state.templates = Jinja2Templates(directory=web / "templates")
     app.state.templates.env.globals["version"] = __version__

@@ -36,7 +36,7 @@
         await new Promise(resolve=>setTimeout(resolve,1500));
       }
       notice('Проверка продолжается. Нажмите «Проверить результат» позже.');
-    }catch(e){if(!pending.ids&&[400,403,404,409,422].includes(e.status)){pending=null;sessionStorage.removeItem(key);notice(e.message,true);}else notice(e.message+'. Для проверки используйте ту же кнопку.',true);}finally{busy=false;run.disabled=false;run.textContent=pending?'Проверить результат':'Собрать на площадке';}
+    }catch(e){if(!pending.ids&&[400,403,404,409,422].includes(e.status)){pending=null;sessionStorage.removeItem(key);notice(e.message,true);}else notice(e.message+'. Для проверки используйте ту же кнопку.',true);}finally{busy=false;run.disabled=false;run.textContent=pending?'Проверить результат':'Собрать на площадке';window.PackNavigation?.refresh();}
   }
   run.addEventListener('click',execute);if(pending){run.textContent='Проверить результат';notice('Сохранена незавершённая операция. Проверьте результат.');}selection();
   root.querySelector('[data-operation-pdf]').addEventListener('click',async event=>{

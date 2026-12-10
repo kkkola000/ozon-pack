@@ -23,6 +23,27 @@ def accounts(service, actor, account_id=None):
     return labels
 
 
+def queue_count(service, actor):
+    labels = accounts(service, actor)
+    with service.db.transaction() as tx:
+        candidates = service.orders.packing_queue_state(tx, labels)
+        if not candidates:
+            return 0
+        completed = set(
+            tx.execute(
+                select(
+                    AssemblySession.shipment_id,
+                    AssemblySession.source_revision,
+                    AssemblySession.credential_revision,
+                ).where(AssemblySession.shipment_id.in_(candidates), AssemblySession.status == "ready")
+            ).all()
+        )
+        return sum(
+            (sid, revision, labels[aid].credential_revision) not in completed
+            for sid, (aid, revision) in candidates.items()
+        )
+
+
 def board(service, actor, account_id=None, *, run_ids=None):
     labels = accounts(service, actor, account_id)
     now = datetime.now(UTC)

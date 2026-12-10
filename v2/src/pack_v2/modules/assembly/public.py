@@ -144,6 +144,11 @@ class Assembly:
 
         return board(self, actor, account_id, run_ids=run_ids)
 
+    def queue_count(self, actor):
+        from .board import queue_count
+
+        return queue_count(self, actor)
+
     def sheet(self, actor, account_id=None):
         from pack_v2.shared.document_basis import document_basis
 

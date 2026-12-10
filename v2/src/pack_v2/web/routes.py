@@ -3,7 +3,7 @@ import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Form, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from itsdangerous import BadSignature, SignatureExpired
 from pydantic import BaseModel, Field, SecretStr
 
@@ -144,6 +144,14 @@ def build_router() -> APIRouter:
             "sections": sorted(saved.user.sections),
             "csrf": saved.csrf_token,
         }
+
+    @router.get("/api/v2/navigation/counts")
+    def navigation_counts(request: Request):
+        saved = current(request)
+        return JSONResponse(
+            request.app.state.navigation.counts(saved.user),
+            headers={"Cache-Control": "no-store"},
+        )
 
     @router.get("/api/v2/modules")
     def modules(request: Request):

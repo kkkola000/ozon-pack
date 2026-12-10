@@ -40,6 +40,7 @@
       successTimer = setTimeout(() => { successUntil = 0; refreshButton(); }, 2000);
     }
     refreshButton();
+    window.PackNavigation?.refresh();
   }
   function render(board) {
     for (const badge of root.querySelectorAll('[data-account-count]')) {

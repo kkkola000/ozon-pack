@@ -17,6 +17,15 @@ from .models import Order, OrderLine, OrderSync, OrderUnit, Shipment, ShipmentIt
 ELIGIBLE = ("awaiting_assembly", "awaiting_dispatch")
 
 
+def queue_conditions(account_ids):
+    return (
+        Shipment.account_id.in_(account_ids),
+        Shipment.state.in_(ELIGIBLE),
+        Shipment.needs_review.is_(False),
+        Shipment.transition_failed.is_(False),
+    )
+
+
 def lock_shipment(tx, shipment_id):
     row = tx.get(Shipment, shipment_id)
     if row is None:

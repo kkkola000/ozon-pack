@@ -393,17 +393,26 @@ class Returns:
                 break
         return rows
 
+    @staticmethod
+    def _pickup_counts(tx, accounts):
+        return dict(
+            tx.execute(
+                select(ReturnRecord.account_id, func.count())
+                .where(ReturnRecord.account_id.in_(accounts), ReturnRecord.state == "pickup")
+                .group_by(ReturnRecord.account_id)
+            ).all()
+        )
+
+    def pickup_count(self, actor):
+        accounts = self.accounts(actor)
+        with self.db.transaction() as tx:
+            return sum(self._pickup_counts(tx, accounts).values())
+
     def workspace_counts(self, actor, day=None):
         day = day or datetime.now(ZoneInfo("Europe/Moscow")).date()
         accounts = self.accounts(actor)
         with self.db.transaction() as tx:
-            pickup = dict(
-                tx.execute(
-                    select(ReturnRecord.account_id, func.count())
-                    .where(ReturnRecord.account_id.in_(accounts), ReturnRecord.state == "pickup")
-                    .group_by(ReturnRecord.account_id)
-                ).all()
-            )
+            pickup = self._pickup_counts(tx, accounts)
             pending = dict(
                 tx.execute(
                     select(ReturnAct.account_id, func.count())

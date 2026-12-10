@@ -196,15 +196,24 @@ class Orders:
 
         rows = tx.scalars(
             select(Shipment)
-            .where(
-                Shipment.account_id.in_(account_ids),
-                Shipment.state.in_(packing.ELIGIBLE),
-                Shipment.needs_review.is_(False),
-                Shipment.transition_failed.is_(False),
-            )
+            .where(*packing.queue_conditions(account_ids))
             .order_by(Shipment.deadline.asc().nulls_last(), Shipment.processing_started_at, Shipment.id)
         ).all()
         return queries.views(tx, rows, self.catalog)
+
+    @staticmethod
+    def packing_queue_state(tx, account_ids):
+        """IDs/revisions only: navigation must not load products, photos or scan codes."""
+        from .models import Shipment
+
+        return {
+            sid: (aid, revision)
+            for sid, aid, revision in tx.execute(
+                select(Shipment.id, Shipment.account_id, Shipment.assembly_revision).where(
+                    *packing.queue_conditions(account_ids)
+                )
+            )
+        }
 
     @staticmethod
     def packing_unsplit_ids(tx, shipment_ids):

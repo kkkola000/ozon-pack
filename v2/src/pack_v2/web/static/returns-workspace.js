@@ -23,6 +23,7 @@
     const result = await response.json().catch(() => null);
     if (!response.ok) { const error=new Error(typeof result?.detail==='string'?result.detail:'Не удалось выполнить запрос (HTTP '+response.status+')');error.status=response.status;throw error; }
     if (result===null) throw new Error('Сервер вернул нечитаемый ответ');
+    if (payload !== undefined && path !== '/scan') window.PackNavigation?.refresh();
     return result;
   }
   function focus() {
@@ -144,6 +145,7 @@
         await new Promise(resolve=>setTimeout(resolve,1500));
         const rows=await request('/sync?'+query);
         if(rows.length===ids.size&&rows.every(row=>!['queued','running','retrying'].includes(row.status))) {
+          window.PackNavigation?.refresh();
           const errors=[...result.errors,...rows.filter(row=>row.status!=='succeeded').map(row=>row.error||'Загрузка не завершена')];
           if(errors.length)message(errors.join('. '),true);
           else if(root.dataset.tab==='acceptance'){updatePreview();message('Возвраты обновлены.');}

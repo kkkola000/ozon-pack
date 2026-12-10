@@ -12,6 +12,7 @@
   {% if active_tab=='products' %}<link rel="stylesheet" href="/static-v2/products.css?v={{ version }}">{% endif %}
   {% if active_tab=='pack' %}<link rel="stylesheet" href="/static-v2/orders-sheet.css?v={{ version }}"><link rel="stylesheet" href="/static-v2/picking-sheet.css?v={{ version }}">{% endif %}
   <script src="/static-v2/app.js?v={{ version }}" defer></script>
+  {% if user %}<script src="/static-v2/navigation.js?v={{ version }}" defer></script>{% endif %}
   <script src="/static-v2/controls.js?v={{ version }}" defer></script>
   <script src="/static-v2/filters.js?v={{ version }}" defer></script>
   {% if selected|default('') == 'updates' %}<script src="/static-v2/updates.js?v={{ version }}" defer></script>{% endif %}
@@ -36,7 +37,7 @@
 {% if user %}
 <header class="topbar">
   <nav aria-label="Основные разделы">
-    {% for section,label,href in nav %}<a href="{{ href }}" class="{{ 'active' if active_tab == section }}" {% if active_tab == section %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    {% for section,label,href in nav %}<a href="{{ href }}" aria-label="{{ label }}" class="{{ 'active' if active_tab == section }}" {% if active_tab == section %}aria-current="page"{% endif %}><span>{{ label }}</span>{% if section in ('pack','orders','returns') %}<span class="nav-count" data-nav-count="{{ section }}" role="status" aria-live="polite" aria-atomic="true" hidden></span>{% endif %}</a>{% endfor %}
     {% if reports_nav %}<details class="dropdown reports-menu">
       <summary class="{{ 'active' if active_tab in ('reports','logs','stickers') }}">Отчёты {{ icon('chevron') }}</summary>
       <div class="menu-list">{% for section,label,href in reports_nav %}<a href="{{ href }}" {% if active_tab == section %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</div>

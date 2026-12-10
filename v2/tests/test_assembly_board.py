@@ -47,6 +47,7 @@ def test_board_has_both_market_statuses_products_and_no_fifty_order_limit(assemb
     board = assembly.board(owner)
     assert board["count"] == board["all_count"] == len(board["queue"]) == 55
     assert board["accounts"][0]["count"] == 55
+    assert assembly.queue_count(owner) == 55
     assert {row["state"] for row in board["queue"]} == {"awaiting_assembly", "awaiting_dispatch"}
     assert all(len(row["items"]) == 2 and row["quantity"] == 3 for row in board["queue"])
     assert len(remote.calls) == before  # Viewing does not call marketplaces.
