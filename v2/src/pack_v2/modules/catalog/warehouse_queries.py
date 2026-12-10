@@ -1,8 +1,10 @@
 """Warehouse read models; marketplace snapshots are never edited here."""
 
+import hashlib
 from uuid import UUID
 
 from sqlalchemy import Boolean, and_, exists, func, or_, select
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 
 from pack_v2.integrations.public import Connections
 from pack_v2.shared.errors import NotFound
@@ -302,43 +304,23 @@ def listing(
 
 
 def suggestions(tx, *, account_ids=(), query="", view="new", page=1):
-    normalized = func.lower(func.trim(Offer.article))
-    eligible = (
-        select(normalized.label("article"))
-        .where(
-            Offer.archived.is_not(True),
-            Offer.source_present.is_(True),
-            Offer.article.is_not(None),
-            func.trim(Offer.article) != "",
-        )
-        .group_by(normalized)
-        .having(func.count(func.distinct(Offer.account_id)) > 1)
-    )
-    if account_ids:
-        eligible = eligible.having(func.bool_or(Offer.account_id.in_(account_ids)))
     if view != "skipped":
-        eligible = eligible.having(
-            or_(func.count(Offer.product_id) < func.count(), func.count(func.distinct(Offer.product_id)) > 1)
+        return exact_suggestions(tx, account_ids=account_ids, query=query, page=page)
+    normalized = func.lower(func.trim(Offer.article))
+    # Exclusions survive archival/disappearance, so an administrator can undo them.
+    eligible = select(LinkSkip.article.label("article"))
+    if account_ids:
+        eligible = eligible.where(
+            LinkSkip.article.in_(select(normalized).where(Offer.account_id.in_(account_ids)))
         )
-    if view == "skipped":
-        # Exclusions survive archival/disappearance, so an administrator can undo them.
-        eligible = select(LinkSkip.article.label("article"))
-        if account_ids:
-            eligible = eligible.where(
-                LinkSkip.article.in_(select(normalized).where(Offer.account_id.in_(account_ids)))
+    if query:
+        escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        eligible = eligible.where(
+            or_(
+                LinkSkip.article.ilike("%" + escaped + "%", escape="\\"),
+                LinkSkip.article.in_(select(normalized).where(*conditions(query, (), "all"))),
             )
-        if query:
-            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            eligible = eligible.where(
-                or_(
-                    LinkSkip.article.ilike("%" + escaped + "%", escape="\\"),
-                    LinkSkip.article.in_(select(normalized).where(*conditions(query, (), "all"))),
-                )
-            )
-    else:
-        eligible = eligible.where(normalized.not_in(select(LinkSkip.article)))
-        if query:
-            eligible = eligible.where(normalized.in_(select(normalized).where(*conditions(query, (), "all"))))
+        )
     articles = eligible.subquery()
     total = tx.scalar(select(func.count()).select_from(articles))
     values = list(
@@ -365,6 +347,77 @@ def suggestions(tx, *, account_ids=(), query="", view="new", page=1):
                 "cards": members,
                 "name": members[0]["name"] if members else article,
                 "different_codes": len(code_sets) > 1,
+            }
+        )
+    return {"items": groups, "total": total, "page": page, "pages": max(1, (total + 29) // 30)}
+
+
+def exact_suggestions(tx, *, account_ids=(), query="", page=1):
+    """Each candidate shares one exact article and barcode; never join transitively."""
+    matches = (
+        select(
+            Offer.article.label("article"),
+            OfferCode.value.label("barcode"),
+            func.array_agg(aggregate_order_by(Offer.id.distinct(), Offer.id)).label("offer_ids"),
+        )
+        .join(OfferCode, OfferCode.offer_id == Offer.id)
+        .where(
+            Offer.archived.is_not(True),
+            Offer.source_present.is_(True),
+            Offer.article.is_not(None),
+            func.trim(Offer.article) != "",
+            func.lower(func.trim(Offer.article)).not_in(select(LinkSkip.article)),
+            OfferCode.kind != "marketplace",
+            func.trim(OfferCode.value) != "",
+            ~func.upper(OfferCode.value).startswith("OZN"),
+            ~func.upper(OfferCode.value).startswith("MRKT"),
+        )
+        .group_by(Offer.article, OfferCode.value)
+        .having(
+            func.count(func.distinct(Offer.account_id)) > 1,
+            or_(func.count(Offer.product_id) < func.count(), func.count(func.distinct(Offer.product_id)) > 1),
+        )
+    )
+    if account_ids:
+        matches = matches.having(func.bool_or(Offer.account_id.in_(account_ids)))
+    if query:
+        matches = matches.having(
+            func.bool_or(Offer.id.in_(select(Offer.id).where(*conditions(query, (), "all"))))
+        )
+    candidates = matches.subquery()
+    # Several shared barcodes for the same cards produce one confirmation, not duplicates.
+    unique = (
+        select(candidates.c.article, candidates.c.offer_ids, func.min(candidates.c.barcode).label("barcode"))
+        .group_by(candidates.c.article, candidates.c.offer_ids)
+        .subquery()
+    )
+    total = tx.scalar(select(func.count()).select_from(unique))
+    selected = list(
+        tx.execute(
+            select(unique)
+            .order_by(unique.c.article, unique.c.barcode, unique.c.offer_ids)
+            .offset((page - 1) * 30)
+            .limit(30)
+        )
+    )
+    ids = {oid for group in selected for oid in group.offer_ids}
+    offers = list(tx.scalars(select(Offer).where(Offer.id.in_(ids)).order_by(Offer.account_id, Offer.id)))
+    products = list(
+        tx.scalars(select(Product).where(Product.id.in_({o.product_id for o in offers if o.product_id})))
+    )
+    cards = rows(tx, products, offers)[1]
+    groups = []
+    for group in selected:
+        members = [cards[o.id] for o in offers if o.id in group.offer_ids]
+        key = hashlib.sha256((group.article + "\0" + group.barcode).encode()).hexdigest()
+        groups.append(
+            {
+                "key": key,
+                "article": group.article,
+                "barcode": group.barcode,
+                "cards": members,
+                "name": members[0]["name"],
+                "different_codes": False,
             }
         )
     return {"items": groups, "total": total, "page": page, "pages": max(1, (total + 29) // 30)}

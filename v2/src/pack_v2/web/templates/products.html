@@ -16,9 +16,9 @@
   <p class="notice" data-catalog-message hidden role="status"></p>
   {% if queued %}<p class="notice success">Загрузка каталога запрошена.</p>{% endif %}
   <nav class="tabs products-tabs" aria-label="Разделы каталога">
-    {% for value,label in [('catalog','Все товары'),('linked','Сопоставленные'),('unlinked','Без сопоставления'),('sets','Наборы и комплекты'),('archive','Архив')] %}
-    <a class="tab {{ 'active' if active_product_tab == value }}" href="{{ url(tab=value,state='archived' if value=='archive' else 'all',kind='all',view='new',page=1) }}" {% if active_product_tab==value %}aria-current="page"{% endif %}>
-      <span>{{ label }}</span>{% if value in ('catalog','unlinked') %}<span class="products-tab-count">{{ totals['all' if value=='catalog' else 'unlinked'] }}</span>{% endif %}
+    {% for value,label in [('catalog','Все товары'),('match','Сопоставление'),('sets','Наборы и комплекты')] %}
+    <a class="tab {{ 'active' if active_product_tab == value }}" href="{{ url(tab=value,state='all',kind='all',view='new',page=1) }}" {% if active_product_tab==value %}aria-current="page"{% endif %}>
+      <span>{{ label }}</span>{% if value=='catalog' %}<span class="products-tab-count">{{ totals.all }}</span>{% endif %}
     </a>
     {% endfor %}
   </nav>
@@ -46,12 +46,12 @@
   </form>
   {% if sync_accounts %}<details class="products-sync"><summary>Состояние синхронизации</summary>{% with accounts=sync_accounts %}{% include '_sync_status.html' %}{% endwith %}</details>{% endif %}
   {% if tab=='sets' and user.can('settings') %}<div class="catalog-actions products-actions"><button class="btn primary" type="button" data-new-composition="set">{{ icon('plus') }} Создать набор</button><button class="btn" type="button" data-new-composition="kit">Создать комплект</button></div>{% endif %}
-  {% if tab=='unlinked' %}<div class="catalog-actions products-actions"><a class="btn" href="{{ url(tab='match',view='new',page=1) }}">Предложения по артикулу</a>{% if user.can('settings') %}<button class="btn" type="button" data-catalog-link>+ Сопоставить вручную</button>{% endif %}</div>{% endif %}
+  {% if tab=='unlinked' %}<div class="catalog-actions products-actions"><a class="btn" href="{{ url(tab='match',view='new',page=1) }}">Сопоставление</a>{% if user.can('settings') %}<button class="btn" type="button" data-catalog-link>+ Сопоставить вручную</button>{% endif %}</div>{% endif %}
   {% if tab=='match' %}
     <div class="warehouse-subtabs products-actions"><a class="chip {{ 'active' if view=='new' }}" href="{{ url(view='new',page=1) }}">Новые</a><a class="chip {{ 'active' if view=='linked' }}" href="{{ url(view='linked',page=1) }}">Сопоставленные</a><a class="chip {{ 'active' if view=='skipped' }}" href="{{ url(view='skipped',page=1) }}">Не сопоставлять</a>{% if user.can('settings') %}<button class="btn" type="button" data-catalog-link>+ Сопоставить вручную</button>{% endif %}</div>
   {% endif %}
   {% if tab=='match' and view in ('new','skipped') %}
-    <div class="catalog-summary"><span class="muted small">{{ result.total }} предложений · совпадение артикула требует подтверждения</span>{% if user.can('settings') and view=='new' and result['items'] %}{{ selection() }}<button class="btn small" type="button" data-confirm-selected disabled>Подтвердить выбранные</button>{% endif %}</div>
+    <div class="catalog-summary"><span class="muted small">{% if view=='skipped' %}Исключённых артикулов: {{ result.total }}{% else %}{{ result.total }} предложений · точное совпадение артикула и товарного штрихкода{% endif %}</span>{% if user.can('settings') and view=='new' and result['items'] %}{{ selection() }}<button class="btn small" type="button" data-confirm-selected disabled>Подтвердить выбранные</button>{% endif %}</div>
     {% include '_product_matches.html' %}
   {% else %}
   {% if user.can('settings') and result['items'] %}<div class="catalog-summary products-selection-bar">{{ selection() }}<button class="btn small" type="button" data-catalog-link-selected disabled>Сопоставить выбранные</button></div>{% endif %}

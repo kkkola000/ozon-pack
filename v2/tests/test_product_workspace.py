@@ -8,6 +8,7 @@ from pydantic import SecretStr
 from test_assembly import MUFT
 from test_catalog import execute
 from test_catalog import setup_catalog as setup_catalog  # noqa: F401
+from test_exact_matching import card
 from test_warehouse import link_entry
 from test_warehouse import warehouse as warehouse  # noqa: F401
 from test_warehouse_browser import browser_page as browser_page  # noqa: F401
@@ -87,7 +88,11 @@ def test_product_layout_codes_follow_article_and_filters_apply_automatically(bro
         "Тип товара",
         "",
     ]
-    assert page.locator(".products-tabs .tab").count() == 5
+    assert page.locator(".products-tabs .tab").count() == 3
+    expect(page.locator('.products-tabs a[href*="tab=match"]')).to_have_text("Сопоставление")
+    expect(
+        page.locator('.products-tabs a[href*="tab=unlinked"], .products-tabs a[href*="tab=archive"]')
+    ).to_have_count(0)
     row = page.locator("[data-product-row]").filter(has_text="Тестовые муфты")
     expect(row).to_be_visible()
     title = row.locator(".warehouse-name").bounding_box()
@@ -100,7 +105,7 @@ def test_product_layout_codes_follow_article_and_filters_apply_automatically(bro
     page.wait_for_url("**/products?**market=ozon**")
     assert "market=ozon" in page.url
     page.get_by_role("navigation", name="Разделы каталога").get_by_role(
-        "link", name="Без сопоставления"
+        "link", name="Сопоставление", exact=True
     ).click()
     expect(page.locator("[data-catalog-link]")).to_be_visible()
     page.goto("http://testserver/products")
@@ -188,10 +193,11 @@ def test_select_all_match_suggestions_confirms_each_group_separately(
     second = connections.create(owner, "Второй кабинет", "987", SecretStr("test-other-key"))
     execute(catalog, owner, second, db)
     with db.transaction() as tx:
-        tx.add_all(
-            Offer(account_id=account, name="Другой товар", article="SECOND", archived=False)
-            for account in (first, second)
-        )
+        for account in (first, second):
+            offer = Offer(account_id=account, name="Другой товар", article="SECOND", archived=False)
+            tx.add(offer)
+            tx.flush()
+            tx.add(OfferCode(offer_id=offer.id, value="SECOND-BARCODE", kind="other", origin="manual"))
     page = browser_page
     page.goto("http://testserver/products?tab=match")
     expect(page.locator("[data-match-group]")).to_have_count(2)
@@ -218,7 +224,7 @@ def test_picker_select_all_respects_visible_filter_and_keeps_other_choices(
     second = connections.create(owner, "Второй кабинет", "987", SecretStr("test-other-key"))
     execute(catalog, owner, second, db)
     page = browser_page
-    page.goto("http://testserver/products?tab=unlinked")
+    page.goto("http://testserver/products?tab=match")
     page.locator("[data-catalog-link]").click()
     dialog = page.locator("[data-catalog-picker]")
     dialog.get_by_label("Поиск в каталоге").fill("PF-M02")
@@ -241,3 +247,32 @@ def test_picker_select_all_respects_visible_filter_and_keeps_other_choices(
     expect(dialog).to_be_hidden()
     page.locator("[data-catalog-link]").click()
     expect(dialog.locator("[data-picker-selected] .catalog-picker-row")).to_have_count(0)
+
+
+def test_exact_suggestions_show_only_matching_cards_and_keep_primary_choices_independent(
+    browser_page, setup_catalog, warehouse, owner, db
+):
+    _, connections, first, _ = setup_catalog
+    second = connections.create(owner, "Второй", "701", SecretStr("test-key"))
+    third = connections.create(owner, "Третий", "702", SecretStr("test-key"))
+    with db.transaction() as tx:
+        card(tx, first, "STRICT", ["one"])
+        card(tx, second, "STRICT", ["one", "two"])
+        card(tx, third, "STRICT", ["two"])
+        bad = card(tx, first, "STRICT", ["unrelated"])
+        tx.get(Offer, UUID(bad)).name = "Несовпадающий товар"
+    page = browser_page
+    page.goto("http://testserver/products?tab=match&q=STRICT")
+    groups = page.locator("[data-match-group]")
+    expect(groups).to_have_count(2)
+    expect(page.get_by_text("Совпали артикул и штрихкод", exact=True)).to_have_count(2)
+    expect(page.get_by_text("Несовпадающий товар", exact=True)).to_have_count(0)
+    groups.nth(0).locator('input[type="radio"]').last.check()
+    groups.nth(1).locator('input[type="radio"]').last.check()
+    expect(groups.nth(0).locator('input[type="radio"]:checked')).to_have_count(1)
+    expect(groups.nth(1).locator('input[type="radio"]:checked')).to_have_count(1)
+    assert warehouse.listing(owner, link_state="linked")["total"] == 0
+    page.screenshot(path="/tmp/pack-v2-exact-matching-desktop.png", full_page=True)
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.screenshot(path="/tmp/pack-v2-exact-matching-mobile.png", full_page=True)

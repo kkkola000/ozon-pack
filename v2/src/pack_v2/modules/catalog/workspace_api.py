@@ -141,9 +141,9 @@ def page(
         if empty_scope
         else catalog.workspace.totals(saved.user, account_ids=effective_ids)
     )
-    active_tab = ("linked" if view == "linked" else "unlinked") if tab == "match" else tab
-    if tab == "catalog" and state == "archived":
-        active_tab = "archive"
+    active_tab = (
+        "match" if tab in ("match", "linked") else "catalog" if tab in ("unlinked", "archive") else tab
+    )
 
     def url(**changes):
         params = {
