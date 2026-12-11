@@ -11,12 +11,14 @@ from fastapi.templating import Jinja2Templates
 from itsdangerous import URLSafeTimedSerializer
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from pack_v2 import __version__
 from pack_v2.infrastructure.config import Settings, load_settings
 from pack_v2.infrastructure.crypto import SecretBox
 from pack_v2.infrastructure.database import Base, Database
+from pack_v2.infrastructure.error_events import database_fields, record_error
 from pack_v2.integrations.api import build_router as connections_router
 from pack_v2.integrations.avito.access import AvitoAccessChecker
 from pack_v2.integrations.avito.documents import AvitoLabelAdapter
@@ -228,9 +230,27 @@ def create_app(
     )
     app.mount("/static-v2", StaticFiles(directory=web / "static"), name="static-v2")
 
+    async def report_http_error(request, status, **fields):
+        route = getattr(request.scope.get("route"), "path", None)
+        if route and route != "/readyz":
+            await run_in_threadpool(
+                record_error,
+                db,
+                "http_error",
+                {"method": request.method, "route": route, "status": status, **fields},
+            )
+
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception as error:
+            await report_http_error(request, 500, type=type(error).__name__)
+            raise
+        if response.status_code >= 400:
+            await report_http_error(
+                request, response.status_code, **getattr(request.state, "error_fields", {})
+            )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers.setdefault(
@@ -263,6 +283,7 @@ def create_app(
 
     @app.exception_handler(DomainError)
     async def domain_error(request: Request, exc: DomainError):
+        request.state.error_fields = {"type": type(exc).__name__}
         status = (
             404
             if isinstance(exc, NotFound)
@@ -291,9 +312,9 @@ def create_app(
     @app.exception_handler(SQLAlchemyError)
     async def database_error(request: Request, exc: SQLAlchemyError):
         incident = uuid4().hex[:12]
-        original = getattr(exc, "orig", None)
-        state = getattr(original, "sqlstate", None)
-        constraint = getattr(getattr(original, "diag", None), "constraint_name", None)
+        fields = database_fields(exc)
+        state, constraint = fields.get("sqlstate"), fields.get("constraint")
+        request.state.error_fields = {"incident": incident, "db_error": fields}
         known_constraints = {c.name for table in Base.metadata.tables.values() for c in table.constraints}
         logging.getLogger("pack_v2.database").error(
             "Database operation failed; id=%s method=%s route=%s sqlstate=%s constraint=%s",

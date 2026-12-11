@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import String, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 
+from pack_v2.infrastructure.error_events import TECHNICAL_EVENTS
 from pack_v2.infrastructure.jobs import Queue, enqueue
 from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.shared.errors import Conflict, DomainError
@@ -241,7 +242,8 @@ class Reports:
         if len(query) > 256 or len(kind) > 80 or not 1 <= page <= 10000:
             raise DomainError("Проверьте фильтры журнала")
         with self.db.transaction() as tx:
-            conditions = []
+            business_events = AuditEvent.kind.not_in(TECHNICAL_EVENTS)
+            conditions = [business_events]
             if account_id:
                 conditions.append(
                     or_(
@@ -313,7 +315,11 @@ class Reports:
                     )
                 except ValueError:
                     row["posting_number"] = None
-            kinds = list(tx.scalars(select(AuditEvent.kind).distinct().order_by(AuditEvent.kind)))
+            kinds = list(
+                tx.scalars(
+                    select(AuditEvent.kind).where(business_events).distinct().order_by(AuditEvent.kind)
+                )
+            )
             return {
                 "items": result,
                 "total": total,

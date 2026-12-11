@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from pack_v2.cli import worker
 from pack_v2.infrastructure.crypto import SecretBox
 from pack_v2.infrastructure.jobs import Queue
-from pack_v2.infrastructure.models import Job
+from pack_v2.infrastructure.models import AuditEvent, Job
 from pack_v2.integrations.ozon.access import OzonAccessChecker
 from pack_v2.integrations.ozon.reader import OzonReadAdapter
 from pack_v2.integrations.public import Connections
@@ -244,6 +244,17 @@ def test_duplicate_authoritative_reference_rolls_back_whole_page(setup_catalog, 
         row["sources"] = []
     run, _ = execute(catalog, owner, account, db)
     assert run_record(db, run).status == "failed" and records(db) == []
+    with db.transaction() as tx:
+        details = tx.scalar(
+            select(AuditEvent.details).where(
+                AuditEvent.kind == "catalog_sync_failed", AuditEvent.subject_id == run
+            )
+        )
+    assert details["db_error"] == {
+        "sqlstate": "23505",
+        "table": "offer_refs",
+        "constraint": "uq_offer_refs_identity",
+    }
 
 
 def test_rotated_credentials_during_http_cannot_commit_old_results(setup_catalog, owner, db):

@@ -1,5 +1,6 @@
 import json
 import shutil
+from pathlib import Path
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
@@ -99,3 +100,16 @@ def test_lost_request_response_is_reconciled_without_a_second_command(update_pag
     expect(page.locator("[data-update-retry]")).to_be_visible()
     expect(page.locator("[data-update-retry]")).to_be_hidden(timeout=6000)
     assert len(bodies) == 1 and len(protocol.read(directory)["seen"]) == 1
+
+
+def test_owner_downloads_the_selected_error_period_on_mobile_width(update_page):
+    page = update_page
+    page.goto("http://testserver/settings?tab=updates")
+    until = page.locator('input[name="until"]').input_value()
+    page.locator('input[name="since"]').fill(until)
+    with page.expect_download() as result:
+        page.get_by_role("button", name="Скачать журнал", exact=True).click()
+    download = result.value
+    assert download.suggested_filename == f"pack-v2-errors-{until}_{until}.txt"
+    assert "Журнал ошибок Pack v2" in Path(download.path()).read_text()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

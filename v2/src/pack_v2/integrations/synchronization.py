@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from pack_v2.infrastructure.error_events import database_fields
 from pack_v2.infrastructure.jobs import ClaimedJob, LeaseLost, Queue, enqueue
 from pack_v2.infrastructure.models import AuditEvent, Job
 from pack_v2.modules.identity.public import Principal
@@ -273,10 +274,12 @@ class AccountSync:
             self._failed(job, str(error), stale=True)
         except DomainError as error:
             self._failed(job, str(error))
-        except IntegrityError:
-            self._failed(job, "Конфликт идентификаторов. Загрузка остановлена")
-        except SQLAlchemyError:
-            self._failed(job, "База данных временно недоступна", retry=True)
+        except IntegrityError as error:
+            self._failed(
+                job, "Конфликт идентификаторов. Загрузка остановлена", db_error=database_fields(error)
+            )
+        except SQLAlchemyError as error:
+            self._failed(job, "База данных временно недоступна", retry=True, db_error=database_fields(error))
         except Exception as error:
             logging.error("%s failed; job=%s; type=%s", self.kind, job.id, type(error).__name__)
             self._failed(job, "Загрузка прервана. Повторите её или проверьте журнал исполнителя")
@@ -290,6 +293,7 @@ class AccountSync:
         stale: bool = False,
         delay: float | None = None,
         diagnostic: dict | None = None,
+        db_error: dict | None = None,
     ) -> None:
         now = datetime.now(UTC)
         retry_at = None
@@ -316,6 +320,7 @@ class AccountSync:
                             "account_id": str(run.account_id),
                             "message": message,
                             **({"api_error": diagnostic} if diagnostic else {}),
+                            **({"db_error": db_error} if db_error else {}),
                         },
                     )
                 )

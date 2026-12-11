@@ -19,9 +19,11 @@ from test_orders import setup_orders as setup_orders  # noqa: F401
 from pack_v2.bootstrap.app import create_app
 from pack_v2.cli import worker
 from pack_v2.infrastructure.jobs import enqueue
-from pack_v2.infrastructure.models import Job
+from pack_v2.infrastructure.models import AuditEvent, Job
+from pack_v2.integrations.models import MarketplaceAccount
 from pack_v2.modules.assembly.models import AssemblySession
 from pack_v2.modules.system_update import protocol
+from pack_v2.modules.system_update.diagnostics import MSK
 from pack_v2.modules.system_update.public import Updates
 from pack_v2.modules.system_update.runner import WEB, WORKER, Runner, UpdateError
 
@@ -120,6 +122,89 @@ def test_requests_are_durable_idempotent_and_pinned(updater):
     assert client.post("/api/v2/catalog/items", headers=csrf, json={}).status_code == 503
     assert client.get("/api/v2/system-update").status_code == 200
     assert client.get("/readyz").status_code == 200
+
+
+def test_error_download_filters_moscow_dates_and_omits_payloads(updater, db, owner, identity):
+    client, directory, csrf = updater
+    today = datetime.now(MSK).date()
+    midnight = datetime.combine(today, datetime.min.time(), MSK)
+    initial(
+        directory,
+        status="failed",
+        action="check",
+        finished_at=midnight.isoformat(),
+        message="Не удалось получить версию из GitHub",
+    )
+    assert (
+        client.post(
+            "/api/v2/system-update", headers=csrf, json={"command_id": str(uuid4()), "action": "check"}
+        ).status_code
+        == 202
+    )
+    with db.transaction() as tx:
+        account = MarketplaceAccount(id=uuid4(), marketplace="yandex", title="yonder")
+        tx.add(account)
+        tx.add_all(
+            [
+                AuditEvent(
+                    kind="catalog_sync_failed",
+                    created_at=midnight,
+                    details={
+                        "account_id": str(account.id),
+                        "message": "synthetic private message",
+                        "db_error": {"sqlstate": "23505", "constraint": "uq_offer_refs_identity"},
+                        "payload": "synthetic private request",
+                    },
+                ),
+                AuditEvent(kind="print_delivery_result", created_at=midnight, details={"state": "uncertain"}),
+                AuditEvent(kind="print_delivery_result", created_at=midnight, details={"state": "submitted"}),
+                AuditEvent(
+                    kind="assembly_error",
+                    created_at=midnight - timedelta(seconds=1),
+                    details={"code": "old_scan"},
+                ),
+                Job(
+                    kind="documents.label",
+                    dedup_key="synthetic private job key",
+                    status="failed",
+                    finished_at=midnight,
+                    payload={"api_key": "synthetic private key"},
+                ),
+            ]
+        )
+    assert client.post("/api/v2/system-update", headers=csrf, json={"action": "invalid"}).status_code == 422
+    response = client.get("/api/v2/system-update/errors.txt", params={"since": today, "until": today})
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert (
+        response.headers["content-disposition"]
+        == f'attachment; filename="pack-v2-errors-{today}_{today}.txt"'
+    )
+    for value in (
+        "Яндекс Маркет · yonder",
+        "sqlstate=23505",
+        "constraint=uq_offer_refs_identity",
+        "state=uncertain",
+        "status=422",
+        "documents.label",
+        "Не удалось получить версию из GitHub",
+    ):
+        assert value in response.text
+    for value in ("synthetic private", "old_scan", "state=submitted"):
+        assert value not in response.text
+    default = client.get("/api/v2/system-update/errors.txt")
+    start = today - timedelta(days=6)
+    assert f"Период {start:%d.%m.%Y} — {today:%d.%m.%Y}" in default.text
+    assert (
+        client.get("/api/v2/system-update/errors.txt", params={"since": today, "until": start}).status_code
+        == 400
+    )
+    assert 'name="since"' in client.get("/settings?tab=updates").text
+    identity.create_user(owner, "logs-admin", PASSWORD, "admin", frozenset({"logs"}))
+    client.cookies.clear()
+    login(client, "logs-admin")
+    assert client.get("/api/v2/system-update/errors.txt").status_code == 403
+    ordinary_log = client.get("/logs")
+    assert ordinary_log.status_code == 200 and "http_error" not in ordinary_log.text
 
 
 def test_active_assembly_prevents_update_and_worker_claims_pause(updater, db, owner, monkeypatch):

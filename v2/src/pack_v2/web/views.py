@@ -74,6 +74,7 @@ def settings_page(
     if tab == "updates":
         request.app.state.updates.authorize(saved.user)
     selected = "printing" if printing_only else tab if tab in TABS else "printing"
+    error_period = request.app.state.updates.error_period() if selected == "updates" else None
     accounts = request.app.state.connections.list_accounts(saved.user) if selected == "accounts" else []
     response = render(
         request,
@@ -88,6 +89,7 @@ def settings_page(
         if selected == "printing" and saved.user.can("settings")
         else None,
         selected=selected,
+        error_period=error_period,
         staff=request.app.state.identity.list_users(saved.user) if selected == "staff" else [],
         sections={
             "pack": "Сборка",

@@ -548,6 +548,7 @@ class Assembly:
                             subject_id=row.id if row else None,
                             details={
                                 "message": outcome.get("message") or "Ошибка сборки",
+                                "code": outcome.get("code"),
                                 **(
                                     {"account_id": str(row.account_id), "shipment_id": str(row.shipment_id)}
                                     if row

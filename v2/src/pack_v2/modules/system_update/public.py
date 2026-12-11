@@ -9,7 +9,7 @@ from pack_v2 import __version__
 from pack_v2.modules.assembly.public import Assembly
 from pack_v2.shared.errors import Conflict, DomainError, Forbidden
 
-from . import protocol
+from . import diagnostics, protocol
 
 
 class Updates:
@@ -24,6 +24,16 @@ class Updates:
 
     def active_assemblies(self):
         return Assembly.active_count(self.db)
+
+    @staticmethod
+    def error_period():
+        return diagnostics.period()
+
+    def error_log(self, actor, since=None, until=None):
+        self.authorize(actor)
+        since, until = diagnostics.period(since, until)
+        directory = self.settings.updates_state_dir if self.settings.updates_enabled else None
+        return f"pack-v2-errors-{since}_{until}.txt", diagnostics.export(self.db, directory, since, until)
 
     def status(self, actor):
         self.authorize(actor)
@@ -44,7 +54,7 @@ class Updates:
                 )
             result.update(
                 enabled=True,
-                state={k: v for k, v in state.items() if k != "seen"},
+                state={k: v for k, v in state.items() if k not in {"seen", "errors"}},
                 request_ids=[item["id"] for item in state.get("seen", [])],
             )
         except (OSError, ValueError, KeyError):
@@ -102,6 +112,7 @@ class Updates:
                         phase="queued",
                         message="Запрос передан службе обновления",
                         log=[],
+                        errors=diagnostics.update_failures(state),
                         requested_by=actor.login,
                         seen=[*state.get("seen", []), request][-64:],
                     )

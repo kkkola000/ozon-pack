@@ -23,6 +23,7 @@ from pack_v2.bootstrap.models import load_models
 from pack_v2.infrastructure.config import Settings, load_settings
 from pack_v2.infrastructure.crypto import SecretBox
 from pack_v2.infrastructure.database import Database
+from pack_v2.infrastructure.error_events import database_fields, record_error
 from pack_v2.infrastructure.jobs import Queue, enqueue
 from pack_v2.integrations.avito.access import AvitoAccessChecker
 from pack_v2.integrations.avito.documents import AvitoLabelAdapter
@@ -166,10 +167,23 @@ def worker(
                     "documents.cleanup": archive,
                 }.get(job.kind)
                 if service:
-                    with queue.keep_alive(job):
-                        result = service.perform(job)
-                    if assembly and job.kind == "orders.sync":
-                        assembly.continue_opening(result)
+                    try:
+                        with queue.keep_alive(job):
+                            result = service.perform(job)
+                        if assembly and job.kind == "orders.sync":
+                            assembly.continue_opening(result)
+                    except Exception as error:
+                        record_error(
+                            db,
+                            "worker_error",
+                            {
+                                "kind": job.kind,
+                                "type": type(error).__name__,
+                                "db_error": database_fields(error),
+                            },
+                            subject_id=job.id,
+                        )
+                        raise
                 elif job.kind != "identity.cleanup":
                     queue.finish(job, failed=True)
                 else:

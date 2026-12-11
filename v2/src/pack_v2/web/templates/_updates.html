@@ -10,3 +10,11 @@
   <p class="notice" data-update-message role="status" hidden></p>
   <ol class="updates-log" data-update-log aria-label="Ход обновления"></ol>
 </section>
+<section class="panel updates-panel">
+  <div class="section-heading"><h2>Журнал ошибок</h2></div>
+  <form action="/api/v2/system-update/errors.txt" method="get" class="catalog-filters">
+    <label>С даты<input type="date" name="since" value="{{ error_period[0] }}" max="{{ error_period[1] }}" required></label>
+    <label>По дату<input type="date" name="until" value="{{ error_period[1] }}" max="{{ error_period[1] }}" required></label>
+    <button class="btn" type="submit">{{ icon('download') }} Скачать журнал</button>
+  </form>
+</section>
