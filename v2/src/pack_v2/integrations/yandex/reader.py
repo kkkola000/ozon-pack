@@ -120,7 +120,7 @@ class YandexReadAdapter:
         mapping = raw.get("mapping") or {}
         refs = [Ref("product_id", number, True), Ref("offer_id", number)]
         if mapping.get("marketSku") is not None:
-            refs.append(Ref("sku", positive(mapping["marketSku"])))
+            refs.append(Ref("market_sku", positive(mapping["marketSku"])))
         values = offer.get("barcodes") or []
         if not isinstance(values, list) or len(values) > 100:
             raise error("invalid_response")

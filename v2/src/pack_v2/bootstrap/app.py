@@ -73,7 +73,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0030_return_act_lines"
+SCHEMA_REVISION = "0031_yandex_market_sku"
 
 
 def create_app(

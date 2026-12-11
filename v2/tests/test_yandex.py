@@ -15,12 +15,18 @@ from pack_v2.infrastructure.crypto import SecretBox
 from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.integrations.contracts import YandexCredentials
 from pack_v2.integrations.models import AccountSecret
-from pack_v2.integrations.public import AccountSource, Connections, OutcomeUnknown, ReadError
+from pack_v2.integrations.public import (
+    AccountSource,
+    Connections,
+    ExternalReference,
+    OutcomeUnknown,
+    ReadError,
+)
 from pack_v2.integrations.yandex.instances import normalized
 from pack_v2.integrations.yandex.reader import YandexReadAdapter
 from pack_v2.integrations.yandex.transport import YandexTransport
 from pack_v2.modules.assembly.public import Assembly
-from pack_v2.modules.catalog.models import Offer
+from pack_v2.modules.catalog.models import CatalogSync, Offer
 from pack_v2.modules.catalog.public import Catalog
 from pack_v2.modules.documents.public import Documents
 from pack_v2.modules.instance_data.models import Submission
@@ -106,6 +112,42 @@ def test_reader_official_shapes_price_identity_and_privacy():
     assert all(c.status == "passed" for c in checks)
     assert {c.code for c in checks} == {"orders", "products", "campaigns"}
     assert all(m in ("GET", "POST") for m, *_ in remote.calls)
+
+
+def test_catalog_keeps_different_seller_offers_with_the_same_market_sku(pipeline, owner, db):
+    assembly, _, remote, account = pipeline
+    catalog = assembly.orders.catalog
+    articles = ("seller-offer-a", "seller-offer-b")
+    for article in articles:
+        card = offer()
+        card["offer"].update(offerId=article, barcodes=["MRKT" + article])
+        card["mapping"]["marketSku"] = 9876
+        remote.additional_cards.append(card)
+
+    run_id, _ = execute(catalog, owner, account, db)
+    with db.transaction() as tx:
+        run = tx.get(CatalogSync, run_id)
+        assert run.status == "succeeded", run.error
+        assert run.items == 3
+    cards = {
+        card.article: card for card in catalog.list_offers(owner, account_id=account, query="9876").items
+    }
+    assert set(cards) == set(articles)
+    with db.transaction() as tx:
+        matches = catalog.match_offers(
+            tx, account, {article: (ExternalReference("product_id", article),) for article in articles}
+        )
+    assert [matches[article].offer_id for article in articles] == [cards[article].id for article in articles]
+
+    # A later response can change or remove the shared mapping for either offer.
+    remote.additional_cards[0]["mapping"]["marketSku"] = 1234
+    remote.additional_cards[1].pop("mapping")
+    execute(catalog, owner, account, db)
+    assert catalog.list_offers(owner, account_id=account, query="9876").total == 0
+    assert catalog.list_offers(owner, account_id=account, query="1234").items[0].id == cards[articles[0]].id
+    assert (
+        catalog.list_offers(owner, account_id=account, query=articles[1]).items[0].id == cards[articles[1]].id
+    )
 
 
 def test_pipeline_full_write_status_readback_and_no_shipping(pipeline, owner, db):

@@ -72,7 +72,14 @@ class OfferRef(Base):
     value: Mapped[str] = mapped_column(String(256), primary_key=True)
     __table_args__ = (
         ForeignKeyConstraint(["account_id", "offer_id"], ["pack_v2.offers.account_id", "pack_v2.offers.id"]),
-        UniqueConstraint("account_id", "kind", "value"),
+        Index(
+            "uq_offer_refs_identity",
+            "account_id",
+            "kind",
+            "value",
+            unique=True,
+            postgresql_where=text("kind <> 'market_sku'"),
+        ),
         Index("ix_offer_refs_offer", "offer_id"),
         Index("ix_offer_refs_value", "value"),
     )

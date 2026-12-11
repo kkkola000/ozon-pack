@@ -85,15 +85,17 @@ def apply_page(tx: Session, account_id: UUID, run_id: UUID, snapshots: tuple[Off
         # SKU identities remain aliases. A renamed offer_id is replaced only when observed.
         refs = saved_refs.get(saved.id, [])
         incoming = {(r.kind, r.value) for r in snapshot.references}
+        replaced = {"market_sku"} if snapshot.source.marketplace == "yandex" else set()
         if "article" in snapshot.fields_present:
+            replaced.add("offer_id")
             incoming = {(k, v) for k, v in incoming if k != "offer_id"}
             if snapshot.article:
                 incoming.add(("offer_id", snapshot.article))
-            for row in list(refs):
-                if row.kind == "offer_id" and (row.kind, row.value) not in incoming:
-                    tx.delete(row)
-                    refs.remove(row)
-                    changed = True
+        for row in list(refs):
+            if row.kind in replaced and (row.kind, row.value) not in incoming:
+                tx.delete(row)
+                refs.remove(row)
+                changed = True
         known = {(r.kind, r.value) for r in refs}
         for kind, value in incoming - known:
             new_refs.append(OfferRef(account_id=account_id, offer_id=saved.id, kind=kind, value=value))
@@ -123,11 +125,13 @@ def apply_page(tx: Session, account_id: UUID, run_id: UUID, snapshots: tuple[Off
             saved.revision += 1
     # Flush removals before insertions, including offer_id swaps between cards.
     tx.flush()
-    if new_refs:
-        candidates = {(r.kind, r.value) for r in new_refs}
+    candidates = {(r.kind, r.value) for r in new_refs if r.kind != "market_sku"}
+    if candidates:
         conflicts = tx.execute(
             select(OfferRef.kind, OfferRef.value).where(
-                OfferRef.account_id == account_id, tuple_(OfferRef.kind, OfferRef.value).in_(candidates)
+                OfferRef.account_id == account_id,
+                OfferRef.kind != "market_sku",
+                tuple_(OfferRef.kind, OfferRef.value).in_(candidates),
             )
         ).first()
         if conflicts:
