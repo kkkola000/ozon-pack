@@ -10,7 +10,18 @@ from pack_v2.web.query import money
 from pack_v2.web.views import render
 
 from . import imports
-from .contracts import MAX_AMOUNT, MAX_NAME, MAX_ROWS, MAX_YEAR, MIN_YEAR, EntryType, ReportUpdate
+from .contracts import (
+    MAX_AMOUNT,
+    MAX_FORMULA,
+    MAX_NAME,
+    MAX_ROWS,
+    MAX_YEAR,
+    MIN_YEAR,
+    Calculation,
+    EntryType,
+    ReportUpdate,
+)
+from .formulas import CELL_LETTERS, CELL_SUFFIX, calculate
 
 MSK = ZoneInfo("Europe/Moscow")
 MONTHS = (
@@ -58,12 +69,14 @@ def build_router():
             months=enumerate(MONTHS, 1),
             years=range(MAX_YEAR, MIN_YEAR - 1, -1),
             can_edit=saved.user.can("economics_edit"),
-            groups=(("income", "Доходы"), ("expense", "Расходы")),
             rubles=_rubles,
             edit_amount=lambda cents: f"{Decimal(cents) / 100:,.2f}".replace(",", " ").replace(".", ","),
             max_rows=MAX_ROWS,
             max_name=MAX_NAME,
             max_amount=MAX_AMOUNT,
+            max_formula=MAX_FORMULA,
+            cell_letters=CELL_LETTERS,
+            cell_suffix=CELL_SUFFIX,
             max_source_rows=imports.MAX_SOURCE_ROWS,
         )
 
@@ -77,6 +90,16 @@ def build_router():
         saved = current(request)
         check_csrf(saved, request.headers.get("x-csrf-token", ""))
         return request.app.state.economics.save(saved.user, year, month, payload)
+
+    @router.post("/api/v2/economics/calculate")
+    def preview_formulas(request: Request, payload: Calculation):
+        saved = current(request)
+        check_csrf(saved, request.headers.get("x-csrf-token", ""))
+        request.app.state.economics.require_editor(saved.user)
+        return calculate(
+            [row.model_dump() for row in payload.rows],
+            [block.model_dump() for block in payload.blocks] if payload.blocks is not None else (),
+        )
 
     @router.post("/api/v2/economics/import")
     def preview(

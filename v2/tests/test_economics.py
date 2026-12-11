@@ -6,18 +6,21 @@ from conftest import PASSWORD, login
 from openpyxl import Workbook
 from playwright.sync_api import expect, sync_playwright
 
+from pack_v2.modules.economics.models import EconomicsReport
+
 
 def csrf(client):
     return {"X-CSRF-Token": client.get("/api/v2/me").json()["csrf"]}
 
 
-def save(client, revision, rows, month=12):
+def save(client, revision, rows, month=12, blocks=None):
     return client.put(
         f"/api/v2/economics/2026/{month}",
         headers=csrf(client),
         json={
             "revision": revision,
             "rows": rows,
+            "blocks": blocks,
         },
     )
 
@@ -35,7 +38,14 @@ def test_monthly_reports_use_exact_amounts_and_revision_fencing(client, owner):
         "income": 10001,
         "expense": 2502,
         "net": 7499,
-        "rows": [{**rows[0], "name": "Продажи"}, rows[1]],
+        "rows": [
+            {**rows[0], "id": "AA", "block_id": "ZA", "name": "Продажи", "display_name": "Продажи"},
+            {**rows[1], "id": "AB", "block_id": "ZB", "display_name": "Логистика"},
+        ],
+        "blocks": [
+            {"id": "ZA", "kind": "income", "title": "Доходы", "amount": 10001},
+            {"id": "ZB", "kind": "expense", "title": "Расходы", "amount": 2502},
+        ],
     }
     assert save(client, 0, rows).json() == saved.json()
     assert save(client, 0, []).status_code == 409
@@ -45,6 +55,96 @@ def test_monthly_reports_use_exact_amounts_and_revision_fencing(client, owner):
     assert save(client, 1, [{**rows[0], "amount": -1}]).status_code == 422
     assert client.put("/api/v2/economics/2026/12", json={"revision": 1, "rows": []}).status_code == 403
     assert save(client, 1, []).json()["revision"] == 2
+
+
+def test_formulas_and_aliases_link_rows_and_totals_across_blocks_in_one_month(client, owner):
+    login(client)
+    blocks = [
+        {"id": "ZA", "kind": "income", "title": "Доходы"},
+        {"id": "ZB", "kind": "expense", "title": "Расходы", "formula": "=ZA*6%"},
+        {"id": "AC", "kind": "custom", "title": "Сводка"},
+    ]
+    rows = [
+        {"id": "AA", "block_id": "ZA", "type": "income", "name": "Оплата", "amount": 10001},
+        {"id": "AB", "block_id": "AC", "type": "custom", "name": "=AA", "amount": 1},
+        {
+            "id": "AD",
+            "block_id": "AC",
+            "type": "custom",
+            "name": "Среднее",
+            "amount": 0,
+            "formula": "=(ZA+ZB)/2",
+        },
+        {"id": "AE", "block_id": "AC", "type": "custom", "name": "= ZB", "amount": 0},
+    ]
+    result = save(client, 0, rows, blocks=blocks)
+    assert result.status_code == 200, result.text
+    saved = result.json()
+    assert [block["amount"] for block in saved["blocks"]] == [10001, 600, 15902]
+    assert saved["rows"][1]["name"] == "=AA"
+    assert saved["rows"][1]["display_name"] == "Оплата"
+    assert saved["rows"][3]["display_name"] == "Расходы"
+    assert saved["net"] == 9401
+    assert save(client, 0, rows, blocks=blocks).json() == saved
+    assert save(client, 1, [], blocks=None).status_code == 409
+    assert save(client, 0, rows[1:], month=11, blocks=blocks).status_code == 400
+
+    blocks[2]["formula"] = "=AB-AD"
+    rows[0].update(name="Новая оплата", amount=20000)
+    updated = save(client, 1, rows, blocks=blocks).json()
+    assert [block["amount"] for block in updated["blocks"]] == [20000, 1200, 9400]
+    assert updated["rows"][1]["display_name"] == "Новая оплата"
+    preview = client.post(
+        "/api/v2/economics/calculate",
+        headers=csrf(client),
+        json={
+            "rows": [{key: value for key, value in row.items() if key != "type"} for row in rows],
+            "blocks": blocks,
+        },
+    ).json()
+    assert preview["errors"] == {}
+    assert preview["amounts"] == {cell["id"]: cell["amount"] for cell in updated["rows"] + updated["blocks"]}
+
+    for formula, error in (
+        ("=AC", "Циклическая ссылка"),
+        ("=1/0", "Деление на ноль"),
+        ("=ZZ", "нет поля ZZ"),
+    ):
+        blocks[2]["formula"] = formula
+        rejected = save(client, 2, rows, blocks=blocks)
+        assert rejected.status_code == 400 and error in rejected.json()["detail"]
+    duplicate = save(client, 2, [{**rows[0], "id": "AC"}], blocks=blocks)
+    assert duplicate.status_code == 400 and "повторяется ID" in duplicate.json()["detail"]
+    assert client.get("/reports/economics?year=2026&month=12").text.count('data-revision="2"') == 1
+
+
+def test_legacy_report_rows_get_stable_ids_and_can_be_used_in_formulas(client, owner, db):
+    with db.transaction() as tx:
+        tx.add(
+            EconomicsReport(
+                year=2026,
+                month=12,
+                revision=4,
+                rows=[{"type": "income", "name": "Сохранённая выплата", "amount": 20000}],
+            )
+        )
+    login(client)
+    url = "/reports/economics?year=2026&month=12"
+    page = client.get(url)
+    assert page.status_code == 200 and 'data-cell-id="AA"' in page.text
+    result = save(
+        client,
+        4,
+        [{"id": "AA", "type": "income", "name": "Сохранённая выплата", "amount": 20000}],
+        blocks=[
+            {"id": "ZA", "kind": "income", "title": "Доходы"},
+            {"id": "ZB", "kind": "expense", "title": "Расходы", "formula": "=AA*6%"},
+        ],
+    )
+    assert result.status_code == 200
+    assert result.json()["revision"] == 5
+    assert result.json()["net"] == 18800
+    assert 'data-cell-id="AA"' in client.get(url).text
 
 
 def test_economics_read_and_edit_permissions_are_separate(client, owner, identity):
@@ -61,6 +161,9 @@ def test_economics_read_and_edit_permissions_are_separate(client, owner, identit
     assert page.status_code == 200 and "data-economics-editor" not in page.text
     assert "data-economics-edit" not in page.text
     assert save(client, 0, []).status_code == 403
+    assert (
+        client.post("/api/v2/economics/calculate", headers=csrf(client), json={"rows": []}).status_code == 403
+    )
     assert (
         client.post(
             "/api/v2/economics/import",
@@ -153,14 +256,16 @@ def test_browser_edits_and_imports_a_monthly_report(client, owner):
         pencil = page.get_by_role("button", name="Редактировать отчёт")
         add_income = income.get_by_role("button", name="Добавить строку")
         expect(add_income).to_be_hidden()
+        expect(income.locator("[data-block-id-label]")).to_be_hidden()
         pencil.click()
         expect(add_income).to_be_focused()
         add_income.click()
         income.get_by_label("Наименование", exact=True).fill("Выплата")
         income.get_by_label("Сумма, ₽").fill("150,50")
+        expect(income.locator("[data-entry-id]")).to_have_text("AA")
         page.get_by_role("button", name="Импорт XLSX / CSV").click()
         dialog = page.get_by_role("dialog", name="Импорт таблицы")
-        dialog.locator('[name="kind"]').select_option("expense")
+        dialog.locator('[name="block_id"]').select_option("ZB")
         dialog.locator('input[type="file"]').set_input_files(
             {
                 "name": "expenses.csv",
@@ -172,10 +277,25 @@ def test_browser_edits_and_imports_a_monthly_report(client, owner):
         expect(dialog.get_by_role("listitem")).to_contain_text("Supplies")
         dialog.get_by_role("button", name="Добавить строки").click()
         expect(page.locator("[data-economics-net]")).to_contain_text("120,25")
+        page.get_by_role("button", name="Добавить блок").click()
+        summary = page.locator('[data-economics-group="custom"]')
+        summary.get_by_label("Заголовок блока").fill("Сводка")
+        summary.get_by_role("button", name="Добавить строку").click()
+        summary.get_by_label("Наименование", exact=True).fill("=AA")
+        expect(summary.locator("[data-entry-name-result]")).to_have_text("Выплата")
+        expect(summary.locator("[data-economics-total]")).to_contain_text("150,5")
+        formula = summary.get_by_label("Формула итога")
+        formula.fill("=ZA-ZB")
+        expect(summary.locator("[data-economics-total]")).to_contain_text("120,25")
+        formula.clear()
+        expect(summary.locator("[data-economics-total]")).to_contain_text("150,5")
         page.get_by_role("button", name="Сохранить отчёт").click()
         expect(page.locator("[data-economics-status]")).to_have_text("Отчёт сохранён")
         expect(income.get_by_text("Выплата", exact=True)).to_be_visible()
         expect(income.get_by_label("Наименование", exact=True)).to_be_hidden()
+        expect(summary.get_by_role("heading", name="Сводка")).to_be_visible()
+        expect(summary.locator("[data-entry-id]")).to_be_hidden()
+        expect(summary.locator("[data-block-id-label]")).to_be_hidden()
         expect(pencil).to_be_focused()
         expect(page.locator("[data-economics-net]")).to_contain_text("120,25")
         pencil.click()
@@ -186,6 +306,8 @@ def test_browser_edits_and_imports_a_monthly_report(client, owner):
         page.get_by_role("button", name="Отмена", exact=True).click()
         expect(income.get_by_text("Выплата", exact=True)).to_be_visible()
         expect(name).to_be_hidden()
+        expect(summary.locator("[data-display-name]")).to_have_text("Выплата")
+        expect(summary.locator("[data-economics-total]")).to_contain_text("150,5")
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         previous = "11" if page.locator('[name="month"]').input_value() == "12" else "12"

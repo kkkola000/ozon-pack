@@ -77,7 +77,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0032_economics_reports"
+SCHEMA_REVISION = "0033_economics_blocks"
 
 
 def create_app(

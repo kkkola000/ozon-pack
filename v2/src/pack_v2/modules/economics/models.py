@@ -16,3 +16,4 @@ class EconomicsReport(Base):
     month: Mapped[int] = mapped_column(Integer, primary_key=True)
     revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     rows: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
+    blocks: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")

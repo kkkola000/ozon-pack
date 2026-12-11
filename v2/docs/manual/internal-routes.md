@@ -280,9 +280,10 @@
 | `PUT` | `/api/v2/reports/settings` | `save` |
 | `GET` | `/reports/economics?year=…&month=…` | `economics.page`, просмотр месяца |
 | `PUT` | `/api/v2/economics/{year}/{month}` | `economics.save`, сохранение с проверкой ревизии |
+| `POST` | `/api/v2/economics/calculate` | `economics.preview_formulas`, расчёт формул и итогов черновика |
 | `POST` | `/api/v2/economics/import` | `economics.preview`, предпросмотр XLSX или CSV |
 
-Просмотр экономики требует `economics` или `economics_edit`. Сохранение и импорт
+Просмотр экономики требует `economics` или `economics_edit`. Сохранение, расчёт формул и импорт
 требуют `economics_edit` и действительный токен CSRF.
 
 ## Архив основной панели
