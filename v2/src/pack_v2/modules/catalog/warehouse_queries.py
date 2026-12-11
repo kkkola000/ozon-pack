@@ -3,7 +3,7 @@
 import hashlib
 from uuid import UUID
 
-from sqlalchemy import Boolean, and_, exists, func, or_, select
+from sqlalchemy import Boolean, String, and_, exists, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 
 from pack_v2.integrations.public import Connections
@@ -353,42 +353,57 @@ def suggestions(tx, *, account_ids=(), query="", view="new", page=1):
 
 
 def exact_suggestions(tx, *, account_ids=(), query="", page=1):
-    """Each candidate shares one exact article and barcode; never join transitively."""
-    matches = (
-        select(
-            Offer.article.label("article"),
-            OfferCode.value.label("barcode"),
-            func.array_agg(aggregate_order_by(Offer.id.distinct(), Offer.id)).label("offer_ids"),
-        )
-        .join(OfferCode, OfferCode.offer_id == Offer.id)
+    """Group cards by one shared identifier and merge identical sets of cards."""
+    eligible = (
+        select(Offer.id, Offer.account_id, Offer.product_id, Offer.article)
         .where(
             Offer.archived.is_not(True),
             Offer.source_present.is_(True),
-            Offer.article.is_not(None),
-            func.trim(Offer.article) != "",
-            func.lower(func.trim(Offer.article)).not_in(select(LinkSkip.article)),
+            ~exists(select(LinkSkip.article).where(LinkSkip.article == func.lower(func.trim(Offer.article)))),
+        )
+        .cte()
+    )
+    matches = (
+        select(func.array_agg(aggregate_order_by(eligible.c.id.distinct(), eligible.c.id)).label("offer_ids"))
+        .select_from(eligible)
+        .having(
+            func.count(func.distinct(eligible.c.account_id)) > 1,
+            or_(
+                func.count(eligible.c.product_id) < func.count(),
+                func.count(func.distinct(eligible.c.product_id)) > 1,
+            ),
+        )
+    )
+    if account_ids:
+        matches = matches.having(func.bool_or(eligible.c.account_id.in_(account_ids)))
+    if query:
+        matches = matches.having(
+            func.bool_or(eligible.c.id.in_(select(Offer.id).where(*conditions(query, (), "all"))))
+        )
+    article_groups = (
+        matches.add_columns(eligible.c.article, literal(None, String).label("barcode"))
+        .where(func.trim(eligible.c.article) != "")
+        .group_by(eligible.c.article)
+    )
+    barcode_groups = (
+        matches.add_columns(literal(None, String).label("article"), OfferCode.value.label("barcode"))
+        .join(OfferCode, OfferCode.offer_id == eligible.c.id)
+        .where(
             OfferCode.kind != "marketplace",
             func.trim(OfferCode.value) != "",
             ~func.upper(OfferCode.value).startswith("OZN"),
             ~func.upper(OfferCode.value).startswith("MRKT"),
         )
-        .group_by(Offer.article, OfferCode.value)
-        .having(
-            func.count(func.distinct(Offer.account_id)) > 1,
-            or_(func.count(Offer.product_id) < func.count(), func.count(func.distinct(Offer.product_id)) > 1),
-        )
+        .group_by(OfferCode.value)
     )
-    if account_ids:
-        matches = matches.having(func.bool_or(Offer.account_id.in_(account_ids)))
-    if query:
-        matches = matches.having(
-            func.bool_or(Offer.id.in_(select(Offer.id).where(*conditions(query, (), "all"))))
-        )
-    candidates = matches.subquery()
-    # Several shared barcodes for the same cards produce one confirmation, not duplicates.
+    candidates = article_groups.union_all(barcode_groups).subquery()
     unique = (
-        select(candidates.c.article, candidates.c.offer_ids, func.min(candidates.c.barcode).label("barcode"))
-        .group_by(candidates.c.article, candidates.c.offer_ids)
+        select(
+            candidates.c.offer_ids,
+            func.min(candidates.c.article).label("article"),
+            func.min(candidates.c.barcode).label("barcode"),
+        )
+        .group_by(candidates.c.offer_ids)
         .subquery()
     )
     total = tx.scalar(select(func.count()).select_from(unique))
@@ -409,7 +424,8 @@ def exact_suggestions(tx, *, account_ids=(), query="", page=1):
     groups = []
     for group in selected:
         members = [cards[o.id] for o in offers if o.id in group.offer_ids]
-        key = hashlib.sha256((group.article + "\0" + group.barcode).encode()).hexdigest()
+        key = hashlib.sha256(",".join(map(str, group.offer_ids)).encode()).hexdigest()
+        code_sets = {tuple(c["codes"]) for c in members if c["codes"]}
         groups.append(
             {
                 "key": key,
@@ -417,7 +433,7 @@ def exact_suggestions(tx, *, account_ids=(), query="", page=1):
                 "barcode": group.barcode,
                 "cards": members,
                 "name": members[0]["name"],
-                "different_codes": False,
+                "different_codes": not group.barcode and len(code_sets) > 1,
             }
         )
     return {"items": groups, "total": total, "page": page, "pages": max(1, (total + 29) // 30)}

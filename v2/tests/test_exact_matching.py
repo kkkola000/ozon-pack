@@ -36,41 +36,45 @@ def card(tx, cabinet, article, codes=(), *, archived=False, present=True, kind="
 @pytest.mark.parametrize(
     "articles,codes,expected",
     [
-        (("STRICT", "STRICT"), (["04660291070982"], ["04660291070982"]), 1),
-        (("STRICT", "STRICT"), (["one"], ["two"]), 0),
-        (("STRICT", "STRICT-2"), (["one"], ["one"]), 0),
-        (("STRICT", "strict"), (["one"], ["one"]), 0),
-        (("STRICT", " STRICT "), (["one"], ["one"]), 0),
-        ((None, None), (["one"], ["one"]), 0),
-        ((" ", " "), (["one"], ["one"]), 0),
-        (("STRICT", "STRICT"), ([], []), 0),
-        (("STRICT", "STRICT"), ([""], [""]), 0),
-        (("STRICT", "STRICT"), (["code"], ["CODE"]), 0),
-        (("STRICT", "STRICT"), (["04660291070982"], ["4660291070982"]), 0),
-        (("STRICT", "STRICT"), (["OZN123"], ["OZN123"]), 0),
-        (("STRICT", "STRICT"), (["MRKT123"], ["MRKT123"]), 0),
-        (("STRICT", "STRICT"), (["shared", "OZN1"], ["shared", "MRKT2"]), 1),
+        (("STRICT", "STRICT"), (["01234567890524"], ["01234567890524"]), ("STRICT", "01234567890524")),
+        (("STRICT", "STRICT"), (["one"], ["two"]), ("STRICT", None)),
+        (("STRICT", "STRICT-2"), (["one"], ["one"]), (None, "one")),
+        (("STRICT", "strict"), (["one"], ["two"]), None),
+        (("STRICT", " STRICT "), (["one"], ["two"]), None),
+        ((None, None), (["one"], ["one"]), (None, "one")),
+        ((" ", " "), (["one"], ["two"]), None),
+        (("STRICT", "STRICT"), ([], []), ("STRICT", None)),
+        (("STRICT", "STRICT-2"), ([""], [""]), None),
+        (("STRICT", "STRICT-2"), (["code"], ["CODE"]), None),
+        (("STRICT", "STRICT-2"), (["04660291070982"], ["4660291070982"]), None),
+        (("STRICT", "STRICT-2"), (["OZN123"], ["OZN123"]), None),
+        (("STRICT", "STRICT-2"), (["MRKT123"], ["MRKT123"]), None),
+        (("STRICT", "STRICT"), (["OZN123"], ["OZN123"]), ("STRICT", None)),
+        (("STRICT", "STRICT"), (["shared", "OZN1"], ["shared", "MRKT2"]), ("STRICT", "shared")),
     ],
 )
-def test_requires_both_exact_nonempty_identifiers(warehouse, cabinets, owner, db, articles, codes, expected):
+def test_either_exact_nonempty_identifier_is_enough(
+    warehouse, cabinets, owner, db, articles, codes, expected
+):
     with db.transaction() as tx:
         for account, article, values in zip(cabinets, articles, codes, strict=False):
             card(tx, account, article, values)
     result = warehouse.matches(owner)
-    assert result["total"] == expected
+    assert result["total"] == int(expected is not None)
     if expected:
         group = result["items"][0]
-        assert all(
-            c["article"] == group["article"] and group["barcode"] in c["codes"] for c in group["cards"]
-        )
+        assert (group["article"], group["barcode"]) == expected
+        assert len(group["cards"]) == 2
     assert warehouse.listing(owner, link_state="linked")["total"] == 0
 
 
 @pytest.mark.parametrize("options", [{"archived": True}, {"present": False}, {"kind": "marketplace"}])
-def test_inactive_missing_or_service_only_card_cannot_match(warehouse, cabinets, owner, db, options):
+def test_inactive_missing_or_service_only_card_cannot_match_on_barcode(
+    warehouse, cabinets, owner, db, options
+):
     with db.transaction() as tx:
         card(tx, cabinets[0], "STRICT", ["shared"])
-        card(tx, cabinets[1], "STRICT", ["shared"], **options)
+        card(tx, cabinets[1], "DIFFERENT", ["shared"], **options)
     assert warehouse.matches(owner)["total"] == 0
 
 
@@ -78,7 +82,7 @@ def test_deduplicates_identical_groups_without_pulling_in_an_unmatched_card(ware
     with db.transaction() as tx:
         first = card(tx, cabinets[0], "STRICT", ["shared", "other-shared", "OZN1"])
         second = card(tx, cabinets[1], "STRICT", ["shared", "other-shared", "MRKT2"])
-        card(tx, cabinets[2], "STRICT", ["unrelated"])
+        card(tx, cabinets[2], "NOT-MATCHED", ["unrelated"])
     result = warehouse.matches(owner)
     assert result["total"] == 1
     assert {c["id"] for c in result["items"][0]["cards"]} == {first, second}
@@ -90,8 +94,8 @@ def test_deduplicates_identical_groups_without_pulling_in_an_unmatched_card(ware
 def test_shared_intermediate_card_never_combines_two_different_barcodes(warehouse, cabinets, owner, db):
     with db.transaction() as tx:
         a = card(tx, cabinets[0], "STRICT", ["one"])
-        b = card(tx, cabinets[1], "STRICT", ["one", "two"])
-        c = card(tx, cabinets[2], "STRICT", ["two"])
+        b = card(tx, cabinets[1], "BRIDGE", ["one", "two"])
+        c = card(tx, cabinets[2], "OTHER", ["two"])
     result = warehouse.matches(owner)
     assert result["total"] == 2
     assert {frozenset(c["id"] for c in g["cards"]) for g in result["items"]} == {
@@ -99,6 +103,17 @@ def test_shared_intermediate_card_never_combines_two_different_barcodes(warehous
         frozenset((b, c)),
     }
     assert len({g["key"] for g in result["items"]}) == 2
+
+
+def test_article_exclusion_also_hides_its_cards_from_barcode_proposals(warehouse, cabinets, owner, db):
+    with db.transaction() as tx:
+        card(tx, cabinets[0], "STRICT", ["shared"])
+        card(tx, cabinets[1], "DIFFERENT", ["shared"])
+    assert warehouse.matches(owner)["total"] == 1
+    warehouse.skip(owner, uuid4(), "STRICT")
+    assert warehouse.matches(owner)["total"] == 0
+    warehouse.skip(owner, uuid4(), "STRICT", undo=True)
+    assert warehouse.matches(owner)["total"] == 1
 
 
 def test_exact_groups_are_counted_and_paginated_before_loading_cards(warehouse, cabinets, owner, db):

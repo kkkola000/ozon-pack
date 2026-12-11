@@ -257,15 +257,19 @@ def test_exact_suggestions_show_only_matching_cards_and_keep_primary_choices_ind
     third = connections.create(owner, "Третий", "702", SecretStr("test-key"))
     with db.transaction() as tx:
         card(tx, first, "STRICT", ["one"])
-        card(tx, second, "STRICT", ["one", "two"])
+        card(tx, second, "BRIDGE", ["one", "two"])
         card(tx, third, "STRICT", ["two"])
-        bad = card(tx, first, "STRICT", ["unrelated"])
+        card(tx, first, "STRICT-BOTH", ["both"])
+        card(tx, second, "STRICT-BOTH", ["both"])
+        bad = card(tx, first, "STRICT-UNRELATED", ["unrelated"])
         tx.get(Offer, UUID(bad)).name = "Несовпадающий товар"
     page = browser_page
     page.goto("http://testserver/products?tab=match&q=STRICT")
     groups = page.locator("[data-match-group]")
-    expect(groups).to_have_count(2)
-    expect(page.get_by_text("Совпали артикул и штрихкод", exact=True)).to_have_count(2)
+    expect(groups).to_have_count(4)
+    expect(page.get_by_text("Совпал артикул", exact=True)).to_have_count(1)
+    expect(page.get_by_text("Совпал товарный штрихкод", exact=True)).to_have_count(2)
+    expect(page.get_by_text("Совпали артикул и штрихкод", exact=True)).to_have_count(1)
     expect(page.get_by_text("Несовпадающий товар", exact=True)).to_have_count(0)
     groups.nth(0).locator('input[type="radio"]').last.check()
     groups.nth(1).locator('input[type="radio"]').last.check()
@@ -276,3 +280,8 @@ def test_exact_suggestions_show_only_matching_cards_and_keep_primary_choices_ind
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.screenshot(path="/tmp/pack-v2-exact-matching-mobile.png", full_page=True)
+    barcode_match = groups.filter(has_text="Общий ШК one")
+    barcode_match.get_by_role("button", name="Подтвердить", exact=True).click()
+    expect(barcode_match).to_have_count(0)
+    linked = warehouse.listing(owner, link_state="linked")["items"]
+    assert [{entry["article"] for entry in product["cards"]} for product in linked] == [{"STRICT", "BRIDGE"}]

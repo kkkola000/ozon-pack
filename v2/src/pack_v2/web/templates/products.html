@@ -51,7 +51,7 @@
     <div class="warehouse-subtabs products-actions"><a class="chip {{ 'active' if view=='new' }}" href="{{ url(view='new',page=1) }}">Новые</a><a class="chip {{ 'active' if view=='linked' }}" href="{{ url(view='linked',page=1) }}">Сопоставленные</a><a class="chip {{ 'active' if view=='skipped' }}" href="{{ url(view='skipped',page=1) }}">Не сопоставлять</a>{% if user.can('settings') %}<button class="btn" type="button" data-catalog-link>+ Сопоставить вручную</button>{% endif %}</div>
   {% endif %}
   {% if tab=='match' and view in ('new','skipped') %}
-    <div class="catalog-summary"><span class="muted small">{% if view=='skipped' %}Исключённых артикулов: {{ result.total }}{% else %}{{ result.total }} предложений · точное совпадение артикула и товарного штрихкода{% endif %}</span>{% if user.can('settings') and view=='new' and result['items'] %}{{ selection() }}<button class="btn small" type="button" data-confirm-selected disabled>Подтвердить выбранные</button>{% endif %}</div>
+    <div class="catalog-summary"><span class="muted small">{% if view=='skipped' %}Исключённых артикулов: {{ result.total }}{% else %}{{ result.total }} предложений · точное совпадение артикула или товарного штрихкода{% endif %}</span>{% if user.can('settings') and view=='new' and result['items'] %}{{ selection() }}<button class="btn small" type="button" data-confirm-selected disabled>Подтвердить выбранные</button>{% endif %}</div>
     {% include '_product_matches.html' %}
   {% else %}
   {% if user.can('settings') and result['items'] %}<div class="catalog-summary products-selection-bar">{{ selection() }}<button class="btn small" type="button" data-catalog-link-selected disabled>Сопоставить выбранные</button></div>{% endif %}
