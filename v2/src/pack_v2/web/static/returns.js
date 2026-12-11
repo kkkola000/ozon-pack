@@ -76,9 +76,13 @@
     try { sessionStorage.setItem(key,JSON.stringify(stored)); } catch (_) { /* In-memory retry remains available. */ }
   }
   function clear() { pending=null;paused=false;try { sessionStorage.removeItem(key); } catch (_) {} }
+  function scanSound(request, accepted) {
+    if (request?.action==='scan') window.PackScanFeedback?.play(accepted);
+  }
   function apply(result, request) {
     const act=result.act;root.dataset.revision=act.revision;
     if (act.confirmed_at) { location.reload();return; }
+    scanSound(request, result.ok===true);
     mismatch=false;
     if (receiptNote && receiptNote.value.trim()===request?.note) receiptNote.value='';
     if (root.dataset.returnId && act.lines.every(line => line.return_id!==root.dataset.returnId || line.decision)) queue=[];
@@ -113,10 +117,15 @@
         if (root.dataset.returnId && request.action==='scan') mismatch=barcodeMismatch;
         queue=[];
         message(typeof result.detail==='string' ? result.detail : 'Проверьте данные', true, barcodeMismatch);
+        scanSound(request, false);
         return;
       }
       clear();apply(result,request);
-    } catch (_) { paused=true;message('Не удалось подтвердить сохранение. Проверьте результат перед повторной приёмкой.',true); }
+    } catch (_) {
+      paused=true;
+      message('Не удалось подтвердить сохранение. Проверьте результат перед повторной приёмкой.',true);
+      scanSound(request, false);
+    }
     finally { busy=false;controls();drain();focusScanner(); }
   }
   function drain() {
@@ -126,19 +135,30 @@
   function command(payload) {
     if (root.dataset.returnId) payload={...payload,return_id:root.dataset.returnId};
     const draft=[...root.querySelectorAll('[data-return-line]')].some(row => dirty(row) && row.dataset.returnLine!==payload.line_id);
-    if (draft) { message('Сначала сохраните изменённые отметки и комментарии',true);return; }
+    if (draft) {
+      message('Сначала сохраните изменённые отметки и комментарии',true);
+      scanSound(payload, false);
+      return;
+    }
     if (paused) {
       if (!pending) return;
       if (Object.hasOwn(pending,'code') && payload.action==='scan' && pending.code===payload.code) {recover();return;}
       if (pending.needsCode && payload.action==='scan') {
         const request={...pending,code:payload.code};delete request.needsCode;delete request.needsNote;
         if (pending.needsNote) {
-          if (!payload.note) {message('Восстановите комментарий и повторите последний скан.',true);receiptNote?.focus();return;}
+          if (!payload.note) {
+            message('Восстановите комментарий и повторите последний скан.',true);
+            scanSound(payload, false);
+            receiptNote?.focus();
+            return;
+          }
           request.note=payload.note;
         }
         paused=false;transmit(request);return;
       }
-      message('Сначала проверьте сохранение предыдущего запроса',true);return;
+      message('Сначала проверьте сохранение предыдущего запроса',true);
+      scanSound(payload, false);
+      return;
     }
     queue.push(payload);drain();
   }

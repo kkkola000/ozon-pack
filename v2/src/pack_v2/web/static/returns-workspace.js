@@ -65,7 +65,11 @@
     const code=sticker.value;sticker.value='';sticker.readOnly=true;message('Ищем возврат…');
     try {
       const record=await request('/scan',{code,account_id:account});
-      if (!record.act_id) {message('Для возврата '+record.posting_number+' ещё не составлен акт. Выберите дату получения и нажмите «Составить акт».',true);return;}
+      if (!record.act_id) {
+        message('Для возврата '+record.posting_number+' ещё не составлен акт. Выберите дату получения и нажмите «Составить акт».',true);
+        window.PackScanFeedback?.play(false);
+        return;
+      }
       const response=await fetch(`/returns/acts/${record.act_id}/receive/${record.id}`,{signal:AbortSignal.timeout(20000)});
       if (!response.ok) throw new Error('Не удалось открыть приёмку возврата');
       clearTimeout(closeTimer);
@@ -73,7 +77,11 @@
       const receipt=dialog.querySelector('[data-return-act]');
       if(!receipt)throw new Error('Сервер не вернул окно приёмки. Проверьте вход в панель.');
       dialog.showModal();window.PackReturnAct.init(receipt);message('');
-    } catch (error) {message(error.message,true);}
+      window.PackScanFeedback?.play(receipt.dataset.readonly!=='true');
+    } catch (error) {
+      message(error.message,true);
+      window.PackScanFeedback?.play(false);
+    }
     finally {sticker.readOnly=false;focus();}
   });
   function keepDay() {

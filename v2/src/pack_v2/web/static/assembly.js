@@ -30,6 +30,7 @@
   let polling = false;
   let pollSoon = false;
   let waitingForRequirements = null;
+  let openingScan = null;
   const find = (name) => root.querySelector(`[data-${name}]`);
   const uuid = () => {
     if (crypto.randomUUID) return crypto.randomUUID();
@@ -317,6 +318,10 @@
       next = null;
     }
     if (next && closedSessions.has(next.id)) return;
+    if (openingScan && (openingScan !== next?.id || next.status !== 'opening')) {
+      if (openingScan === next?.id) window.PackScanFeedback?.play(next.status === 'scanning');
+      openingScan = null;
+    }
     if (session?.id !== next?.id) { drafts.clear(); omissionDrafts.clear(); queuedValues.clear(); }
     if (session?.id !== next?.id || next?.status !== 'scanning') { layoutDraft = null; draggingUnit = null; }
     const scannerWasReadOnly = input()?.readOnly ?? true;
@@ -353,6 +358,15 @@
     delete metadata.payload.value;
     try { sessionStorage.setItem(storageKey, JSON.stringify(metadata)); } catch (_) { /* Retry still uses the in-memory command. */ }
   }
+  function scanOutcome(request, result) {
+    if (!request?.scanFeedback || result.pending) return;
+    if (result.ok && result.code === 'opening' && result.session) {
+      openingScan = result.session.id;
+      return;
+    }
+    if (request.action === 'activate') openingScan = null;
+    window.PackScanFeedback?.play(result.ok === true);
+  }
   async function send(request) {
     busy = true; pending = request; persist(request); render();
     if (['open', 'retry'].includes(request.action)) waitingForRequirements = null;
@@ -368,6 +382,7 @@
         if (result.ok) { drafts.delete(request.payload.unit_id); omissionDrafts.delete(request.payload.unit_id); }
       }
       if (request.action === 'layout' && result.ok) layoutDraft = null;
+      scanOutcome(request, result);
       if (result.session) apply(result.session);
       notice(result.message || result.detail || '', result.ok === false && !result.pending);
       if (!response.ok && !result.session) {
@@ -377,6 +392,7 @@
     } catch (_) {
       paused = true;
       notice('Связь прервана. Повторите запрос — скан не будет засчитан дважды.', true);
+      if (request.scanFeedback) window.PackScanFeedback?.play(false);
     } finally { busy = false; render(); if (!paused) { focus(); drain(); if (request.action !== 'activate') wakePoll(); } }
   }
   function build(action, code, target) {
@@ -397,6 +413,7 @@
     if (busy || paused || !queue.length) return;
     const task = queue.shift();
     const request = task.request || build(task.action, task.code, task.target);
+    if (task.scanFeedback || task.action === 'activate' && openingScan === session?.id) request.scanFeedback = true;
     send(request);
   }
   function moveUnit(uid, target, partial = false) {
@@ -478,12 +495,16 @@
     const code = field.value; field.value = '';
     if (!code || field.readOnly) return;
     if (recovery?.needsCode) {
-      const request = { ...recovery, payload: { ...recovery.payload, code } };
+      const request = { ...recovery, scanFeedback:true, payload: { ...recovery.payload, code } };
       paused = false; queue.unshift({ request }); drain(); return;
     }
-    if (session?.status === 'blocked') { queue.push({ action: 'retry' }); drain(); return; }
-    if (hasUnsavedGtd()) { notice('Укажите ГТД или выберите «Не указывать»', true); return; }
-    queue.push({ action: session ? 'scan' : 'open', code }); drain();
+    if (session?.status === 'blocked') { queue.push({ action:'retry', scanFeedback:true }); drain(); return; }
+    if (hasUnsavedGtd()) {
+      notice('Укажите ГТД или выберите «Не указывать»', true);
+      window.PackScanFeedback?.play(false);
+      return;
+    }
+    queue.push({ action:session ? 'scan' : 'open', code, scanFeedback:true }); drain();
   }));
   root.addEventListener('input', event => {
     if (event.target.dataset.gtdUnit) drafts.set(event.target.dataset.gtdUnit, event.target.value);
@@ -550,7 +571,12 @@
     if (!recovery) return;
     try {
       const response = await fetch(`/api/v2/assembly/commands/${recovery.payload.command_id}`);
-      if (response.ok) { const result = await response.json(); if (result.session) apply(result.session); sessionStorage.removeItem(storageKey); recovery = null; }
+      if (response.ok) {
+        const result = await response.json();
+        scanOutcome(recovery, result);
+        if (result.session) apply(result.session);
+        sessionStorage.removeItem(storageKey); recovery = null;
+      }
       else if (response.status === 404 && !recovery.needsCode && !recovery.needsGtd) { await send(recovery); }
       else if (response.status === 404) { notice(recovery.needsGtd ? 'Повторно введите ГТД для последнего запроса' : 'Повторите последний незавершённый скан'); }
       else { paused = true; notice('Войдите в панель заново', true); }
