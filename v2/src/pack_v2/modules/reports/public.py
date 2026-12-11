@@ -283,6 +283,7 @@ class Reports:
                         AuditEvent.details["message"].astext.ilike("%" + escaped + "%", escape="\\"),
                         AuditEvent.details["shipment_id"].astext == query,
                         AuditEvent.details["posting_number"].astext == query,
+                        AuditEvent.details["scanned_code"].astext == query,
                         AuditEvent.details["shipment_id"].astext.in_(
                             [
                                 str(sid)
@@ -316,6 +317,7 @@ class Reports:
                     "account_id": r.details.get("account_id"),
                     "shipment_id": r.details.get("shipment_id"),
                     "posting_number": r.details.get("posting_number"),
+                    "scanned_code": r.details.get("scanned_code"),
                     "subject_id": str(r.subject_id) if r.subject_id else None,
                 }
                 for r in rows

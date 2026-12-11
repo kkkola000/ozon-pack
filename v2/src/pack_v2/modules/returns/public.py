@@ -17,6 +17,7 @@ from pack_v2.infrastructure.models import AuditEvent, Job
 from pack_v2.integrations.public import AccountSync, ReadError
 from pack_v2.integrations.reading import ExternalReference
 from pack_v2.modules.identity.public import Identity
+from pack_v2.shared import gs1
 from pack_v2.shared.errors import Conflict, DomainError, NotFound
 
 from .models import (
@@ -583,7 +584,12 @@ class Returns:
             record_error(
                 self.db,
                 "return_sticker_scan",
-                {"ok": False, "message": str(error), "account_id": str(account_id) if account_id else None},
+                {
+                    "ok": False,
+                    "message": str(error),
+                    "account_id": str(account_id) if account_id else None,
+                    "scanned_code": gs1.journal_barcode(code),
+                },
                 actor_id=actor.id,
             )
             raise
@@ -645,6 +651,7 @@ class Returns:
                         "posting_number": record["posting_number"],
                         "shipment_id": str(row.shipment_id) if row.shipment_id else None,
                         "message": message,
+                        **({"scanned_code": gs1.journal_barcode(code)} if not ok else {}),
                     },
                 )
             )
@@ -956,7 +963,7 @@ class Returns:
         tx.flush()
         return act.id, {"ok": True, "act_id": str(act.id)}
 
-    def _execute(self, actor, command_id, action, payload, callback, *, audit_context=None):
+    def _execute(self, actor, command_id, action, payload, callback, *, audit_context=None, scan_code=None):
         actor.require("returns")
         try:
             return self._execute_command(actor, command_id, action, payload, callback)
@@ -969,6 +976,7 @@ class Returns:
                     **(audit_context or {}),
                     "ok": False,
                     "message": str(error),
+                    **({"scanned_code": gs1.journal_barcode(scan_code)} if scan_code is not None else {}),
                 },
                 actor_id=actor.id,
                 subject_id=UUID(payload["act_id"]) if "act_id" in payload else None,
@@ -1150,6 +1158,7 @@ class Returns:
             },
             apply,
             audit_context=audit_context,
+            scan_code=code if action == "scan" else None,
         )
         return dict(result, act=self.detail(actor, act_id))
 

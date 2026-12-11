@@ -19,7 +19,7 @@ from yandex_remote import ORDER as YANDEX_ORDER
 
 from pack_v2.cli import worker
 from pack_v2.infrastructure.jobs import Queue
-from pack_v2.infrastructure.models import Job
+from pack_v2.infrastructure.models import AuditEvent, Job
 from pack_v2.integrations.ozon.instances import GET, POSTING, SET, UPDATE, VALIDATE
 from pack_v2.modules.assembly.models import AssemblySession
 from pack_v2.modules.instance_data.models import InstanceContext
@@ -148,7 +148,7 @@ def test_foreign_observation_cannot_replace_this_shipments_checks(pipeline, owne
     assert call(assembly, owner, waiting["session"], "activate")["ok"]
 
 
-def test_denied_discovery_keeps_first_scan_uncommitted(pipeline, owner):
+def test_denied_discovery_keeps_first_scan_uncommitted(pipeline, owner, db):
     assembly, _, remote, _ = pipeline
     opened, observation = refresh(pipeline, owner)
     remote.instance_mode = "denied"
@@ -156,6 +156,9 @@ def test_denied_discovery_keeps_first_scan_uncommitted(pipeline, owner):
     result = call(assembly, owner, opened, "activate")
     assert not result["ok"] and result["session"]["scanned"] == 0
     assert result["session"]["status"] == "blocked"
+    with db.transaction() as tx:
+        audit = tx.scalar(select(AuditEvent).where(AuditEvent.kind == "assembly_error"))
+        assert audit.details["scanned_code"] == MUFT
 
 
 def test_retry_after_is_not_bypassed_by_immediate_continuation(pipeline, owner, db):

@@ -168,22 +168,25 @@ def test_concurrent_different_requests_cannot_use_same_revision(assembly, owner)
 
 
 @pytest.mark.parametrize(
-    "code",
+    ("code", "shown"),
     [
-        "not-in-order",
-        "010466029107098221TEST-SERIAL\x1d91ABCD\x1d92private-crypto",
-        "<gs>010466029107098221TEST",
-        "\\u001d010466029107098221TEST",
+        ("not-in-order", "not-in-order"),
+        ("010466029107098221TEST-SERIAL\x1d91ABCD\x1d92private-crypto", "010466029107098221TEST-SERIAL"),
+        ("<gs>010466029107098221TEST", "Честный знак · GTIN 04660291070982"),
+        ("\\u001d010466029107098221TEST", "Честный знак · GTIN 04660291070982"),
+        ("(01)04660291070982(21)TEST(91)private-crypto", "Честный знак · GTIN 04660291070982"),
     ],
 )
-def test_unknown_or_marking_scan_never_becomes_a_product_or_stored_payload(assembly, owner, db, code):
+def test_rejected_scan_preserves_barcode_but_never_the_full_marking_code(assembly, owner, db, code, shown):
     view = opened(assembly, owner)
     result = call(assembly, owner, view, "scan", code)
     assert not result["ok"] and result["session"]["scanned"] == 0 and code not in json.dumps(result)
     with db.transaction() as tx:
         stored = [(r.fingerprint, r.outcome) for r in tx.scalars(select(AssemblyCommand))]
-        audits = [r.details for r in tx.scalars(select(AuditEvent))]
-    assert code not in repr(stored) and code not in repr(audits)
+        audit = tx.scalar(select(AuditEvent).where(AuditEvent.kind == "assembly_error"))
+    assert code not in repr(stored)
+    assert audit.details["scanned_code"] == shown
+    assert "private-crypto" not in repr(audit.details)
 
 
 def test_verify_requires_all_units_and_does_not_mark_marketplace_ready(assembly, owner, db):

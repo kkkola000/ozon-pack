@@ -17,6 +17,8 @@ COMPACT_93 = re.compile(r"01\d{14}21[\x20-\x7e]{13}93[\x20-\x7e]{4}")
 # base64 signature(44). Restore GS only at these fixed field boundaries.
 JOINED_91_92 = re.compile(r"01\d{14}21[\x20-\x7e]{13}91[\x20-\x7e]{4}92[A-Za-z0-9+/]{43}=")
 MAX_CODE = 512
+_MARKING_GTIN = re.compile(r"(?:\(01\)|01)([0-9]{14})(?:\(21\)|21)")
+_JOURNAL_LIMIT = 256
 
 
 @dataclass(frozen=True)
@@ -105,3 +107,18 @@ def equivalent(left, right) -> bool:
 def short(value: str) -> str:
     code = parse(value)
     return "01" + code.gtin + "21" + code.serial
+
+
+def journal_barcode(value: str | None) -> str | None:
+    """Keep ordinary barcodes and discard cryptographic fields from marking scans."""
+    raw = (value or "").rstrip("\r\n")
+    if not raw:
+        return None
+    gtin = _MARKING_GTIN.search(raw)
+    if gtin or looks_like(raw.lstrip()) or GS in raw or TEXT_GS.search(raw) or "\\u001d" in raw.lower():
+        try:
+            return short(raw)
+        except ValueError:
+            return f"Честный знак · GTIN {gtin.group(1)}" if gtin else "Нераспознанный код маркировки"
+    visible = "".join(c if c.isprintable() else "�" for c in raw)
+    return visible if len(visible) <= _JOURNAL_LIMIT else visible[: _JOURNAL_LIMIT - 1] + "…"

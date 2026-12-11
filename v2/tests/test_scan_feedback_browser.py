@@ -75,7 +75,12 @@ def test_assembly_scan_sounds_wait_for_the_first_check_and_follow_product_result
         browser.locator(".journal-failure").filter(has_text="Не найдено доступное отправление")
     ).to_have_css("color", "rgb(189, 60, 60)")
     expect(browser.get_by_role("cell", name="Товар отсканирован", exact=True)).to_be_visible()
-    assert "SYNTHETIC-WRONG-PRODUCT" not in browser.locator("main").inner_text()
+    expect(
+        browser.locator(".journal-failure .code-value").get_by_text("SYNTHETIC-UNKNOWN-SHIPMENT")
+    ).to_be_visible()
+    expect(browser.locator(".journal-success .code-value")).to_have_count(0)
+    browser.goto("http://testserver/logs?q=SYNTHETIC-WRONG-PRODUCT")
+    expect(browser.locator(".journal-failure .code-value")).to_have_text("SYNTHETIC-WRONG-PRODUCT")
 
 
 def test_return_sticker_receipt_and_act_scans_play_success_and_error(operations, owner, audio_page):
@@ -114,6 +119,9 @@ def test_return_sticker_receipt_and_act_scans_play_success_and_error(operations,
     ).to_be_visible()
     expect(browser.locator(".journal-success").filter(has_text="Товар принят")).to_have_count(2)
     expect(browser.locator(".journal-failure").filter(has_text="Товар не найден в акте")).to_be_visible()
+    expect(browser.locator(".journal-failure .code-value")).to_have_text(
+        ["SYNTHETIC-WRONG-PRODUCT", "SYNTHETIC-WRONG-PRODUCT", "SYNTHETIC-WRONG-RETURN"]
+    )
 
 
 def test_packer_can_mute_success_without_muting_errors(operations, owner, client, identity, audio_page):

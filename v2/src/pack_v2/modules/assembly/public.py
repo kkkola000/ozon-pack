@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from pack_v2.infrastructure.error_events import record_error
 from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.integrations.contracts import market_title
+from pack_v2.shared import gs1
 from pack_v2.shared.errors import Conflict, DomainError, Forbidden, NotFound
 
 from . import composition
@@ -558,21 +559,39 @@ class Assembly:
                 tx.flush()
                 return self._reply(tx, actor, saved)
         except DomainError as error:
-            record_error(
-                self.db,
-                "assembly_error",
-                {"ok": False, "action": action, "message": str(error)},
-                actor_id=actor.id,
-                subject_id=payload.get("session_id"),
-                command_id=command_id,
-            )
+            self._record_command_error(actor.id, command_id, action, payload, str(error))
             raise
         except IntegrityError:
             with self.db.transaction() as tx:
                 previous = tx.get(AssemblyCommand, (actor.id, command_id))
                 if previous and previous.fingerprint == fingerprint:
                     return self._reply(tx, actor, previous)
-            raise Conflict("Сборка уже изменена другим запросом. Обновите окно") from None
+            message = "Сборка уже изменена другим запросом. Обновите окно"
+            self._record_command_error(actor.id, command_id, action, payload, message)
+            raise Conflict(message) from None
+
+    def _record_command_error(self, actor_id, command_id, action, payload, message):
+        details = {"ok": False, "action": action, "message": message}
+        if barcode := gs1.journal_barcode(payload.get("code")):
+            details["scanned_code"] = barcode
+        if account_id := payload.get("account_id"):
+            details["account_id"] = str(account_id)
+        record_error(
+            self.db,
+            "assembly_error",
+            details,
+            actor_id=actor_id,
+            subject_id=payload.get("session_id"),
+            command_id=command_id,
+        )
+
+    def _validate_scan(self, actor, command_id, action, code, **context):
+        actor.require("pack")
+        try:
+            return _scan_code(code)
+        except DomainError as error:
+            self._record_command_error(actor.id, command_id, action, {"code": code, **context}, str(error))
+            raise
 
     @staticmethod
     def _audit_command(tx, actor_id, row, action, payload, outcome):
@@ -590,8 +609,28 @@ class Assembly:
         else:
             return
         details = {"ok": ok, "action": action, "message": outcome["message"], "code": code}
+        if not ok:
+            barcode = gs1.journal_barcode(payload.get("code"))
+            if action == "activate" and row:
+                barcode = tx.scalar(
+                    select(AuditEvent.details["opening_code"].astext)
+                    .where(
+                        AuditEvent.kind == "assembly_scan_opened",
+                        AuditEvent.subject_id == row.id,
+                        AuditEvent.created_at >= row.created_at,
+                        AuditEvent.details["refresh_run_id"].astext == str(row.refresh_run_id),
+                    )
+                    .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+                    .limit(1)
+                )
+            if barcode:
+                details["scanned_code"] = barcode
         if kind == "assembly_scan_opened" and code == "opening":
-            details["message"] = "Отправление найдено по скану. Запрошена проверка"
+            details.update(
+                message="Отправление найдено по скану. Запрошена проверка",
+                opening_code=gs1.journal_barcode(payload["code"]),
+                refresh_run_id=str(row.refresh_run_id),
+            )
         account_id = row.account_id if row else payload.get("account_id")
         if account_id:
             details["account_id"] = str(account_id)
@@ -602,7 +641,8 @@ class Assembly:
     def open(self, actor, command_id, *, shipment_id=None, code=None, account_id=None):
         if (shipment_id is None) == (code is None):
             raise DomainError("Укажите отправление или код сканирования")
-        code = _scan_code(code) if code is not None else None
+        if code is not None:
+            code = self._validate_scan(actor, command_id, "open", code, account_id=account_id)
         labels = {
             a.id: a.credential_revision
             for a in self.connections.account_labels(actor, section="pack")
@@ -1099,7 +1139,7 @@ class Assembly:
         )
 
     def scan(self, actor, command_id, session_id, token, revision, code):
-        code = _scan_code(code)
+        code = self._validate_scan(actor, command_id, "scan", code, session_id=session_id)
 
         def operation(tx):
             row, manifest, error = self._locked(tx, actor, session_id, token, revision)

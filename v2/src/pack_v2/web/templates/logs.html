@@ -9,7 +9,7 @@
     <option value="">Все события</option>
     {% for event in result.kinds %}<option value="{{ event }}" {{ 'selected' if kind == event }}>{{ labels.get(event,event) }}</option>{% endfor %}
   </select>
-  <input name="q" value="{{ q }}" maxlength="256" placeholder="Сообщение или идентификатор">
+  <input name="q" value="{{ q }}" maxlength="256" placeholder="Сообщение, номер отправления или ШК">
   <button class="btn" type="submit">Найти</button>
 </form>
 <section class="panel">
@@ -24,7 +24,7 @@
           <td title="{{ row.kind }}">{{ labels.get(row.kind,row.kind) }}</td>
           <td>
             {% if row.posting_number %}<b class="shipment-number">{{ row.posting_number }}</b><br>{% endif %}
-            <span class="journal-message {{ 'journal-success' if row.ok else 'journal-failure' }}"><span class="sr-only">{{ 'Успешное действие' if row.ok else 'Неуспешное действие' }}. </span>{{ row.message or labels.get(row.kind,row.kind) }}</span>
+            <span class="journal-message {{ 'journal-success' if row.ok else 'journal-failure' }}"><span class="sr-only">{{ 'Успешное действие' if row.ok else 'Неуспешное действие' }}. </span>{{ row.message or labels.get(row.kind,row.kind) }}{% if row.scanned_code %}<br>ШК <bdi class="code-value">{{ row.scanned_code }}</bdi>{% endif %}</span>
             {% if row.shipment_id and user.can('orders') %}<div><a href="/orders/{{ row.shipment_id }}">Открыть отправление</a></div>{% endif %}
           </td>
         </tr>
