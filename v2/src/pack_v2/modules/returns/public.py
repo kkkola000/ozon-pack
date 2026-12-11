@@ -1031,14 +1031,12 @@ class Returns:
                         None,
                     )
                     if line is None:
-                        if (
-                            return_id is not None
-                            and not matches
-                            and any(not item.decision for item in scoped)
-                        ):
-                            raise ReturnBarcodeMismatch(
-                                "Штрихкод товара не совпадает. Повторите скан или укажите причину отказа."
-                            )
+                        if return_id is not None:
+                            if not matches:
+                                raise ReturnBarcodeMismatch("Товар не соответствует возврату.")
+                            if all(item.decision == "rejected" for item in matches):
+                                raise Conflict("Товар уже отмечен как «Не принят»")
+                            raise Conflict("Товар уже полностью принят")
                         raise Conflict("Товар не найден в акте или уже полностью принят")
                     line.scanned += 1
                     if return_id is not None and note.strip():

@@ -9,12 +9,6 @@
   <p class="notice">{{ 'Акт аннулирован' if act.voided_at else 'Акт подтверждён' }}. Приёмка недоступна.</p>
   {% endif %}
   <p class="notice" data-return-message hidden role="status"></p>
-  {% if not locked and lines|rejectattr('decision')|list %}
-  <div class="return-receipt-comment">
-    <label for="return-receipt-comment">Комментарий к товару</label>
-    <textarea id="return-receipt-comment" data-receipt-note maxlength="2000"></textarea>
-  </div>
-  {% endif %}
   <section class="panel"><div class="table-scroll"><table>
     <thead><tr><th>Отправление</th><th>Товар</th><th>Принято / Всего</th></tr></thead>
     <tbody>
@@ -27,10 +21,16 @@
         </td>
         <td>
           <span data-receipt-quantity><b>{{ line.scanned }}</b> / {{ line.quantity }}</span>
-          {% if not locked and not line.decision %}<button class="btn small" type="button" data-return-reject hidden>Не принят</button>{% endif %}
+          {% if not locked and line.decision != 'rejected' %}<button class="btn small" type="button" data-return-reject hidden>Не принят</button>{% endif %}
         </td>
       </tr>
       {% endfor %}
     </tbody>
   </table></div></section>
+  {% if not locked and lines|rejectattr('decision', 'equalto', 'rejected')|list %}
+  <div class="return-receipt-comment" data-receipt-comment {{ 'hidden' if not lines|rejectattr('decision')|list }}>
+    <label for="return-receipt-comment">Комментарий к товару</label>
+    <textarea id="return-receipt-comment" data-receipt-note maxlength="2000"></textarea>
+  </div>
+  {% endif %}
 </div>

@@ -49,7 +49,7 @@
 .returns-receipt-heading { padding-right:48px; }.returns-receipt-heading h2 { margin:0 0 10px; font-size:25px; }
 .returns-receipt-products { margin-top:24px; }.returns-receipt-dialog .panel { padding:0; overflow:hidden; }
 .returns-receipt-dialog table { min-width:740px; }.returns-receipt-dialog .return-scanner { margin:24px 0 16px; }
-.return-receipt-comment { display:grid; gap:6px; margin:14px 0 20px; }
+.return-receipt-comment { display:grid; gap:6px; margin:16px 0 0; }
 .return-receipt-comment textarea { width:100%; min-height:54px; resize:vertical; }
 .return-receipt-saved-note { white-space:pre-wrap; overflow-wrap:anywhere; }
 [data-return-reject] { display:block; margin-top:8px; color:var(--err); }

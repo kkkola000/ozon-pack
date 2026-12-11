@@ -187,7 +187,7 @@ def test_daily_act_and_two_stage_scanner_keep_focus_and_scope(operations, owner,
     expect(product).to_be_focused()
     product.fill("wrong-product")
     product.press("Enter")
-    expect(dialog.locator("[data-return-message]")).to_contain_text("Штрихкод товара не совпадает")
+    expect(dialog.locator("[data-return-message]")).to_have_text("Товар не соответствует возврату.")
     expect(rejection).to_be_visible()
     expect(product).to_be_focused()
     dialog.get_by_label("Комментарий к товару").fill("Упаковка цела")
@@ -238,11 +238,25 @@ def test_sticker_then_product_automatically_marks_return_accepted(operations, ow
     assert service.detail(owner, UUID(made["act_id"]))["lines"][0]["decision"] == "accepted"
 
 
-def test_rejection_in_receipt_requires_barcode_mismatch_and_comment(operations, owner, page):
+@pytest.mark.parametrize("accepted_before", [False, True])
+def test_rejection_in_receipt_requires_barcode_mismatch_and_comment(operations, owner, page, accepted_before):
     service = operations[0]
-    sync_returns(operations, owner)
+    record = sync_returns(operations, owner)[0]
     made = service.create_daily(owner, uuid4(), date(2026, 11, 28))
+    act_id = UUID(made["act_id"])
+    if accepted_before:
+        act = service.detail(owner, act_id)
+        service.change(
+            owner,
+            uuid4(),
+            act_id,
+            act["revision"],
+            action="scan",
+            code="OZN634662543",
+            return_id=UUID(record["id"]),
+        )
     browser, _ = page
+    browser.emulate_media(reduced_motion="reduce" if accepted_before else "no-preference")
     browser.goto("http://testserver/returns?tab=acceptance")
     browser.locator("#return-sticker").fill("RETURN-100")
     browser.locator("#return-sticker").press("Enter")
@@ -251,19 +265,40 @@ def test_rejection_in_receipt_requires_barcode_mismatch_and_comment(operations, 
     rejection = dialog.get_by_role("button", name="Не принят", exact=True)
     expect(rejection).to_have_count(0)
     product = dialog.locator("[data-return-scan] input")
+    notice = dialog.locator("[data-return-message]")
+    notice.evaluate("""node => {
+        const animate = node.animate.bind(node);
+        node.dataset.animationCount = '0';
+        node.animate = (...args) => {
+            node.dataset.animationCount = String(Number(node.dataset.animationCount) + 1);
+            return animate(...args);
+        };
+    }""")
+    if accepted_before:
+        expect(dialog.locator("[data-receipt-quantity]")).to_have_text("1 / 1")
+        product.fill("OZN634662543")
+        product.press("Enter")
+        expect(notice).to_have_text("Товар уже полностью принят")
+        expect(rejection).to_have_count(0)
     product.fill("wrong-product")
     product.press("Enter")
-    expect(dialog.locator("[data-return-message]")).to_contain_text("Штрихкод товара не совпадает")
-    rejection.click()
-    expect(dialog.locator("[data-return-message]")).to_contain_text("Укажите причину")
+    expect(notice).to_have_text("Товар не соответствует возврату.")
+    expect(notice).to_have_attribute("data-animation-count", "0" if accepted_before else "1")
     comment = dialog.get_by_label("Комментарий к товару")
+    expect(comment).to_be_visible()
+    table = dialog.locator("table").bounding_box()
+    assert comment.bounding_box()["y"] >= table["y"] + table["height"]
+    rejection.click()
+    expect(notice).to_contain_text("Укажите причину")
     expect(comment).to_be_focused()
-    assert service.detail(owner, UUID(made["act_id"]))["lines"][0]["decision"] == ""
+    assert service.detail(owner, act_id)["lines"][0]["decision"] == ("accepted" if accepted_before else "")
     comment.fill("В упаковке другой товар")
     rejection.click()
+    expect(dialog.locator("[data-return-message]")).to_have_text("Товар не принят")
     expect(browser.locator("[data-act-progress]")).to_have_text("Отмечено 1 из 1")
-    line = service.detail(owner, UUID(made["act_id"]))["lines"][0]
-    assert line["decision"] == "rejected" and line["note"] == "В упаковке другой товар"
+    line = service.detail(owner, act_id)["lines"][0]
+    assert line["decision"] == "rejected" and line["scanned"] == 0
+    assert line["note"] == "В упаковке другой товар"
 
 
 def test_daily_act_lost_ack_recovers_the_original_command(operations, owner, client, db, page):

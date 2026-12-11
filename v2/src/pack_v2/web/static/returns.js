@@ -10,7 +10,20 @@
   function init(root) {
     if (!root || root.dataset.receiptBound) return;
     root.dataset.receiptBound='true';
-    const message = (text,error=false) => { const node=root.querySelector('[data-return-message]');node.hidden=!text;node.textContent=text;node.className='notice'+(error?' error':''); };
+    const notice = root.querySelector('[data-return-message]');
+    let warningAnimation;
+    function message(text, error=false, highlight=false) {
+      warningAnimation?.cancel();
+      notice.hidden=!text;
+      notice.textContent=text;
+      notice.className='notice'+(error?' error':'');
+      if (highlight && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        warningAnimation=notice.animate?.(
+          {transform:['translateX(0)', 'translateX(-3px)', 'translateX(3px)', 'translateX(0)']},
+          {duration:240, easing:'ease-out'}
+        );
+      }
+    }
   root.querySelectorAll('[data-act-history-action]').forEach(b=>b.addEventListener('click',async()=>{
     b.disabled=true;try{await send('/acts/'+root.dataset.id,{command_id:uuid(),revision:Number(root.dataset.revision),action:b.dataset.actHistoryAction});location.reload();}catch(e){message(e.message,true);b.disabled=false;}
   }));
@@ -21,6 +34,7 @@
   let busy = false, paused = false, pending = null, queue = [], mismatch = false;
   const key = `pack-v2:return:${document.body.dataset.downloadUser}:${root.dataset.id}${root.dataset.returnId ? ':' + root.dataset.returnId : ''}`;
   const scanner = root.querySelector('[data-return-scan] input');
+  const receiptComment = root.querySelector('[data-receipt-comment]');
   const receiptNote = root.querySelector('[data-receipt-note]');
   function focusScanner() {
     const active=document.activeElement;
@@ -34,7 +48,7 @@
     if (!document.activeElement?.closest('input,select,textarea,button,a,summary,[contenteditable],.control-popup')) focusScanner();
   },0));
   const retry = document.createElement('button');retry.type='button';retry.className='btn small no-print';retry.textContent='Проверить сохранение';retry.hidden=true;
-  root.querySelector('[data-return-message]').after(retry);
+  notice.after(retry);
   const dirty = row => {
     const note=row.querySelector('[data-return-note]'),select=row.querySelector('[data-return-decision]');
     return note && (note.value!==note.defaultValue || select.value!==([...select.options].find(option => option.defaultSelected)?.value || ''));
@@ -42,13 +56,18 @@
   function controls() {
     retry.hidden=!paused;
     root.querySelectorAll('[data-return-save], [data-return-confirm]').forEach(button => { button.disabled=busy || paused && !(pending?.needsNote && button.closest('[data-return-line]')?.dataset.returnLine===pending.line_id) || button.hasAttribute('data-return-confirm') && button.dataset.ready!=='true'; });
+    let rejectionOffered=false;
     root.querySelectorAll('[data-return-reject]').forEach(button => {
       const row=button.closest('[data-return-line]');
       const recovering=paused && pending?.needsNote && pending.decision==='rejected' && pending.line_id===row.dataset.returnLine;
-      button.hidden=Boolean(row.dataset.returnDecisionValue) || !(mismatch || recovering);
+      button.hidden=row.dataset.returnDecisionValue==='rejected' || !(mismatch || recovering);
       button.disabled=busy || paused && !recovering;
+      rejectionOffered ||= !button.hidden;
     });
-    if (receiptNote) receiptNote.readOnly=busy;
+    if (receiptNote) {
+      receiptNote.readOnly=busy;
+      receiptComment.hidden=!rejectionOffered && !root.querySelector('[data-return-decision-value=""]');
+    }
     if (scanner) scanner.readOnly=false;
   }
   function persist(request) {
@@ -90,8 +109,11 @@
       const result=await response.json();
       if (!response.ok) {
         if(response.status>=500)paused=true;else clear();
-        if (root.dataset.returnId && request.action==='scan') mismatch=result.code==='return_barcode_mismatch';
-        queue=[];message(typeof result.detail==='string' ? result.detail : 'Проверьте данные',true);return;
+        const barcodeMismatch=result.code==='return_barcode_mismatch';
+        if (root.dataset.returnId && request.action==='scan') mismatch=barcodeMismatch;
+        queue=[];
+        message(typeof result.detail==='string' ? result.detail : 'Проверьте данные', true, barcodeMismatch);
+        return;
       }
       clear();apply(result,request);
     } catch (_) { paused=true;message('Не удалось подтвердить сохранение. Проверьте результат перед повторной приёмкой.',true); }
