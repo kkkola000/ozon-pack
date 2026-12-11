@@ -22,6 +22,10 @@ def _result(ok=True, message="", code="ok", **extra):
     return {"ok": ok, "message": message, "code": code, **extra}
 
 
+def _label_gate(scanned, need, data):
+    return 0 < scanned == need and (data["can_verify"] or data.get("can_complete_sticker", False))
+
+
 def _unavailable_message(manifest, title):
     state = {
         "cancelled": "Заказ отменён на площадке",
@@ -316,6 +320,8 @@ class Assembly:
                 }
                 for i in manifest.items
             ]
+        scanned_count = sum(i["scanned"] for i in items)
+        need = sum(i["need"] for i in items)
         return {
             "id": str(row.id),
             "shipment_id": str(row.shipment_id),
@@ -336,8 +342,8 @@ class Assembly:
             "warehouse": manifest.warehouse_name,
             "last_unit_id": str(row.last_unit_id) if row.last_unit_id else None,
             "items": items,
-            "scanned": sum(i["scanned"] for i in items),
-            "need": sum(i["need"] for i in items),
+            "scanned": scanned_count,
+            "need": need,
             "data": data,
             "readiness": readiness,
             "labels": self.documents.view(
@@ -347,6 +353,7 @@ class Assembly:
             if self.documents
             and (status in ("scanning", "preparing", "ready") or split_done)
             and not split_pending
+            and _label_gate(scanned_count, need, data)
             else [],
             "layout": {
                 "marketplace": label.marketplace,
@@ -901,14 +908,6 @@ class Assembly:
                 )
             row.basis, row.source_revision = manifest.basis, manifest.assembly_revision
             row.status, row.message, row.lease_until = "scanning", None, self._until()
-            if self.documents:
-                self.documents.request(
-                    tx,
-                    self.connections.source_at_revision(tx, row.account_id, row.credential_revision),
-                    row.shipment_id,
-                    defer=self.connections.account_label(tx, row.account_id).marketplace == "yandex"
-                    and not self.instances.view(tx, row.instance_context_id, manifest)["can_verify"],
-                )
             row.revision += 1
             tx.flush()
             if row.initial_code:
@@ -932,6 +931,55 @@ class Assembly:
             {"session_id": session_id, "token": token, "revision": revision},
             operation,
         )
+
+    @staticmethod
+    def _all_products_scanned(tx, row, manifest):
+        need = sum(i.quantity for i in manifest.items)
+        if not need:
+            return False
+        return (
+            tx.scalar(
+                select(func.count())
+                .select_from(AssemblyUnit)
+                .where(
+                    AssemblyUnit.session_id == row.id,
+                    AssemblyUnit.scanned_at.is_not(None),
+                )
+            )
+            == need
+        )
+
+    def _request_scanned_label(self, tx, row, manifest):
+        if not self.documents or not manifest.eligible or not self._all_products_scanned(tx, row, manifest):
+            return
+        source = self.connections.source_at_revision(tx, row.account_id, row.credential_revision)
+        if manifest.state != "awaiting_dispatch" and source.marketplace != "yandex":
+            # Ozon/Avito labels for new orders follow confirmed marketplace readiness.
+            return
+        data = self.instances.view(tx, row.instance_context_id, manifest)
+        if data["can_verify"] or data.get("can_complete_sticker"):
+            self.documents.request(tx, source, row.shipment_id)
+
+    def instance_data_ready(self, tx, context):
+        """Run under the order lock when the worker has confirmed the current data."""
+        if not self.documents:
+            return
+        row = tx.scalar(
+            select(AssemblySession)
+            .where(
+                AssemblySession.instance_context_id == context.id,
+                AssemblySession.shipment_id == context.shipment_id,
+                AssemblySession.credential_revision == context.credential_revision,
+                AssemblySession.status == "scanning",
+                AssemblySession.lease_until > datetime.now(UTC),
+            )
+            .with_for_update()
+        )
+        if row is None:
+            return
+        manifest = self.orders.packing_manifest(tx, row.shipment_id)
+        if manifest.basis == row.basis and manifest.assembly_revision == row.source_revision:
+            self._request_scanned_label(tx, row, manifest)
 
     def _count(self, tx, actor, row, manifest, code):
         checked = list(tx.scalars(select(AssemblyUnit).where(AssemblyUnit.session_id == row.id)))
@@ -1005,6 +1053,8 @@ class Assembly:
                 },
             )
         )
+        if complete:
+            self._request_scanned_label(tx, row, manifest)
         return _result(
             True, message, "accepted" if complete else "component_scanned", unit_id=str(unit.unit_id)
         )
@@ -1086,8 +1136,7 @@ class Assembly:
             return row, _result(
                 False, "Состав или состояние отправления изменились. Повторите проверку", "stale"
             )
-        units = list(tx.scalars(select(AssemblyUnit).where(AssemblyUnit.session_id == row.id)))
-        if not units or any(u.scanned_at is None for u in units):
+        if not self._all_products_scanned(tx, row, manifest):
             return row, _result(False, "Сначала отсканируйте все товары", "incomplete")
         if self.readiness is None:
             raise DomainError("Операция готовности не настроена")
@@ -1116,11 +1165,17 @@ class Assembly:
 
     def prepare(self, actor, command_id, session_id, token, revision):
         def operation(tx):
-            row, _, error = self._locked(tx, actor, session_id, token, revision)
+            row, manifest, error = self._locked(tx, actor, session_id, token, revision)
             if error:
                 return row, error
             if row.status != "scanning":
                 return row, _result(False, "Дождитесь проверки отправления", "not_scanning")
+            if not self._all_products_scanned(tx, row, manifest):
+                return row, _result(False, "Сначала отсканируйте все товары", "incomplete")
+            data = self.instances.view(tx, row.instance_context_id, manifest)
+            if data.get("can_complete_sticker"):
+                self._request_scanned_label(tx, row, manifest)
+                return row, _result(True, data["message"], "label_queued")
             ready = self.readiness.view(tx, row) if self.readiness else None
             if ready and ready["status"] == "accepted":
                 return row, _result(True, "Наклейте и отсканируйте стикер отправления", "label_ready")
@@ -1405,6 +1460,10 @@ class Assembly:
             view = self._view(tx, actor, row)
             if view["status"] not in ("scanning", "ready"):
                 return row, _result(False, "Отправление изменилось. Повторите сверку", "stale")
+            if not _label_gate(view["scanned"], view["need"], view["data"]):
+                return row, _result(
+                    False, "Отсканируйте все товары и заполните обязательные данные", "label_not_allowed"
+                )
             targets = [UUID(c["shipment_id"]) for c in (view.get("readiness") or {}).get("children", [])] or [
                 row.shipment_id
             ]

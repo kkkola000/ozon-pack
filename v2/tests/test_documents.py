@@ -12,7 +12,7 @@ from pydantic import SecretStr
 from pypdf import PdfWriter
 from sqlalchemy import func, select
 from test_assembly import call
-from test_instance_data import MUFT, open_window, state
+from test_instance_data import KONVERT, MUFT, finish_data, input_data, open_window, state
 from test_instance_data import pipeline as pipeline
 from test_orders import execute
 from test_readiness import all_scans, complete, run_ready
@@ -105,6 +105,7 @@ def attach(pipeline, settings):
     )
     assembly.documents = docs
     assembly.readiness.documents = docs
+    pipeline[1].on_data_ready = assembly.instance_data_ready
     return remote
 
 
@@ -138,6 +139,10 @@ def ready_open(pipeline, owner, db, *, code=MUFT):
     return open_window(pipeline, owner, code=code)
 
 
+def scanned_ready_open(pipeline, owner, db):
+    return all_scans(pipeline, owner, ready_open(pipeline, owner, db))
+
+
 def finish_labels(pipeline, owner, view):
     for _ in range(8):
         current = state(pipeline, owner, view)
@@ -147,11 +152,21 @@ def finish_labels(pipeline, owner, view):
     pytest.fail("Label jobs did not settle")
 
 
-def test_ready_open_queues_once_persists_task_and_serves_original(
+def test_ready_order_waits_for_all_scans_and_queues_original_once(
     pipeline, ready_pipeline, labels, owner, db
 ):
     assembly = ready_pipeline[0]
     view = ready_open(ready_pipeline, owner, db)
+    assert view["scanned"] == 1 < view["need"] and not view["labels"]
+    assert call(assembly, owner, view, "retry_label")["code"] == "label_not_allowed"
+    view = finish_data(ready_pipeline, owner, input_data(ready_pipeline, owner, view=view))
+    assert view["data"]["can_verify"] and not view["labels"]
+    view = call(assembly, owner, view, "scan", KONVERT)["session"]
+    assert view["scanned"] == 2 and not view["labels"]
+    with db.transaction() as tx:
+        assert tx.scalar(select(func.count()).select_from(ShipmentLabel)) == 0
+        assert tx.scalar(select(Job.id).where(Job.kind == "documents.label")) is None
+    view = call(assembly, owner, view, "scan", KONVERT)["session"]
     assert view["labels"][0]["status"] == "queued" and not labels.calls
     assert view["status"] == "scanning"
     label_job(ready_pipeline)
@@ -176,9 +191,25 @@ def test_ready_open_queues_once_persists_task_and_serves_original(
     assert not ready_pipeline[2].ship_calls
 
 
+def test_ready_order_with_last_product_marked_waits_for_data_confirmation(labels, ready_pipeline, owner, db):
+    assembly = ready_pipeline[0]
+    view = ready_open(ready_pipeline, owner, db, code="ii50082908916")
+    for code in (KONVERT, KONVERT, MUFT):
+        result = call(assembly, owner, view, "scan", code)
+        assert result["ok"], result
+        view = result["session"]
+    view = input_data(ready_pipeline, owner, view=view)
+    assert view["scanned"] == view["need"] and not view["labels"]
+    with db.transaction() as tx:
+        assert tx.scalar(select(Job.id).where(Job.kind == "documents.label")) is None
+    view = finish_data(ready_pipeline, owner, view)
+    assert view["data"]["can_verify"] and view["labels"][0]["status"] == "queued"
+    assert not labels.calls
+
+
 def test_waiting_for_ready_does_not_request_or_block_chz(labels, ready_pipeline, owner, db):
     view = open_window(ready_pipeline, owner, code=MUFT)
-    assert view["labels"][0]["status"] == "waiting_ready"
+    assert not view["labels"]
     assert not labels.calls
     with db.transaction() as tx:
         assert tx.scalar(select(ShipmentLabel.job_id)) is None
@@ -193,7 +224,7 @@ def test_waiting_for_ready_does_not_request_or_block_chz(labels, ready_pipeline,
 
 
 def test_pending_task_survives_worker_restart_without_duplicate_create(labels, ready_pipeline, owner, db):
-    view = ready_open(ready_pipeline, owner, db)
+    view = scanned_ready_open(ready_pipeline, owner, db)
     label_job(ready_pipeline)
     labels.mode = "pending"
     label_job(ready_pipeline)
@@ -211,7 +242,7 @@ def test_label_errors_are_separate_and_retry_does_not_ship_or_resubmit_data(
 ):
     assembly = ready_pipeline[0]
     labels.mode = mode
-    view = ready_open(ready_pipeline, owner, db)
+    view = scanned_ready_open(ready_pipeline, owner, db)
     current = finish_labels(ready_pipeline, owner, view)
     assert current["status"] == "scanning" and current["labels"][0]["status"] == "failed"
     assert "private" not in json.dumps(current)
@@ -223,7 +254,7 @@ def test_label_errors_are_separate_and_retry_does_not_ship_or_resubmit_data(
 
 
 def test_changed_local_composition_discards_late_pdf(labels, ready_pipeline, owner, db):
-    view = ready_open(ready_pipeline, owner, db)
+    view = scanned_ready_open(ready_pipeline, owner, db)
     label_job(ready_pipeline)
 
     def change(request):
@@ -245,7 +276,7 @@ def test_changed_local_composition_discards_late_pdf(labels, ready_pipeline, own
 
 
 def test_changed_native_composition_after_download_is_not_served(labels, ready_pipeline, owner, db):
-    view = ready_open(ready_pipeline, owner, db)
+    view = scanned_ready_open(ready_pipeline, owner, db)
     label_job(ready_pipeline)
 
     def change(request):
@@ -261,16 +292,20 @@ def test_changed_native_composition_after_download_is_not_served(labels, ready_p
 
 def test_saved_label_reused_after_cancel_and_reopen(labels, ready_pipeline, owner, db):
     assembly = ready_pipeline[0]
-    view = finish_labels(ready_pipeline, owner, ready_open(ready_pipeline, owner, db))
+    view = finish_labels(ready_pipeline, owner, scanned_ready_open(ready_pipeline, owner, db))
     key = view["labels"][0]["key"]
     call(assembly, owner, view, "cancel")
     reopened = open_window(ready_pipeline, owner, code=MUFT)
+    assert not reopened["labels"]
+    for _ in range(2):
+        reopened = call(assembly, owner, reopened, "scan", KONVERT)["session"]
+    reopened = finish_data(ready_pipeline, owner, reopened)
     assert reopened["labels"][0]["key"] == key and reopened["labels"][0]["status"] == "ready"
     assert sum(path == CREATE for _, path, _, _ in labels.calls) == 1
 
 
 def test_lost_lease_cannot_save_task_or_file(labels, ready_pipeline, owner, db):
-    view = ready_open(ready_pipeline, owner, db)
+    view = scanned_ready_open(ready_pipeline, owner, db)
 
     def lose(_):
         with db.transaction() as tx:
@@ -286,7 +321,7 @@ def test_lost_lease_cannot_save_task_or_file(labels, ready_pipeline, owner, db):
 
 def test_rotation_of_credentials_during_http_fences_result(labels, ready_pipeline, owner, db):
     assembly = ready_pipeline[0]
-    ready_open(ready_pipeline, owner, db)
+    scanned_ready_open(ready_pipeline, owner, db)
 
     def rotate(_):
         account = assembly.connections.list_accounts(owner)[0]
@@ -304,7 +339,7 @@ def test_rotation_of_credentials_during_http_fences_result(labels, ready_pipelin
 def test_pdf_access_requires_pack_and_current_generation(labels, ready_pipeline, owner, db, client, identity):
     assembly = ready_pipeline[0]
     client.app.state.documents = assembly.documents
-    view = finish_labels(ready_pipeline, owner, ready_open(ready_pipeline, owner, db))
+    view = finish_labels(ready_pipeline, owner, scanned_ready_open(ready_pipeline, owner, db))
     url = view["labels"][0]["url"]
     assert client.get(url).status_code == 401
     login(client)
@@ -343,7 +378,7 @@ def test_each_confirmed_split_child_has_own_label_and_parent_is_not_used(
     with db.transaction() as tx:
         assert tx.scalar(
             select(ShipmentLabel.status).where(ShipmentLabel.shipment_id == UUID(view["shipment_id"]))
-        ) == ("ready" if keep_root else "stale")
+        ) == ("ready" if keep_root else None)
 
 
 @pytest.mark.parametrize(
@@ -376,7 +411,7 @@ def test_retry_endpoint_requires_csrf_owner_and_revision(labels, ready_pipeline,
     assembly = ready_pipeline[0]
     client.app.state.assembly = assembly
     labels.mode = "denied"
-    view = finish_labels(ready_pipeline, owner, ready_open(ready_pipeline, owner, db))
+    view = finish_labels(ready_pipeline, owner, scanned_ready_open(ready_pipeline, owner, db))
     login(client)
     csrf = client.get("/api/v2/me").json()["csrf"]
     payload = {"command_id": str(uuid4()), "lease_token": view["lease_token"], "revision": view["revision"]}
@@ -396,7 +431,7 @@ def test_retry_endpoint_requires_csrf_owner_and_revision(labels, ready_pipeline,
 
 
 def test_retry_after_and_pending_limits_are_bounded(labels, ready_pipeline, owner, db):
-    view = ready_open(ready_pipeline, owner, db)
+    view = scanned_ready_open(ready_pipeline, owner, db)
     labels.mode = "rate"
     before = datetime.now(UTC)
     label_job(ready_pipeline)
@@ -416,7 +451,7 @@ def test_changed_barcode_invalidates_download_until_a_fresh_generation(labels, r
     from pack_v2.shared.errors import Conflict
 
     assembly = ready_pipeline[0]
-    view = finish_labels(ready_pipeline, owner, ready_open(ready_pipeline, owner, db))
+    view = finish_labels(ready_pipeline, owner, scanned_ready_open(ready_pipeline, owner, db))
     label = view["labels"][0]
     with db.transaction() as tx:
         ref = tx.scalar(
@@ -479,7 +514,7 @@ def test_origin_credentials_are_removed_on_cdn_redirect():
 def test_same_scanit_and_barcode_are_one_label_identity(labels, ready_pipeline, owner, db):
     raw = ready_pipeline[2].postings[0]
     raw["scanit"] = raw["barcodes"]["upper_barcode"]
-    view = ready_open(ready_pipeline, owner, db)
+    view = scanned_ready_open(ready_pipeline, owner, db)
     assert finish_labels(ready_pipeline, owner, view)["labels"][0]["status"] == "ready"
 
 

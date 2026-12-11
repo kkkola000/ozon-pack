@@ -400,8 +400,8 @@ class InstanceJobs:
                 self.s.observe_yandex(tx, row, manifest, fresh)
             if observed is not None:
                 self.s.orders.packing_observe(tx, source, observed)
-                if self.s.documents:
-                    self.s.documents.request(tx, source, row.shipment_id)
+            if self.s.on_data_ready:
+                self.s.on_data_ready(tx, row)
             Queue.finish_in(tx, job)
             tx.add(
                 AuditEvent(

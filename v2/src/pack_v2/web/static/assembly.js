@@ -225,19 +225,27 @@
     root.querySelector('[data-assembly-action=cancel]').disabled = busy || paused || queue.length > 0;
     root.querySelector('[data-assembly-action=check_ready]').hidden = !session.readiness?.can_recheck;
     find('assembly-queue').hidden = !['ready', 'cancelled', ...(session.shipping_supported === false || session.readiness?.children?.length ? ['verified'] : [])].includes(session.status) && !['uncertain', 'rejected', 'stale'].includes(session.readiness?.status);
+    const labelReady = (session.labels || []).some(label => label.status === 'ready');
     if (!paused) {
       if (session.status === 'opening') notice(session.refresh_status === 'retrying' ? session.refresh_message || 'Площадка временно недоступна. Повторяем проверку…' : session.refresh_status === 'succeeded' ? session.data?.message || 'Завершаем проверку отправления…' : 'Получаем актуальный состав и состояние отправления…');
-      else if (session.data?.can_complete_sticker) notice(session.data.message);
+      else if (session.data?.can_complete_sticker && session.need > 0 && session.scanned === session.need) notice(session.data.message);
       else if (session.status === 'ready') notice('Сборка завершена.');
-      else if (session.readiness?.status === 'accepted') notice(session.message || 'Наклейте и отсканируйте стикер отправления');
-      else if (session.readiness?.message) notice(session.readiness.message, ['rejected', 'stale'].includes(session.readiness.status));
+      else if (session.readiness?.status !== 'accepted' && session.readiness?.message) notice(session.readiness.message, ['rejected', 'stale'].includes(session.readiness.status));
+      else if (labelReady && session.status === 'scanning') notice('Наклейте и отсканируйте стикер отправления');
+      else if (session.readiness?.status === 'accepted') notice('Получаем стикер отправления…');
       else if (session.status === 'verified') notice(session.shipping_supported === false ? 'Товары и дополнительные данные проверены. Готовность и ярлыки Яндекс Маркета будут подключены следующим этапом.' : `Товары проверены. Завершите сборку для подтверждения готовности ${session.market_title}.`);
       else if (lastIssue) notice(lastIssue, true);
       else if (session.data?.message) notice(session.data.message, ['rejected', 'uncertain', 'blocked'].includes(session.data.status));
       else if (session.message) notice(session.message, session.status === 'stale');
       else if (session.data?.status === 'accepted') notice('');
     }
-    input().placeholder = session.status === 'scanning' ? session.data?.pending_unit_id ? 'Сканируйте код «Честный знак» этого товара…' : session.scanned === session.need && session.data?.can_verify ? session.shipping_supported === false ? 'Нажмите «Проверить товары»…' : 'Сканируйте стикер отправления или завершите сборку…' : 'Сканируйте товар…' : session.status === 'preparing' ? `${session.market_title} обрабатывает сборку` : stages[session.status];
+    if (session.status === 'scanning') {
+      if (session.data?.pending_unit_id) input().placeholder = 'Сканируйте код «Честный знак» этого товара…';
+      else if (labelReady) input().placeholder = 'Сканируйте стикер отправления…';
+      else if (session.need && session.scanned === session.need && (session.data?.can_verify || session.data?.can_complete_sticker)) {
+        input().placeholder = session.shipping_supported === false ? 'Нажмите «Проверить товары»…' : 'Получаем стикер отправления…';
+      } else input().placeholder = 'Сканируйте товар…';
+    } else input().placeholder = session.status === 'preparing' ? `${session.market_title} обрабатывает сборку` : stages[session.status];
     find('assembly-message').classList.toggle('is-loading', !paused && (['opening', 'preparing'].includes(session.status) || ['prepared', 'checking'].includes(session.data?.status)));
     if (session.status === 'blocked' && !paused) notice(session.message || 'Не удалось проверить отправление. Повторите скан для проверки.', true);
   }
@@ -320,7 +328,8 @@
     // Preserve intentional focus in GTD, other fields and keyboard controls.
     if (scannerWasReadOnly) focus(true);
     window.PackPrinting?.sync(session, printNotice);
-    if (session?.status === 'scanning' && session.need > 0 && session.scanned === session.need && session.data?.can_verify && !session.readiness && !layoutDraft && !hasUnsavedGtd() && !queue.some(task => task.action === 'prepare')) {
+    const shouldPrepare = session?.data?.can_verify || session?.data?.can_complete_sticker && !session.labels?.length;
+    if (session?.status === 'scanning' && session.need > 0 && session.scanned === session.need && shouldPrepare && !session.readiness && !layoutDraft && !hasUnsavedGtd() && !queue.some(task => task.action === 'prepare')) {
       queue.push({ action: 'prepare' });
       drain();
     }

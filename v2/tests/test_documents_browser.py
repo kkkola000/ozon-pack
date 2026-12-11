@@ -10,7 +10,7 @@ from conftest import login
 from instance_remote import GTD, mark
 from playwright.sync_api import expect, sync_playwright
 from test_assembly import call
-from test_documents import finish_labels, ready_open
+from test_documents import finish_labels, label_job, ready_open, scanned_ready_open
 from test_documents import labels as labels
 from test_instance_data import KONVERT, MUFT, finish_data
 from test_instance_data import pipeline as pipeline
@@ -49,7 +49,7 @@ def test_invalid_mark_blocks_cached_label_download_pdf_and_print_but_keeps_scann
     ready_pipeline, labels, owner, identity, db, browser_page
 ):
     assembly, _, remote, _ = ready_pipeline
-    previous = finish_labels(ready_pipeline, owner, ready_open(ready_pipeline, owner, db))
+    previous = finish_labels(ready_pipeline, owner, scanned_ready_open(ready_pipeline, owner, db))
     assert previous["labels"][0]["status"] == "ready"
     assert call(assembly, owner, previous, "cancel")["ok"]
     number = previous["posting_number"]
@@ -115,17 +115,11 @@ def test_automatic_download_once_does_not_interrupt_chz_gtd_or_final_scan(
     errors, downloads = [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("download", lambda download: downloads.append(download))
-    view = finish_labels(ready_pipeline, owner, ready_open(ready_pipeline, owner, db))
-    with page.expect_download() as result:
-        page.goto("http://testserver/pack")
-    file = result.value
-    assert Path(file.path()).read_bytes() == labels.file
-    assert view["posting_number"] in file.suggested_filename
-    expect(page.get_by_role("link", name="Открыть PDF", exact=True)).to_be_visible()
-    if not storage_disabled:
-        page.reload()
-        expect(page.get_by_role("link", name="Открыть PDF", exact=True)).to_be_visible()
-    assert len(downloads) == 1
+    view = ready_open(ready_pipeline, owner, db)
+    page.goto("http://testserver/pack")
+    expect(page.locator("[data-assembly-count]")).to_have_text("1 из 3")
+    expect(page.get_by_role("link", name="Открыть PDF", exact=True)).to_have_count(0)
+    assert not downloads and not labels.calls
     scanner = page.locator("#assembly-code")
     scanner.fill(mark())
     scanner.press("Enter")
@@ -143,8 +137,18 @@ def test_automatic_download_once_does_not_interrupt_chz_gtd_or_final_scan(
         scanner.press("Enter")
         expect(page.locator("[data-assembly-count]")).to_have_text(f"{count} из 3")
     expect(page.locator("[data-assembly-message]")).to_contain_text("Ozon обрабатывает сборку", timeout=12000)
-    run_ready(ready_pipeline)
-    expect(page.locator("[data-assembly-message]")).to_contain_text("Наклейте", timeout=12000)
+    with page.expect_download(timeout=12000) as result:
+        # The existing marketplace readiness check can run alongside the label task.
+        for _ in range(3):
+            label_job(ready_pipeline)
+        expect(page.get_by_role("link", name="Открыть PDF", exact=True)).to_be_visible(timeout=12000)
+    file = result.value
+    assert Path(file.path()).read_bytes() == labels.file
+    assert view["posting_number"] in file.suggested_filename
+    if not storage_disabled:
+        page.reload()
+        expect(page.get_by_role("link", name="Открыть PDF", exact=True)).to_be_visible()
+    assert len(downloads) == 1
     scanner.fill("ii50082908916")
     scanner.press("Enter")
     expect(page.locator("[data-assembly-message]")).to_contain_text("Ozon обрабатывает сборку")
@@ -171,10 +175,7 @@ def test_deferred_label_appears_and_downloads_after_confirmed_readiness(
     page = browser_page
     view = all_scans(ready_pipeline, owner)
     page.goto("http://testserver/pack")
-    expect(page.get_by_role("button", name="Скачать стикер", exact=True)).to_be_disabled()
-    expect(page.locator("[data-label-status]")).to_have_text(
-        "Стикер будет получен после подтверждения готовности Ozon"
-    )
+    expect(page.get_by_role("button", name="Скачать стикер", exact=True)).to_have_count(0)
     expect(page.locator("[data-assembly-message]")).to_contain_text("Ozon обрабатывает сборку")
     run_ready(ready_pipeline)
     run_ready(ready_pipeline)

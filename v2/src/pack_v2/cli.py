@@ -327,6 +327,7 @@ def main(argv: list[str] | None = None) -> int:
                     documents=documents,
                 )
                 reports = Reports(db, connections, assembly, orders, identity)
+                instance_data.on_data_ready = assembly.instance_data_ready
                 readiness.on_complete = reports.capture
                 assembly.on_complete = reports.capture
                 returns = Returns(

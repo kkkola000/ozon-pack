@@ -422,6 +422,8 @@ def test_invalid_or_pending_label_is_not_printable(flow, owner, attribute):
     flow[2].ready()
     setattr(flow[2], attribute, True)
     session = opened(flow, owner)
+    assert not session["labels"]
+    session = call(flow[0], owner, session, "scan", BARCODE)["session"]
     for _ in range(2):
         work(flow)
     session = flow[0].session(owner, UUID(session["id"]))
@@ -484,6 +486,7 @@ def test_token_refresh_is_bounded_and_cached():
 def test_native_marketplace_id_change_never_downloads_original_label(flow, owner):
     flow[2].ready()
     session = opened(flow, owner)
+    session = call(flow[0], owner, session, "scan", BARCODE)["session"]
     work(flow)  # Durable generation task, before polling the original PDF.
     flow[2].raw["marketplaceId"] = "7000000000000099"
     work(flow)

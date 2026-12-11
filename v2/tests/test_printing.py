@@ -17,7 +17,7 @@ from instance_remote import GTIN, mark
 from pypdf import PdfReader
 from sqlalchemy import delete, func, select
 from test_assembly import call
-from test_documents import finish_labels, ready_open
+from test_documents import finish_labels, ready_open, scanned_ready_open
 from test_documents import labels as labels
 from test_instance_data import KONVERT
 from test_instance_data import pipeline as pipeline
@@ -62,8 +62,7 @@ def configure(printing, owner, *, product=False, marking=False, qz=False):
 
 
 def scanned_label(ready_pipeline, owner, db):
-    view = finish_labels(ready_pipeline, owner, ready_open(ready_pipeline, owner, db, code="ii50082908916"))
-    return call(ready_pipeline[0], owner, view, "scan", KONVERT)["session"]
+    return finish_labels(ready_pipeline, owner, scanned_ready_open(ready_pipeline, owner, db))
 
 
 def label_job(printing, ready_pipeline, owner, db):
@@ -122,12 +121,16 @@ def test_profile_validation_rejects_unsafe_or_invalid_geometry(changes):
         profiles.profile("ozon:label", **changes)
 
 
-def test_automatic_label_needs_product_scan_then_resumes_same_job(printing, ready_pipeline, owner, db):
-    view = finish_labels(ready_pipeline, owner, ready_open(ready_pipeline, owner, db, code="ii50082908916"))
+def test_automatic_label_needs_all_scans_and_data_then_resumes_same_job(printing, ready_pipeline, owner, db):
+    view = ready_open(ready_pipeline, owner, db, code="ii50082908916")
     # This helper opens with a label, without a physical product scan.
     assert view["scanned"] == 0
     assert printing.plan(owner, UUID(view["id"]))["jobs"] == []
     view = call(ready_pipeline[0], owner, view, "scan", KONVERT)["session"]
+    assert view["scanned"] == 1 and not view["labels"]
+    assert printing.plan(owner, UUID(view["id"]))["jobs"] == []
+    call(ready_pipeline[0], owner, view, "cancel")
+    view = scanned_label(ready_pipeline, owner, db)
     first = printing.plan(owner, UUID(view["id"]))["jobs"]
     assert len(first) == 1 and first[0]["state"] == "prepared"
     assert printing.plan(owner, UUID(view["id"]))["jobs"] == first
@@ -157,7 +160,7 @@ def test_product_pages_precede_original_and_original_archive_is_unchanged(
     configure(printing, owner, product=False)
     manual = printing.label(owner, uuid4(), UUID(row["id"]), row["generation"])
     assert len(PdfReader(io.BytesIO(printing.file(owner, UUID(manual["id"])))).pages) == 1
-    assert ready_pipeline[0].session(owner, UUID(view["id"]))["scanned"] == 1
+    assert ready_pipeline[0].session(owner, UUID(view["id"]))["scanned"] == view["need"]
     assert not ready_pipeline[2].ship_calls and len(ready_pipeline[2].instance_calls) == remote_calls
 
 

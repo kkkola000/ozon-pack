@@ -11,7 +11,7 @@ from conftest import PASSWORD, login
 from instance_remote import GTIN, mark
 from sqlalchemy import event, func, select
 from test_assembly import call
-from test_documents import finish_labels, ready_open
+from test_documents import finish_labels, label_job, ready_open, scanned_ready_open
 from test_documents import labels as labels
 from test_instance_data import KONVERT, finish_data, input_data, state
 from test_instance_data import pipeline as pipeline
@@ -52,12 +52,11 @@ def saved(client):
 
 
 def saved_label(ready_pipeline, owner, db):
-    return finish_labels(ready_pipeline, owner, ready_open(ready_pipeline, owner, db))
+    return finish_labels(ready_pipeline, owner, scanned_ready_open(ready_pipeline, owner, db))
 
 
 def saved_mark(ready_pipeline, owner, db):
     view = saved_label(ready_pipeline, owner, db)
-    view = finish_data(ready_pipeline, owner, input_data(ready_pipeline, owner, view=view))
     assert view["data"]["can_verify"]
     return view
 
@@ -402,8 +401,14 @@ def test_retired_ghost_reservation_is_visible_and_can_be_released_without_invali
     from instance_remote import GTD
     from test_instance_data import job
 
-    assembly, _, remote, _ = ready_pipeline
-    view = saved_label(ready_pipeline, owner, db)
+    assembly, _, remote, account = ready_pipeline
+    view = ready_open(ready_pipeline, owner, db)
+    # Keep an archive entry from before labels were gated by completion of scans.
+    with db.transaction() as tx:
+        source = assembly.connections.source_at_revision(tx, account, 1)
+        assembly.documents.request(tx, source, UUID(view["shipment_id"]))
+    label_job(ready_pipeline)
+    label_job(ready_pipeline)
     view = input_data(ready_pipeline, owner, view=view, gtd=GTD)
     remote.instance_mode = "bad_mark"
     job(ready_pipeline)

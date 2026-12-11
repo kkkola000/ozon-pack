@@ -91,8 +91,8 @@ def submit(jobs, job, saved):
                         yp.LOCAL_MESSAGE,
                     )
                     batch.field_results = local_results
-                    if jobs.s.documents:
-                        jobs.s.documents.request(tx, source, row.shipment_id)
+                    if jobs.s.on_data_ready:
+                        jobs.s.on_data_ready(tx, row)
                     tx.add(
                         AuditEvent(
                             kind="yandex_instance_data_not_written",

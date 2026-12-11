@@ -10,6 +10,8 @@ import pytest
 from conftest import login
 from playwright.sync_api import expect, sync_playwright
 from test_assembly import call
+from test_documents import label_job
+from test_documents import labels as labels
 from test_instance_data import KONVERT, MUFT, finish_data, input_data, job, open_window, state
 from test_instance_data import pipeline as pipeline
 from test_instance_parity import gtd_only
@@ -402,12 +404,13 @@ def test_pending_discovery_polls_at_bounded_rate_and_never_counts_initial_scan(p
 
 
 @pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
-def test_omission_checkbox_and_final_label_scan_keep_working(ready_pipeline, owner, client):
+def test_omission_checkbox_and_final_label_scan_keep_working(ready_pipeline, labels, owner, client):
     assembly, _, remote, _ = ready_pipeline
     gtd_only(remote)
     view = open_window(ready_pipeline, owner, code=MUFT)
     client.app.state.assembly = assembly
     client.app.state.connections = assembly.connections
+    client.app.state.documents = assembly.documents
     login(client)
     errors = []
     with sync_playwright() as playwright:
@@ -459,6 +462,10 @@ def test_omission_checkbox_and_final_label_scan_keep_working(ready_pipeline, own
         expect(page.locator("[data-assembly-message]")).to_contain_text("Ozon обрабатывает сборку")
         run_ready(ready_pipeline)
         run_ready(ready_pipeline)
+        expect(page.locator("[data-assembly-message]")).to_have_text("Получаем стикер отправления…")
+        assert not labels.calls
+        label_job(ready_pipeline)
+        label_job(ready_pipeline)
         expect(page.locator("[data-assembly-message]")).to_contain_text(
             "Наклейте и отсканируйте стикер", timeout=12000
         )

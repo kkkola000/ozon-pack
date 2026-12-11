@@ -175,6 +175,7 @@ def create_app(
         app.state.assembly,
         app.state.documents,
     )
+    app.state.instance_data.on_data_ready = app.state.assembly.instance_data_ready
     app.include_router(operations_router())
     app.state.legacy_migration = LegacyMigration(
         db,

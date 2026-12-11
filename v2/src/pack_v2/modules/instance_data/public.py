@@ -65,6 +65,7 @@ class InstanceData:
     def __init__(self, db, connections, orders, marking, box):
         self.db, self.connections, self.orders, self.marking, self.box = db, connections, orders, marking, box
         self.documents = None
+        self.on_data_ready = None
         self.edit_guard = None
         orders.on_observed = self.observe_cancellation
 

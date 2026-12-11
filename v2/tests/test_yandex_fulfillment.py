@@ -152,6 +152,7 @@ def flow(db, settings, owner):
         readiness=ready,
         documents=docs,
     )
+    data.on_data_ready = assembly.instance_data_ready
     archive = StickerArchive(
         db, connections, orders, docs, marks, data, ready, settings.secret_key.get_secret_value()
     )
@@ -215,6 +216,8 @@ def marked(flow, owner):
     session = call(flow[0], owner, session, "gtd", UUID(uid), GTD)["session"]
     result = call(flow[0], owner, session, "scan", mark())
     assert result["ok"], result
+    assert result["session"]["scanned"] == result["session"]["need"]
+    assert not result["session"]["labels"]
     return until(flow, owner, result["session"], lambda s: s["data"]["can_verify"])
 
 
@@ -260,12 +263,13 @@ def test_one_unit_in_two_boxes_scanned_once_and_originals_are_archived(flow, own
         {"current": 1, "total": 2},
         {"current": 2, "total": 2},
     ]
+    assert not session["labels"]
+    assert flow[4].plan(owner, UUID(session["id"]))["jobs"] == []
+    session = call(flow[0], owner, session, "scan", BARCODE)["session"]
     session = until(flow, owner, session, lambda s: any(label["status"] == "ready" for label in s["labels"]))
     label = session["labels"][0]
     data, name = flow[0].documents.file(owner, UUID(label["id"]), label["generation"])
     assert name.startswith("yandex-") and len(PdfReader(io.BytesIO(data)).pages) == 2
-    assert flow[4].plan(owner, UUID(session["id"]))["jobs"] == []
-    session = call(flow[0], owner, session, "scan", BARCODE)["session"]
     plans = flow[4].plan(owner, UUID(session["id"]))["jobs"]
     assert len(plans) == 2 and all(p["kind"] == "yandex:label" for p in plans)
     assert len({p["id"] for p in plans}) == 2
@@ -275,7 +279,7 @@ def test_one_unit_in_two_boxes_scanned_once_and_originals_are_archived(flow, own
         assert len(printed.pages) == 1 and f"BOX {index}" in printed.pages[0].extract_text()
 
 
-def test_mixed_boxes_print_only_after_their_own_products(flow, owner):
+def test_mixed_boxes_wait_for_all_order_products_before_printing(flow, owner):
     flow[2].second()
     session = opened(flow, owner)
     units = [u["id"] for u in session["layout"]["units"]]
@@ -285,14 +289,15 @@ def test_mixed_boxes_print_only_after_their_own_products(flow, owner):
         flow,
         owner,
         result["session"],
-        lambda s: s["data"]["can_verify"] and any(label["status"] == "ready" for label in s["labels"]),
+        lambda s: s["data"]["can_verify"],
     )
     session = call(flow[0], owner, session, "scan", BARCODE)["session"]
-    first = flow[4].plan(owner, UUID(session["id"]))["jobs"]
-    assert len(first) == 1
+    assert not session["labels"]
+    assert flow[4].plan(owner, UUID(session["id"]))["jobs"] == []
     session = call(flow[0], owner, session, "scan", "MRKTOTHER")["session"]
+    session = until(flow, owner, session, lambda s: any(label["status"] == "ready" for label in s["labels"]))
     both = flow[4].plan(owner, UUID(session["id"]))["jobs"]
-    assert len(both) == 2 and first[0] in both
+    assert len(both) == 2
 
 
 def test_marked_single_item_parts_keep_exact_cis_and_gtd(flow, owner):
@@ -330,13 +335,14 @@ def test_cancel_reopen_adopts_external_removed_split_and_invalidates_print(flow,
     session = opened(flow, owner)
     uid = session["layout"]["units"][0]["id"]
     result = call(flow[0], owner, session, "layout", [[uid], [uid]])
+    session = until(flow, owner, result["session"], lambda s: s["data"]["can_verify"])
+    session = call(flow[0], owner, session, "scan", BARCODE)["session"]
     session = until(
         flow,
         owner,
-        result["session"],
-        lambda s: s["data"]["can_verify"] and any(label["status"] == "ready" for label in s["labels"]),
+        session,
+        lambda s: any(label["status"] == "ready" for label in s["labels"]),
     )
-    session = call(flow[0], owner, session, "scan", BARCODE)["session"]
     old_jobs = flow[4].plan(owner, UUID(session["id"]))["jobs"]
     assert call(flow[0], owner, session, "cancel")["ok"]
     flow[2].raw["delivery"]["boxesLayout"] = [
@@ -349,9 +355,9 @@ def test_cancel_reopen_adopts_external_removed_split_and_invalidates_print(flow,
     work(flow)
     result = call(flow[0], owner, result["session"], "activate")
     assert result["ok"], result
-    session = until(
-        flow, owner, result["session"], lambda s: any(label["status"] == "ready" for label in s["labels"])
-    )
+    assert not result["session"]["labels"]
+    session = call(flow[0], owner, result["session"], "scan", BARCODE)["session"]
+    session = until(flow, owner, session, lambda s: any(label["status"] == "ready" for label in s["labels"]))
     assert len(session["layout"]["groups"]) == 1
     current = session["labels"][0]
     data, _ = flow[0].documents.file(owner, UUID(current["id"]), current["generation"])
@@ -372,8 +378,9 @@ def test_empty_layout_is_initialized_without_faking_readiness(flow, owner):
         flow,
         owner,
         session,
-        lambda s: s["data"]["can_verify"] and any(label["status"] == "ready" for label in s["labels"]),
+        lambda s: s["data"]["can_verify"],
     )
+    assert not session["labels"]
     assert flow[2].raw["substatus"] == "STARTED"
     assert len(flow[2].raw["delivery"]["boxesLayout"]) == 1
     assert not any(c[1].endswith("/status") and c[0] == "PUT" for c in flow[2].calls)
@@ -384,12 +391,12 @@ def test_invalid_originals_are_not_stored_or_printed(flow, owner, bad):
     flow[2].unmarked()
     setattr(flow[2], bad, True)
     session = opened(flow, owner)
+    session = call(flow[0], owner, session, "scan", BARCODE)["session"]
     for _ in range(2):
         work(flow)
     session = view(flow, owner, session)
     assert session["labels"][0]["status"] == "failed"
     assert not session["labels"][0]["url"]
-    session = call(flow[0], owner, session, "scan", BARCODE)["session"]
     assert flow[4].plan(owner, UUID(session["id"]))["jobs"] == []
 
 
@@ -514,11 +521,14 @@ def test_api_array_reordering_preserves_per_box_pdf_mapping(flow, owner):
         flow,
         owner,
         result["session"],
-        lambda s: s["data"]["can_verify"] and any(label["status"] == "ready" for label in s["labels"]),
+        lambda s: s["data"]["can_verify"],
     )
     session = call(flow[0], owner, session, "scan", BARCODE)["session"]
+    assert flow[4].plan(owner, UUID(session["id"]))["jobs"] == []
+    session = call(flow[0], owner, session, "scan", "MRKTOTHER")["session"]
+    session = until(flow, owner, session, lambda s: any(label["status"] == "ready" for label in s["labels"]))
     jobs = flow[4].plan(owner, UUID(session["id"]))["jobs"]
-    assert len(jobs) == 1
+    assert len(jobs) == 2
     document = PdfReader(io.BytesIO(flow[4].file(owner, UUID(jobs[0]["id"]))))
     assert "BOX 1" in document.pages[0].extract_text()
 
@@ -581,6 +591,7 @@ def test_document_task_for_changed_shipment_never_downloads_or_prints(flow, owne
     )
     flow[2].unmarked()
     session = opened(flow, owner)
+    session = call(flow[0], owner, session, "scan", BARCODE)["session"]
     work(flow)
     work(flow)
     session = view(flow, owner, session)

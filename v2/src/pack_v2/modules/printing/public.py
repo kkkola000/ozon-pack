@@ -399,7 +399,14 @@ class Printing:
             guard(self, tx, actor, row)
             return None, []
         if row.session_id:
-            self.assembly.printing_context(tx, actor, row.session_id)
+            context = self.assembly.printing_context(tx, actor, row.session_id)
+            if row.label_id and not any(
+                item["id"] == str(row.label_id)
+                and item["generation"] == row.generation
+                and item["status"] == "ready"
+                for item in context["labels"]
+            ):
+                raise Conflict("Стикер недоступен. Проверьте сканы товаров и обязательные данные")
         source = None
         if row.label_id and row.kind in ("ozon:label", "yandex:label", "avito:label"):
             source = self.documents.print_source(

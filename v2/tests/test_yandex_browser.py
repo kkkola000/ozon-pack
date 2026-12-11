@@ -109,13 +109,15 @@ def test_add_box_save_and_single_product_scan(flow, owner, browser_page):
         flow,
         owner,
         session,
-        lambda s: s["data"]["can_verify"] and any(label["status"] == "ready" for label in s["labels"]),
+        lambda s: s["data"]["can_verify"],
     )
+    assert not session["labels"]
     expect(page.get_by_role("button", name="Добавить грузоместо", exact=True)).to_be_visible(timeout=12000)
     scanner = page.locator("#assembly-code")
     scanner.fill(BARCODE)
     scanner.press("Enter")
     expect(page.locator("[data-assembly-count]")).to_have_text("1 из 1")
+    session = until(flow, owner, session, lambda s: any(label["status"] == "ready" for label in s["labels"]))
     assert len(flow[4].plan(owner, UUID(session["id"]))["jobs"]) == 2
     assert not errors
     page.screenshot(path="/tmp/ozon-pack-v2-yandex-cargo.png", full_page=True)
