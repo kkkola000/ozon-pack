@@ -12,7 +12,8 @@ NAV = (
     ("products", "Товары", "/products"),
 )
 REPORTS = (
-    ("reports", "Отчёты", "/reports"),
+    ("reports", "Акты возвратов", "/reports/returns"),
+    ("reports", "Отгруженные товары", "/reports/shipped"),
     ("logs", "Журнал", "/logs"),
     ("stickers", "Стикеры", "/reports/stickers"),
 )

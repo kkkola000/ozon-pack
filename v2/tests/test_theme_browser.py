@@ -130,7 +130,7 @@ def test_all_lists_apply_selected_filters_without_find(filter_page):
         ("/orders", "account_id", None),
         ("/products", "market", "ozon"),
         ("/returns", "day", None),
-        ("/reports", "account_id", None),
+        ("/reports/shipped", "account_id", None),
         ("/reports/returns", "account_id", None),
         ("/reports/stickers", "account_id", None),
         ("/logs", "account_id", None),
@@ -246,7 +246,7 @@ def test_all_sections_fit_and_icons_stay_centered(theme_page, width):
         ("returns", "/returns?tab=acceptance"),
         ("returns-pickup", "/returns"),
         ("products", "/products"),
-        ("reports", "/reports"),
+        ("reports", "/reports/shipped"),
         ("return-acts", "/reports/returns"),
         ("stickers", "/reports/stickers"),
         ("logs", "/logs"),
@@ -287,14 +287,26 @@ def test_all_sections_fit_and_icons_stay_centered(theme_page, width):
                 assert photo["fit"] == "contain"
         page.screenshot(path=str(SCREENSHOTS / f"{name}-{width}.png"), full_page=True)
     page.goto("http://testserver/pack")
-    if width < 700:
-        page.locator(".reports-menu>summary").scroll_into_view_if_needed()
-        page.locator(".reports-menu>summary").tap()
-    else:
-        page.locator(".reports-menu>summary").hover()
-    expect(page.locator(".reports-menu .menu-list")).to_be_visible()
-    page.locator(".reports-menu .menu-list a").filter(has_text="Стикеры").click()
-    expect(page).to_have_url("http://testserver/reports/stickers")
+    for label, route in (
+        ("Акты возвратов", "/reports/returns"),
+        ("Отгруженные товары", "/reports/shipped"),
+        ("Стикеры", "/reports/stickers"),
+    ):
+        summary = page.locator(".reports-menu>summary")
+        if width < 700:
+            summary.scroll_into_view_if_needed()
+            summary.tap()
+        else:
+            summary.hover()
+        menu = page.locator(".reports-menu .menu-list")
+        expect(menu).to_be_visible()
+        expect(menu.get_by_role("link", name="Отчёты", exact=True)).to_have_count(0)
+        menu.get_by_role("link", name=label, exact=True).click()
+        expect(page).to_have_url("http://testserver" + route)
+        expect(menu.locator(f'a[href="{route}"]')).to_have_attribute("aria-current", "page")
+        if label != "Стикеры":
+            expect(page.get_by_role("heading", name=label, exact=True)).to_be_visible()
+            expect(page.locator("main .tabs")).to_have_count(0)
 
 
 @pytest.mark.parametrize("width", [1440, 390])

@@ -40,7 +40,7 @@
     {% for section,label,href in nav %}<a href="{{ href }}" aria-label="{{ label }}" class="{{ 'active' if active_tab == section }}" {% if active_tab == section %}aria-current="page"{% endif %}><span>{{ label }}</span>{% if section in ('pack','orders','returns') %}<span class="nav-count" data-nav-count="{{ section }}" role="status" aria-live="polite" aria-atomic="true" hidden></span>{% endif %}</a>{% endfor %}
     {% if reports_nav %}<details class="dropdown reports-menu">
       <summary class="{{ 'active' if active_tab in ('reports','logs','stickers') }}">Отчёты {{ icon('chevron') }}</summary>
-      <div class="menu-list">{% for section,label,href in reports_nav %}<a href="{{ href }}" {% if active_tab == section %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</div>
+      <div class="menu-list">{% for section,label,href in reports_nav %}<a href="{{ href }}" {% if request.url.path == href %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</div>
     </details>{% endif %}
   </nav>
   <details class="dropdown account-menu">

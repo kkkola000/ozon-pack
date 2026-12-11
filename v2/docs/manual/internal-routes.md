@@ -268,7 +268,8 @@
 
 | Метод | Путь | Обработчик |
 |---|---|---|
-| `GET` | `/reports` | `page` |
+| `GET` | `/reports` | `reports_redirect` на `/reports/shipped` с текущими фильтрами |
+| `GET` | `/reports/shipped` | `shipped` |
 | `GET` | `/reports/export.csv` | `export` |
 | `GET` | `/reports/returns` | `return_acts` |
 | `GET` | `/reports/returns/{act_id}` | `return_act` |

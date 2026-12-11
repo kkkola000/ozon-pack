@@ -154,7 +154,7 @@ def test_return_read_does_not_imply_acceptance_or_release(operations, owner, db,
     for path in (
         "/returns",
         "/returns?state=all",
-        "/reports",
+        "/reports/shipped",
         "/reports/returns",
         "/logs",
         "/settings?tab=staff",
@@ -417,4 +417,6 @@ def test_confirmed_act_history_paginates_and_allows_empty_date(operations, owner
     assert len(first["items"]) == 50 and len(second["items"]) == 5
     login(client)
     assert client.get("/reports/returns?day=").status_code == 200
-    assert client.get("/reports?day=").status_code == 200
+    assert client.get("/reports/shipped?day=").status_code == 200
+    old = client.get("/reports?day=&page=2")
+    assert old.status_code == 307 and old.headers["location"] == "/reports/shipped?day=&page=2"

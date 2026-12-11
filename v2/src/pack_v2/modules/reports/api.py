@@ -3,7 +3,7 @@ from urllib.parse import urlencode
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from pack_v2.web.deps import check_csrf, current
@@ -64,7 +64,13 @@ def build_router():
     router = APIRouter()
 
     @router.get("/reports")
-    def page(
+    def reports_redirect(request: Request):
+        current(request).user.require("reports")
+        query = urlencode(request.query_params.multi_items())
+        return RedirectResponse("/reports/shipped" + ("?" + query if query else ""), status_code=307)
+
+    @router.get("/reports/shipped")
+    def shipped(
         request: Request,
         day: DayFilter = None,
         account_id: AccountFilter = None,
@@ -74,14 +80,14 @@ def build_router():
         saved.user.require("reports")
         return render(
             request,
-            "reports.html",
+            "shipped_reports.html",
             saved=saved,
-            title="Отчёты",
+            title="Отгруженные товары",
             active_tab="reports",
             result=request.app.state.reports.listing(saved.user, day=day, account_id=account_id, page=page),
             accounts=request.app.state.connections.account_labels(saved.user, section="reports"),
             selected_account=account_id,
-            page_url=lambda number: "/reports?" + urlencode(dict(request.query_params, page=number)),
+            page_url=lambda number: "/reports/shipped?" + urlencode(dict(request.query_params, page=number)),
             states=STATES,
             msk=msk,
         )
