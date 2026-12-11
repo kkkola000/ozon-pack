@@ -1,8 +1,36 @@
 {% from '_shipment_ui.html' import products %}
-<div data-return-act data-id="{{ act.id }}" data-return-id="{{ record.id }}" data-revision="{{ act.revision }}" data-readonly="{{ 'true' if act.confirmed_at or act.voided_at else 'false' }}">
+{% set locked = act.confirmed_at or act.voided_at %}
+<div data-return-act data-id="{{ act.id }}" data-return-id="{{ record.id }}" data-revision="{{ act.revision }}" data-readonly="{{ 'true' if locked else 'false' }}">
   <div class="returns-receipt-heading"><p class="eyebrow">{{ record.account_title }} · Акт №{{ act.sequence }}</p><h2 class="shipment-number">{{ record.posting_number }}</h2><p class="muted small">Возврат {{ record.external_id }} · {{ record.reason or '' }}</p></div>
   <div class="returns-receipt-products">{{ products(record['items'],large=true) }}</div>
-  {% if not act.confirmed_at and not act.voided_at %}<form data-return-scan class="return-scanner" autocomplete="off"><label class="sr-only" for="return-receipt-scan">Штрихкод товара</label><input id="return-receipt-scan" placeholder="Сканируйте штрихкод товара…" maxlength="4096"></form>{% else %}<p class="notice">{{ 'Акт аннулирован' if act.voided_at else 'Акт подтверждён' }}. Приёмка недоступна.</p>{% endif %}
+  {% if not locked %}
+  <form data-return-scan class="return-scanner" autocomplete="off"><label class="sr-only" for="return-receipt-scan">Штрихкод товара</label><input id="return-receipt-scan" placeholder="Сканируйте штрихкод товара…" maxlength="4096"></form>
+  {% else %}
+  <p class="notice">{{ 'Акт аннулирован' if act.voided_at else 'Акт подтверждён' }}. Приёмка недоступна.</p>
+  {% endif %}
   <p class="notice" data-return-message hidden role="status"></p>
-  {% set receipt_mode = true %}{% set act_lines = lines %}{% set readonly = act.confirmed_at or act.voided_at %}{% include '_return_act_table.html' %}
+  {% if not locked and lines|rejectattr('decision')|list %}
+  <div class="return-receipt-comment">
+    <label for="return-receipt-comment">Комментарий к товару</label>
+    <textarea id="return-receipt-comment" data-receipt-note maxlength="2000"></textarea>
+  </div>
+  {% endif %}
+  <section class="panel"><div class="table-scroll"><table>
+    <thead><tr><th>Отправление</th><th>Товар</th><th>Принято / Всего</th></tr></thead>
+    <tbody>
+      {% for line in lines %}
+      <tr data-return-line="{{ line.id }}" data-return-decision-value="{{ line.decision }}">
+        <td class="shipment-number">{{ line.posting_number }}</td>
+        <td>
+          <b>{{ line.name }}</b><div class="muted small">{{ line.article or '—' }}</div>
+          <div class="muted small return-receipt-saved-note" data-receipt-saved-note {{ 'hidden' if not line.note }}>{{ line.note }}</div>
+        </td>
+        <td>
+          <span data-receipt-quantity><b>{{ line.scanned }}</b> / {{ line.quantity }}</span>
+          {% if not locked and not line.decision %}<button class="btn small" type="button" data-return-reject hidden>Не принят</button>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div></section>
 </div>

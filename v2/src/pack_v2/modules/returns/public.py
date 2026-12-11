@@ -29,6 +29,10 @@ from .models import (
 )
 
 
+class ReturnBarcodeMismatch(Conflict):
+    """A scoped product scan matches none of the items in the open return."""
+
+
 class Returns:
     @staticmethod
     def import_settings(tx, values):
@@ -988,7 +992,8 @@ class Returns:
                     select(ReturnActLine).where(ReturnActLine.act_id == act.id).order_by(ReturnActLine.id)
                 )
             )
-            if return_id is not None and not any(line.return_id == return_id for line in lines):
+            scoped = lines if return_id is None else [line for line in lines if line.return_id == return_id]
+            if return_id is not None and not scoped:
                 raise NotFound("Возврат не найден в акте")
             message = "Отметка сохранена"
             if action == "reopen":
@@ -1010,40 +1015,47 @@ class Returns:
                 act.confirmed_at, act.confirmed_by = datetime.now(UTC), actor.id
                 message = "Акт подтверждён"
             else:
-                line = next(
-                    (
-                        line
-                        for line in lines
-                        if line.id == line_id and (return_id is None or line.return_id == return_id)
-                    ),
-                    None,
-                )
                 if action == "scan":
                     barcode = code.rstrip("\r\n")
                     if not barcode or len(barcode) > 4096:
                         raise DomainError("Проверьте сканируемый код")
-                    candidates = [
-                        line
-                        for line in lines
-                        if line.scanned < line.quantity
-                        and (return_id is None or line.return_id == return_id)
-                        and line.decision != "rejected"
-                        and any(value == barcode for _, value in line.references)
+                    matches = [
+                        line for line in scoped if any(value == barcode for _, value in line.references)
                     ]
-                    if not candidates:
+                    line = next(
+                        (
+                            line
+                            for line in matches
+                            if line.scanned < line.quantity and line.decision != "rejected"
+                        ),
+                        None,
+                    )
+                    if line is None:
+                        if (
+                            return_id is not None
+                            and not matches
+                            and any(not item.decision for item in scoped)
+                        ):
+                            raise ReturnBarcodeMismatch(
+                                "Штрихкод товара не совпадает. Повторите скан или укажите причину отказа."
+                            )
                         raise Conflict("Товар не найден в акте или уже полностью принят")
-                    line = candidates[0]
                     line.scanned += 1
+                    if return_id is not None and note.strip():
+                        line.note = note.strip()
                     if line.scanned == line.quantity:
                         line.decision = "accepted"
                     message = "Товар принят" if line.decision else "Единица товара принята"
-                elif not line:
-                    raise NotFound("Строка акта не найдена")
                 else:
+                    line = next((line for line in scoped if line.id == line_id), None)
+                    if line is None:
+                        raise NotFound("Строка акта не найдена")
                     if decision == "rejected" and not note.strip():
                         raise DomainError("Укажите причину, почему возврат не принят")
                     line.decision, line.note = decision, note.strip()
                     line.scanned = line.quantity if decision == "accepted" else 0
+                    if return_id is not None and decision == "rejected":
+                        message = "Товар не принят"
                 line.marked_at, line.marked_by = datetime.now(UTC), actor.id
             act.revision += 1
             tx.add(

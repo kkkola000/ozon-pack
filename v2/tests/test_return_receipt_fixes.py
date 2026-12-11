@@ -112,6 +112,7 @@ def test_uncertain_product_save_keeps_scanner_editable_and_recovers_same_command
         route.fulfill(status=503, json={"detail": "Ответ не подтверждён"})
 
     browser.route("**/api/v2/returns/acts/" + made["act_id"], uncertain)
+    dialog.get_by_label("Комментарий к товару").fill("Проверено при приёмке")
     scanner.fill("OZN634662543")
     scanner.press("Enter")
     expect(dialog.locator("[data-return-message]")).to_have_text("Ответ не подтверждён")
@@ -124,7 +125,8 @@ def test_uncertain_product_save_keeps_scanner_editable_and_recovers_same_command
     scanner.press("Enter")
     expect(dialog.locator("[data-return-message]")).to_have_text("Возврат принят")
     assert len(commands) == 1
-    assert service.detail(owner, UUID(made["act_id"]))["lines"][0]["scanned"] == 1
+    line = service.detail(owner, UUID(made["act_id"]))["lines"][0]
+    assert line["scanned"] == 1 and line["note"] == "Проверено при приёмке"
 
 
 @pytest.mark.parametrize("missing_schema", [False, True])

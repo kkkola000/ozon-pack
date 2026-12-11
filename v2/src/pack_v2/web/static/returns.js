@@ -18,9 +18,10 @@
     root.querySelector('[data-return-retry]')?.addEventListener('click',async () => { try { await send('/acts/'+root.dataset.id+'/retry-release',{});location.reload(); } catch(error) { message(error.message,true); } });
     return;
   }
-  let busy = false, paused = false, pending = null, queue = [];
+  let busy = false, paused = false, pending = null, queue = [], mismatch = false;
   const key = `pack-v2:return:${document.body.dataset.downloadUser}:${root.dataset.id}${root.dataset.returnId ? ':' + root.dataset.returnId : ''}`;
   const scanner = root.querySelector('[data-return-scan] input');
+  const receiptNote = root.querySelector('[data-receipt-note]');
   function focusScanner() {
     const active=document.activeElement;
     if(active?.closest('input,select,textarea,[contenteditable],.control-popup') && active!==scanner)return;
@@ -40,7 +41,14 @@
   };
   function controls() {
     retry.hidden=!paused;
-    root.querySelectorAll('[data-return-save], [data-return-choice], [data-return-confirm]').forEach(button => { button.disabled=busy || paused && !(pending?.needsNote && button.closest('[data-return-line]')?.dataset.returnLine===pending.line_id) || button.hasAttribute('data-return-confirm') && button.dataset.ready!=='true'; });
+    root.querySelectorAll('[data-return-save], [data-return-confirm]').forEach(button => { button.disabled=busy || paused && !(pending?.needsNote && button.closest('[data-return-line]')?.dataset.returnLine===pending.line_id) || button.hasAttribute('data-return-confirm') && button.dataset.ready!=='true'; });
+    root.querySelectorAll('[data-return-reject]').forEach(button => {
+      const row=button.closest('[data-return-line]');
+      const recovering=paused && pending?.needsNote && pending.decision==='rejected' && pending.line_id===row.dataset.returnLine;
+      button.hidden=Boolean(row.dataset.returnDecisionValue) || !(mismatch || recovering);
+      button.disabled=busy || paused && !recovering;
+    });
+    if (receiptNote) receiptNote.readOnly=busy;
     if (scanner) scanner.readOnly=false;
   }
   function persist(request) {
@@ -49,12 +57,22 @@
     try { sessionStorage.setItem(key,JSON.stringify(stored)); } catch (_) { /* In-memory retry remains available. */ }
   }
   function clear() { pending=null;paused=false;try { sessionStorage.removeItem(key); } catch (_) {} }
-  function apply(result) {
+  function apply(result, request) {
     const act=result.act;root.dataset.revision=act.revision;
     if (act.confirmed_at) { location.reload();return; }
+    mismatch=false;
+    if (receiptNote && receiptNote.value.trim()===request?.note) receiptNote.value='';
+    if (root.dataset.returnId && act.lines.every(line => line.return_id!==root.dataset.returnId || line.decision)) queue=[];
     for (const line of act.lines) {
       const row=root.querySelector(`[data-return-line="${line.id}"]`);if (!row) continue;
-      row.cells[2].textContent=root.dataset.returnId?`${line.scanned} / ${line.quantity}`:`${line.quantity} / ${line.scanned}`;
+      if (root.dataset.returnId) {
+        row.dataset.returnDecisionValue=line.decision;
+        row.querySelector('[data-receipt-quantity]').textContent=`${line.scanned} / ${line.quantity}`;
+        const savedNote=row.querySelector('[data-receipt-saved-note]');
+        savedNote.textContent=line.note;savedNote.hidden=!line.note;
+        continue;
+      }
+      row.cells[2].textContent=`${line.quantity} / ${line.scanned}`;
       const note=row.querySelector('[data-return-note]'),select=row.querySelector('[data-return-decision]');
       if (!dirty(row) || note.value===line.note && select.value===line.decision) {
         note.value=note.defaultValue=line.note;select.value=line.decision;
@@ -72,9 +90,10 @@
       const result=await response.json();
       if (!response.ok) {
         if(response.status>=500)paused=true;else clear();
+        if (root.dataset.returnId && request.action==='scan') mismatch=result.code==='return_barcode_mismatch';
         queue=[];message(typeof result.detail==='string' ? result.detail : 'Проверьте данные',true);return;
       }
-      clear();apply(result);
+      clear();apply(result,request);
     } catch (_) { paused=true;message('Не удалось подтвердить сохранение. Проверьте результат перед повторной приёмкой.',true); }
     finally { busy=false;controls();drain();focusScanner(); }
   }
@@ -91,6 +110,10 @@
       if (Object.hasOwn(pending,'code') && payload.action==='scan' && pending.code===payload.code) {recover();return;}
       if (pending.needsCode && payload.action==='scan') {
         const request={...pending,code:payload.code};delete request.needsCode;delete request.needsNote;
+        if (pending.needsNote) {
+          if (!payload.note) {message('Восстановите комментарий и повторите последний скан.',true);receiptNote?.focus();return;}
+          request.note=payload.note;
+        }
         paused=false;transmit(request);return;
       }
       message('Сначала проверьте сохранение предыдущего запроса',true);return;
@@ -104,27 +127,38 @@
     paused=true;controls();
     try {
       const response=await fetch('/api/v2/returns/commands/'+pending.command_id,{signal:AbortSignal.timeout(15000)});
-      if (response.ok) { const result=await response.json();clear();apply(result);controls();drain(); }
+      if (response.ok) { const result=await response.json(), request=pending;clear();apply(result,request);controls();drain(); }
       else if (response.status===404) {
         if (Object.hasOwn(pending,'code') || Object.hasOwn(pending,'note') || !pending.needsCode && !pending.needsNote) {
           const request={...pending};delete request.needsCode;delete request.needsNote;paused=false;transmit(request);
-        } else message(pending.needsCode ? 'Повторите последний скан — он будет отправлен с прежним номером запроса.' : 'Последняя отметка не подтверждена. Восстановите её данные и повторите сохранение.',true);
+        } else if (pending.needsCode) {
+          message(pending.needsNote ? 'Восстановите комментарий и повторите последний скан.' : 'Повторите последний скан — он будет отправлен с прежним номером запроса.',true);
+        } else message('Последняя отметка не подтверждена. Восстановите её данные и повторите сохранение.',true);
       } else message('Не удалось проверить сохранение. Проверьте вход и доступ к приёмке.',true);
     } catch (_) { message('Связь недоступна. Сохранение пока не подтверждено.',true); }
     finally {controls();focusScanner();}
   }
   root.querySelector('[data-return-scan]')?.addEventListener('submit',event => {
-    event.preventDefault();const code=scanner.value;scanner.value='';if(code) command({action:'scan',code});
+    event.preventDefault();const code=scanner.value;scanner.value='';
+    const note=busy ? '' : receiptNote?.value.trim();
+    if(code) command({action:'scan',code,...(note ? {note} : {})});
   });
-  root.querySelectorAll('[data-return-save], [data-return-choice]').forEach(button => button.addEventListener('click',() => {
-    const row=button.closest('[data-return-line]');
-    if(button.hasAttribute('data-return-choice'))row.querySelector('[data-return-decision]').value=button.dataset.returnChoice;
-    const payload={action:'mark',line_id:row.dataset.returnLine,decision:row.querySelector('[data-return-decision]').value,note:row.querySelector('[data-return-note]').value};
+  function saveMark(payload) {
     if (paused && pending?.needsNote && pending.line_id===payload.line_id && pending.decision===payload.decision) {
       const request={...pending,note:payload.note};delete request.needsNote;delete request.needsCode;paused=false;transmit(request);
     } else {
       command(payload);
     }
+  }
+  root.querySelectorAll('[data-return-save]').forEach(button => button.addEventListener('click',() => {
+    const row=button.closest('[data-return-line]');
+    saveMark({action:'mark',line_id:row.dataset.returnLine,decision:row.querySelector('[data-return-decision]').value,note:row.querySelector('[data-return-note]').value});
+  }));
+  root.querySelectorAll('[data-return-reject]').forEach(button => button.addEventListener('click',() => {
+    if (button.hidden || button.disabled) return;
+    const note=receiptNote.value.trim();
+    if (!note) {message('Укажите причину, почему товар не принят.',true);receiptNote.focus();return;}
+    saveMark({action:'mark',line_id:button.closest('[data-return-line]').dataset.returnLine,decision:'rejected',note});
   }));
   const confirm=root.querySelector('[data-return-confirm]');
   if(confirm) { confirm.dataset.ready=String(!confirm.disabled);confirm.addEventListener('click',() => command({action:'confirm'})); }

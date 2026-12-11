@@ -5,13 +5,15 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from pack_v2.shared.errors import DomainError
 from pack_v2.web.deps import check_csrf, current
 from pack_v2.web.query import AccountFilter, DayFilter, SyncRequest, msk
 from pack_v2.web.views import render
+
+from .public import ReturnBarcodeMismatch
 
 
 class CreateAct(BaseModel):
@@ -297,18 +299,21 @@ def build_router():
 
     @router.post("/api/v2/returns/acts/{act_id}")
     def command(request: Request, act_id: UUID, payload: ActCommand):
-        return request.app.state.returns.change(
-            actor(request, True).user,
-            payload.command_id,
-            act_id,
-            payload.revision,
-            action=payload.action,
-            line_id=payload.line_id,
-            decision=payload.decision,
-            note=payload.note,
-            code=payload.code,
-            return_id=payload.return_id,
-        )
+        try:
+            return request.app.state.returns.change(
+                actor(request, True).user,
+                payload.command_id,
+                act_id,
+                payload.revision,
+                action=payload.action,
+                line_id=payload.line_id,
+                decision=payload.decision,
+                note=payload.note,
+                code=payload.code,
+                return_id=payload.return_id,
+            )
+        except ReturnBarcodeMismatch as error:
+            return JSONResponse({"detail": str(error), "code": "return_barcode_mismatch"}, status_code=409)
 
     @router.post("/api/v2/returns/acts/{act_id}/retry-release")
     def retry(request: Request, act_id: UUID):

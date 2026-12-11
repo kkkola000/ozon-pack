@@ -1,1 +1,32 @@
-<section class="panel"><div class="table-scroll"><table><thead><tr><th>Отправление</th><th>Товар</th><th>{{ "Принято / Всего" if receipt_mode else "Количество / Принято" }}</th><th>Отметка</th><th>Комментарий</th></tr></thead><tbody>{% for line in act_lines|default(act.lines) %}<tr data-return-line="{{ line.id }}"><td class="shipment-number">{{ line.posting_number }}</td><td><b>{{ line.name }}</b><div class="muted small">{{ line.article or '—' }}</div></td><td>{% if receipt_mode %}<b>{{ line.scanned }}</b> / {{ line.quantity }}{% else %}{{ line.quantity }} / <b>{{ line.scanned }}</b>{% endif %}</td><td>{% if readonly or act.confirmed_at or act.voided_at %}{{ 'Принят' if line.decision == 'accepted' else 'Не принят' if line.decision == 'rejected' else '—' }}{% else %}<select {% if receipt_mode %}hidden{% endif %} data-return-decision aria-label="Отметка {{ line.name }}"><option value="">Не отмечен</option><option value="accepted" {{ 'selected' if line.decision == 'accepted' }}>Принят</option><option value="rejected" {{ 'selected' if line.decision == 'rejected' }}>Не принят</option></select>{% if receipt_mode %}<div class="return-receipt-choices"><button class="btn small" type="button" data-return-choice="rejected">Не принят</button><button class="btn small" type="button" data-return-choice="accepted">Принят</button><button class="btn small" type="button" data-return-choice="">Снять отметку</button></div>{% endif %}{% endif %}</td><td>{% if readonly or act.confirmed_at or act.voided_at %}{{ line.note or '—' }}{% else %}<textarea data-return-note maxlength="2000" placeholder="Комментарий" aria-label="Комментарий {{ line.name }}">{{ line.note }}</textarea>{% if not receipt_mode %}<button class="btn small" type="button" data-return-save>Сохранить</button>{% endif %}{% endif %}</td></tr>{% endfor %}</tbody></table></div></section>
+{% set locked = readonly or act.confirmed_at or act.voided_at %}
+<section class="panel">
+  <div class="table-scroll"><table>
+    <thead><tr><th>Отправление</th><th>Товар</th><th>Количество / Принято</th><th>Отметка</th><th>Комментарий</th></tr></thead>
+    <tbody>
+      {% for line in act.lines %}
+      <tr data-return-line="{{ line.id }}">
+        <td class="shipment-number">{{ line.posting_number }}</td>
+        <td><b>{{ line.name }}</b><div class="muted small">{{ line.article or '—' }}</div></td>
+        <td>{{ line.quantity }} / <b>{{ line.scanned }}</b></td>
+        <td>
+          {% if locked %}{{ 'Принят' if line.decision == 'accepted' else 'Не принят' if line.decision == 'rejected' else '—' }}
+          {% else %}
+          <select data-return-decision aria-label="Отметка {{ line.name }}">
+            <option value="">Не отмечен</option>
+            <option value="accepted" {{ 'selected' if line.decision == 'accepted' }}>Принят</option>
+            <option value="rejected" {{ 'selected' if line.decision == 'rejected' }}>Не принят</option>
+          </select>
+          {% endif %}
+        </td>
+        <td>
+          {% if locked %}{{ line.note or '—' }}
+          {% else %}
+          <textarea data-return-note maxlength="2000" placeholder="Комментарий" aria-label="Комментарий {{ line.name }}">{{ line.note }}</textarea>
+          <button class="btn small" type="button" data-return-save>Сохранить</button>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
