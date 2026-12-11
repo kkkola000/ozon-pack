@@ -39,20 +39,28 @@
 {% include '_icon_sprite.html' %}
 {% if user %}
 <header class="topbar">
-  <nav aria-label="Основные разделы">
-    {% for section,label,href in nav %}<a href="{{ href }}" aria-label="{{ label }}" class="{{ 'active' if active_tab == section }}" {% if active_tab == section %}aria-current="page"{% endif %}><span>{{ label }}</span>{% if section in ('pack','orders','returns') %}<span class="nav-count" data-nav-count="{{ section }}" role="status" aria-live="polite" aria-atomic="true" hidden></span>{% endif %}</a>{% endfor %}
-    {% if reports_nav %}<details class="dropdown reports-menu">
-      <summary class="{{ 'active' if active_tab in ('reports','logs','stickers','economics') }}">Отчёты {{ icon('chevron') }}</summary>
-      <div class="menu-list">{% for section,label,href in reports_nav %}<a href="{{ href }}" {% if request.url.path == href %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</div>
-    </details>{% endif %}
-  </nav>
-  <details class="dropdown account-menu">
-    <summary aria-label="Аккаунт {{ user.login }}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><circle cx="12" cy="12" r="9.4"/><circle cx="12" cy="9" r="3"/><path d="M5.8 19c.8-3 3-4.5 6.2-4.5s5.4 1.5 6.2 4.5"/></svg></summary>
-    <div class="menu-list"><div class="account-caption"><b>{{ user.login }}</b><span>{{ roles[user.role] }}</span></div>
-      <a href="{{ '/settings' if user.can('settings') else '/settings/printing' }}">{{ icon('settings') }} Настройки</a>
-      <form action="/logout" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ icon('logout') }} Выйти</button></form>
-    </div>
-  </details>
+  <button class="btn mobile-menu-toggle" type="button" aria-controls="topbar-links" aria-expanded="false">
+    {{ icon('menu') }}{{ icon('close') }}<span>Меню</span>
+  </button>
+  <div class="topbar-links" id="topbar-links">
+    <nav aria-label="Основные разделы">
+      {% for section,label,href in nav %}<a href="{{ href }}" aria-label="{{ label }}" class="{{ 'active' if active_tab == section }}" {% if active_tab == section %}aria-current="page"{% endif %}><span>{{ label }}</span>{% if section in ('pack','orders','returns') %}<span class="nav-count" data-nav-count="{{ section }}" role="status" aria-live="polite" aria-atomic="true" hidden></span>{% endif %}</a>{% endfor %}
+      {% if reports_nav %}<details class="dropdown reports-menu">
+        <summary class="{{ 'active' if active_tab in ('reports','logs','stickers','economics') }}">Отчёты {{ icon('chevron') }}</summary>
+        <div class="menu-list">{% for section,label,href in reports_nav %}<a href="{{ href }}" {% if request.url.path == href %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</div>
+      </details>{% endif %}
+    </nav>
+    <details class="dropdown account-menu">
+      <summary aria-label="Аккаунт {{ user.login }}">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><circle cx="12" cy="12" r="9.4"/><circle cx="12" cy="9" r="3"/><path d="M5.8 19c.8-3 3-4.5 6.2-4.5s5.4 1.5 6.2 4.5"/></svg>
+        <span class="mobile-account-label">{{ user.login }} {{ icon('chevron') }}</span>
+      </summary>
+      <div class="menu-list"><div class="account-caption"><b>{{ user.login }}</b><span>{{ roles[user.role] }}</span></div>
+        <a href="{{ '/settings' if user.can('settings') else '/settings/printing' }}" {% if active_tab == 'settings' %}aria-current="page"{% endif %}>{{ icon('settings') }} Настройки</a>
+        <form action="/logout" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ icon('logout') }} Выйти</button></form>
+      </div>
+    </details>
+  </div>
 </header>
 {% endif %}
 <main class="wrap {% block wrap_class %}{% endblock %}">{% block content %}{% endblock %}</main>

@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlparse
 from uuid import UUID
 
 import pytest
+from conftest import PASSWORD, login
 from playwright.sync_api import expect, sync_playwright
 from test_documents import labels as labels  # noqa: F401
 from test_instance_data import pipeline as pipeline  # noqa: F401
@@ -293,9 +294,13 @@ def test_all_sections_fit_and_icons_stay_centered(theme_page, width):
         ("Стикеры", "/reports/stickers"),
     ):
         summary = page.locator(".reports-menu>summary")
-        if width < 700:
-            summary.scroll_into_view_if_needed()
+        if width <= 700:
+            toggle = page.get_by_role("button", name="Меню", exact=True)
+            expect(toggle).to_have_attribute("aria-expanded", "false")
+            toggle.tap()
             summary.tap()
+            if label == "Акты возвратов":
+                page.screenshot(path=str(SCREENSHOTS / "menu-mobile.png"))
         else:
             summary.hover()
         menu = page.locator(".reports-menu .menu-list")
@@ -307,6 +312,44 @@ def test_all_sections_fit_and_icons_stay_centered(theme_page, width):
         if label != "Стикеры":
             expect(page.get_by_role("heading", name=label, exact=True)).to_be_visible()
             expect(page.locator("main .tabs")).to_have_count(0)
+
+
+def test_mobile_menu_keeps_staff_access_and_supports_touch_and_keyboard(filter_page, client, identity, owner):
+    page, origin = filter_page
+    identity.create_user(owner, "mobile-packer", PASSWORD, "packer", frozenset({"returns"}))
+    client.cookies.clear()
+    login(client, "mobile-packer")
+    page.set_viewport_size({"width": 320, "height": 480})
+    page.goto(origin + "/returns")
+
+    toggle = page.get_by_role("button", name="Меню", exact=True)
+    navigation = page.get_by_role("navigation", name="Основные разделы")
+    expect(navigation).to_be_hidden()
+    toggle.tap()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    expect(navigation.get_by_role("link")).to_have_count(1)
+    returns = navigation.get_by_role("link", name="Возвраты")
+    expect(returns).to_have_attribute("aria-current", "page")
+    expect(returns.locator(".nav-count")).to_have_text("0")
+
+    account = page.locator(".account-menu > summary")
+    account.tap()
+    settings = page.get_by_role("link", name="Настройки")
+    expect(settings).to_have_attribute("href", "/settings/printing")
+    expect(page.get_by_role("button", name="Выйти")).to_be_visible()
+    account.press("Escape")
+    expect(settings).to_be_hidden()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    account.press("Escape")
+    expect(toggle).to_be_focused()
+    expect(navigation).to_be_hidden()
+
+    toggle.tap()
+    page.touchscreen.tap(2, 270)
+    expect(navigation).to_be_hidden()
+    page.set_viewport_size({"width": 1024, "height": 768})
+    expect(toggle).to_be_hidden()
+    expect(returns).to_be_visible()
 
 
 @pytest.mark.parametrize("width", [1440, 390])
