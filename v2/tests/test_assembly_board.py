@@ -18,7 +18,7 @@ from test_readiness import ready_pipeline as ready_pipeline
 
 from pack_v2.modules.assembly.board import sheet_rows
 from pack_v2.modules.assembly.models import AssemblySession
-from pack_v2.shared.errors import Forbidden, NotFound
+from pack_v2.shared.errors import Conflict, Forbidden, NotFound
 
 
 def bind(client, assembly):
@@ -82,6 +82,83 @@ def test_ready_is_removed_and_counted_once_today(ready_pipeline, owner, db):
         row.finished_at = start - timedelta(seconds=1)
     assert assembly.board(owner)["assembled"] == 0
     assert assembly.board(owner)["count"] == 0  # Yesterday's completion stays excluded.
+    assert assembly.completed_today(owner)["rows"] == []
+    with pytest.raises(Conflict, match="больше не входит"):
+        assembly.remove_today_completion(owner, row.id)
+
+
+def test_completed_today_admin_reset_is_local_and_audited(ready_pipeline, owner, client, db):
+    from pydantic import SecretStr
+
+    from pack_v2.infrastructure.models import AuditEvent
+    from pack_v2.modules.marking.models import MarkingAssignment
+    from pack_v2.modules.orders.models import Shipment
+
+    assembly, _, remote, account = ready_pipeline
+    view = all_scans(ready_pipeline, owner)
+    result = call(assembly, owner, view, "complete")
+    run_ready(ready_pipeline)
+    run_ready(ready_pipeline)
+    session_id = result["session"]["id"]
+    reset = f"/api/v2/assembly/completed/{session_id}/reset"
+    second = assembly.connections.create(owner, "Second cabinet", "987654", SecretStr("synthetic-second-key"))
+    identity = client.app.state.identity
+    identity.create_user(owner, "operator", PASSWORD, "packer", frozenset({"pack"}))
+    identity.create_user(owner, "supervisor", PASSWORD, "admin", frozenset({"pack"}))
+    bind(client, assembly)
+    login(client, "operator")
+    assert "data-completed-open" not in client.get("/pack").text
+    assert client.get("/pack/completed-today").status_code == 403
+    csrf = client.get("/api/v2/me").json()["csrf"]
+    assert client.post(reset, headers={"X-CSRF-Token": csrf}, json={}).status_code == 403
+
+    client.cookies.clear()
+    login(client, "supervisor")
+    csrf = {"X-CSRF-Token": client.get("/api/v2/me").json()["csrf"]}
+    assert "data-completed-open" in client.get("/pack").text
+    scope = client.get("/pack/completed-today", params={"account_id": str(second)})
+    assert scope.status_code == 200 and "Сегодня собранных заказов нет" in scope.text
+    assert client.post(reset, headers=csrf, json={"account_id": str(second)}).status_code == 404
+    older_id = UUID(int=0)
+    with db.transaction() as tx:
+        saved = tx.get(AssemblySession, UUID(session_id))
+        tx.add(
+            AssemblySession(
+                id=older_id,
+                user_id=saved.user_id,
+                account_id=saved.account_id,
+                order_id=saved.order_id,
+                shipment_id=saved.shipment_id,
+                credential_revision=saved.credential_revision,
+                posting_number=saved.posting_number,
+                status="ready",
+                lease_token=uuid4(),
+                lease_until=saved.lease_until,
+                refresh_run_id=saved.refresh_run_id,
+                finished_at=saved.finished_at,
+            )
+        )
+    assert (
+        client.post(f"/api/v2/assembly/completed/{older_id}/reset", headers=csrf, json={}).status_code == 409
+    )
+    page = client.get("/pack/completed-today", params={"account_id": str(account)})
+    assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
+    assert view["posting_number"] in page.text and page.text.count("Снять отметку") == 1
+    assert "ii50082908916" in page.text
+    assert client.post(reset, json={}).status_code == 403
+    before = len(remote.calls), len(remote.ship_calls)
+    assert client.post(reset, headers=csrf, json={}).status_code == 204
+    assert client.post(reset, headers=csrf, json={}).status_code == 204
+    assert (len(remote.calls), len(remote.ship_calls)) == before
+    board = client.get("/api/v2/assembly/board").json()
+    assert board["assembled"] == 0 and board["count"] == 1
+    with db.transaction() as tx:
+        saved = tx.get(AssemblySession, UUID(session_id))
+        assert saved.status == "cancelled"
+        assert tx.get(Shipment, saved.shipment_id).state == "awaiting_dispatch"
+        assert tx.scalar(select(MarkingAssignment)).released_at is None
+        audit = tx.scalars(select(AuditEvent).where(AuditEvent.kind == "assembly_reset")).all()
+        assert sorted(event.subject_id for event in audit) == [older_id, saved.id]
 
 
 def test_scope_counts_and_sheet_do_not_mix_accounts(assembly, owner, db):
@@ -177,6 +254,52 @@ def test_same_goods_aggregate_only_within_one_cabinet(assembly, owner, db):
     assert len(rows) == 2
     assert sorted(row["quantity"] for row in rows) == [2, 4]
     assert all(len(row["postings"]) == 2 for row in rows)
+
+
+def test_browser_can_remove_completion_and_return_to_scanner(ready_pipeline, owner, client):
+    import shutil
+
+    from playwright.sync_api import expect, sync_playwright
+
+    if not shutil.which("chromium"):
+        pytest.skip("System Chromium required")
+    assembly = ready_pipeline[0]
+    view = all_scans(ready_pipeline, owner)
+    assert call(assembly, owner, view, "complete")["ok"]
+    run_ready(ready_pipeline)
+    run_ready(ready_pipeline)
+    bind(client, assembly)
+    login(client)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def request(route):
+            req = route.request
+            response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
+            route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+
+        page.route("http://testserver/**", request)
+        page.route("https://**", lambda route: route.abort())
+        page.goto("http://testserver/pack")
+        trigger = page.get_by_role("button", name="1 Собрано сегодня", exact=True)
+        trigger.click()
+        dialog = page.get_by_role("dialog", name="Собрано сегодня", exact=True)
+        expect(dialog.get_by_text(view["posting_number"], exact=True)).to_be_visible()
+        assert len(page.context.pages) == 1
+        page.once("dialog", lambda confirmation: confirmation.accept())
+        dialog.get_by_role("button", name="Снять отметку", exact=True).click()
+        expect(dialog.get_by_role("status")).to_contain_text("Отметка снята")
+        expect(dialog.get_by_text("Сегодня собранных заказов нет.")).to_be_visible()
+        expect(page.locator("[data-assembled-count]")).to_have_text("0")
+        expect(page.locator("[data-queue-count]")).to_have_text("1")
+        page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+        expect(page.locator("#assembly-home-code")).to_be_focused()
+        assert not errors
+        browser.close()
 
 
 def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client):

@@ -44,12 +44,16 @@ def queue_count(service, actor):
         )
 
 
+def day_window(now):
+    moscow = ZoneInfo("Europe/Moscow")
+    start = datetime.combine(now.astimezone(moscow).date(), time.min, moscow).astimezone(UTC)
+    return start, start + timedelta(days=1)
+
+
 def board(service, actor, account_id=None, *, run_ids=None):
     labels = accounts(service, actor, account_id)
     now = datetime.now(UTC)
-    day = now.astimezone(ZoneInfo("Europe/Moscow")).date()
-    start = datetime.combine(day, time.min, ZoneInfo("Europe/Moscow")).astimezone(UTC)
-    end = start + timedelta(days=1)
+    start, end = day_window(now)
     with service.db.transaction() as tx:
         rows = service.orders.packing_board(tx, labels)
         revisions = service.orders.packing_revisions(tx, [r.id for r in rows])

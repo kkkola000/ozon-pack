@@ -161,6 +161,8 @@
 | `GET` | `/api/v2/assembly/board` | `board` |
 | `POST` | `/api/v2/assembly/refresh` | `refresh` |
 | `GET` | `/pack/orders-sheet` | `sheet` |
+| `GET` | `/pack/completed-today` | `completed_today`, список собранных за день по МСК |
+| `POST` | `/api/v2/assembly/completed/{session_id}/reset` | `reset_completed`, локальный сброс с аудитом и CSRF |
 | `GET` | `/pack/orders-sheet.pdf` | `sheet_pdf` |
 | `GET` | `/api/v2/assembly/current` | `active` |
 | `GET` | `/api/v2/assembly/commands/{command_id}` | `result` |

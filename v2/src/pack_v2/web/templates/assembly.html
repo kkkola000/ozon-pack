@@ -10,7 +10,17 @@
 <div class="assembly-scanner-heading"><span class="assembly-scanner-title">{{ icon('scan') }} <b>Сканирование</b></span><span class="assembly-scanner-status" data-home-scanner-status role="status"><i aria-hidden="true"></i><span>Сканер готов</span></span></div>
 <form data-scan-form><label class="sr-only" for="assembly-home-code">Штрихкод товара или стикер отправления</label><input id="assembly-home-code" data-scan-input type="text" placeholder="Сканируйте товар или стикер отправления…" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="4096"><span class="assembly-scanner-key" aria-hidden="true">Enter ↵</span><button class="btn primary" type="submit" aria-label="Найти отправление"><span class="scan-submit-label">Найти отправление</span>{{ icon('arrow') }}</button></form>
 <p class="notice" data-home-message hidden role="status"></p><button class="btn" type="button" data-network-retry hidden>Повторить запрос</button>
-<div class="assembly-summary"><div class="assembly-counters"><span class="assembly-counter"><b data-queue-count>{{ board.count }}</b><span>К сборке</span></span><span class="assembly-counter"><b data-assembled-count>{{ board.assembled }}</b><span>Собрано сегодня</span></span></div><div class="assembly-summary-actions"><div class="assembly-refresh"><button class="btn" type="button" data-orders-refresh aria-describedby="assembly-refresh-message">{{ icon('refresh') }} Обновить заказы</button><p id="assembly-refresh-message" class="assembly-refresh-message small muted" data-refresh-message hidden role="status"></p></div><a class="btn" href="/pack/orders-sheet{{ '?account_id=' ~ selected_account if selected_account else '' }}" aria-haspopup="dialog" aria-controls="orders-sheet-dialog" data-orders-sheet>{{ icon('file') }} Лист заказов</a></div></div>
+<div class="assembly-summary">
+  <div class="assembly-counters">
+    <span class="assembly-counter"><b data-queue-count>{{ board.count }}</b><span>К сборке</span></span>
+    {% if user.role in ('owner', 'admin') %}
+    <button class="assembly-counter" type="button" data-completed-open aria-haspopup="dialog" aria-controls="assembly-completed-dialog"><b data-assembled-count>{{ board.assembled }}</b><span>Собрано сегодня</span></button>
+    {% else %}
+    <span class="assembly-counter"><b data-assembled-count>{{ board.assembled }}</b><span>Собрано сегодня</span></span>
+    {% endif %}
+  </div>
+  <div class="assembly-summary-actions"><div class="assembly-refresh"><button class="btn" type="button" data-orders-refresh aria-describedby="assembly-refresh-message">{{ icon('refresh') }} Обновить заказы</button><p id="assembly-refresh-message" class="assembly-refresh-message small muted" data-refresh-message hidden role="status"></p></div><a class="btn" href="/pack/orders-sheet{{ '?account_id=' ~ selected_account if selected_account else '' }}" aria-haspopup="dialog" aria-controls="orders-sheet-dialog" data-orders-sheet>{{ icon('file') }} Лист заказов</a></div>
+</div>
 </section>
 <div class="assembly-queue-heading"><h2>К сборке</h2></div>
 <section class="panel assembly-queue"><div class="table-scroll"><table class="assembly-queue-table shipment-table"><thead><tr><th>Номер отправления</th><th>Фото / Товары</th><th>Кабинет / Склад</th><th>Статус площадки</th><th class="assembly-queue-action" scope="col" aria-label="Перейти к сборке"></th></tr></thead><tbody data-queue-rows>
@@ -32,4 +42,14 @@
   <header class="orders-sheet-dialog-heading"><div><span class="small muted">Документ А4</span><h2 id="orders-sheet-title">Лист заказов</h2></div><button class="btn icon-only" type="button" data-orders-sheet-close aria-label="Закрыть лист заказов">{{ icon('close') }}</button></header>
   <div class="orders-sheet-dialog-body" data-orders-sheet-content></div>
 </dialog>
+{% if user.role in ('owner', 'admin') %}
+<dialog class="orders-sheet-dialog" id="assembly-completed-dialog" data-completed-dialog aria-labelledby="assembly-completed-title">
+  <header class="orders-sheet-dialog-heading">
+    <h2 id="assembly-completed-title">Собрано сегодня</h2>
+    <button class="btn icon-only" type="button" data-completed-close aria-label="Закрыть список собранных заказов">{{ icon('close') }}</button>
+  </header>
+  <div class="assembly-completed-body" data-completed-content></div>
+  <footer class="orders-sheet-footer" data-completed-footer hidden><p class="notice" data-completed-message role="status"></p></footer>
+</dialog>
+{% endif %}
 {% endblock %}

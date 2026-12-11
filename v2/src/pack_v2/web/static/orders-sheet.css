@@ -16,6 +16,13 @@ body.orders-sheet-is-open { overflow:hidden; }
 .orders-sheet-footer .sheet-actions { display:flex; align-items:center; gap:8px; margin:0; }
 .assembly-queue-table .assembly-queue-action { width:64px; padding-left:8px; }
 .assembly-queue-open { border-radius:10px; }
+[data-completed-open].assembly-counter { border:0; border-left:1px solid var(--line); cursor:pointer; font-family:inherit; }
+[data-completed-open]:hover span { color:var(--text); text-decoration:underline; }
+.assembly-completed-body { flex:1; min-height:0; padding:24px 28px; overflow:auto; overscroll-behavior:contain; }
+.assembly-completed-summary { margin:0 0 18px; }
+[data-completed-footer] { justify-content:flex-start; }
+[data-completed-footer] .notice { margin:0; }
+[data-reset-completed] { white-space:nowrap; }
 @media print {
   .orders-sheet-preview { display:block; }
   .orders-sheet-content { padding:0; overflow:visible; }
@@ -27,6 +34,7 @@ body.orders-sheet-is-open { overflow:hidden; }
   .orders-sheet-dialog-heading { padding:17px 16px; }
   .orders-sheet-dialog-heading h2 { font-size:21px; }
   .orders-sheet-content { padding:16px; }
+  .assembly-completed-body { padding:16px; }
   .orders-sheet-footer { padding:16px; gap:12px; }
   .orders-sheet-footer [data-a4-status] { flex-basis:100%; }
   .orders-sheet-footer .sheet-actions { flex:1; }

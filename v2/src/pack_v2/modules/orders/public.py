@@ -201,6 +201,14 @@ class Orders:
         ).all()
         return queries.views(tx, rows, self.catalog)
 
+    def packing_completed_shipments(self, tx, shipment_ids):
+        from .models import Shipment
+
+        rows = tx.scalars(
+            select(Shipment).where(Shipment.id.in_(shipment_ids), Shipment.state != "split")
+        ).all()
+        return {row.id: row for row in queries.views(tx, rows, self.catalog)} if rows else {}
+
     @staticmethod
     def packing_queue_state(tx, account_ids):
         """IDs/revisions only: navigation must not load products, photos or scan codes."""

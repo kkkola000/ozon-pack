@@ -153,6 +153,16 @@ class Assembly:
 
         return queue_count(self, actor)
 
+    def completed_today(self, actor, account_id=None):
+        from .completed import list_today
+
+        return list_today(self, actor, account_id)
+
+    def remove_today_completion(self, actor, session_id, account_id=None):
+        from .completed import remove_today
+
+        remove_today(self, actor, session_id, account_id)
+
     def sheet(self, actor, account_id=None):
         from pack_v2.shared.document_basis import document_basis
 
@@ -1199,20 +1209,17 @@ class Assembly:
         )
 
     @staticmethod
-    def reset_local(tx, actor, shipment_id):
+    def reset_local(tx, actor, shipment_id, *, finished_window=None):
         if actor.role not in ("owner", "admin"):
             raise Forbidden("Сброс сборки доступен только администратору")
-        rows = list(
-            tx.scalars(
-                select(AssemblySession)
-                .where(
-                    AssemblySession.shipment_id == shipment_id,
-                    AssemblySession.status.in_(("verified", "ready")),
-                )
-                .with_for_update()
-            )
+        query = select(AssemblySession).where(
+            AssemblySession.shipment_id == shipment_id,
+            AssemblySession.status.in_(("verified", "ready")),
         )
-        for row in rows:
+        if finished_window:
+            start, end = finished_window
+            query = query.where(AssemblySession.finished_at >= start, AssemblySession.finished_at < end)
+        for row in tx.scalars(query.with_for_update()):
             row.status = "cancelled"
             row.revision += 1
             tx.add(

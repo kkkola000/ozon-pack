@@ -120,6 +120,20 @@ def build_router():
     def refresh(request: Request, payload: SyncRequest):
         return request.app.state.assembly.refresh(_actor(request, write=True).user, payload.account_id)
 
+    @router.get("/pack/completed-today")
+    def completed_today(request: Request, account_id: AccountFilter = None):
+        saved = _actor(request)
+        snapshot = request.app.state.assembly.completed_today(saved.user, account_id)
+        response = render(request, "_assembly_completed.html", saved=saved, msk=msk, **snapshot)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @router.post("/api/v2/assembly/completed/{session_id}/reset", status_code=204)
+    def reset_completed(request: Request, session_id: UUID, payload: SyncRequest):
+        saved = _actor(request, write=True)
+        request.app.state.assembly.remove_today_completion(saved.user, session_id, payload.account_id)
+        return Response(status_code=204)
+
     @router.get("/pack/orders-sheet")
     def sheet(request: Request, account_id: AccountFilter = None, preview: bool = False):
         from datetime import UTC, datetime
