@@ -1,1 +1,43 @@
-{% extends 'base.html' %}{% block content %}<h1>Журнал</h1><form class="catalog-filters" data-auto-filters><select name="account_id" aria-label="Кабинет"><option value="">Все кабинеты</option>{% for account in accounts %}<option value="{{ account.id }}" {{ 'selected' if selected_account == account.id }}>{{ account.title }}</option>{% endfor %}</select><select name="kind" aria-label="Событие"><option value="">Все события</option>{% for event in result.kinds %}<option value="{{ event }}" {{ 'selected' if kind == event }}>{{ labels.get(event,event) }}</option>{% endfor %}</select><input name="q" value="{{ q }}" maxlength="256" placeholder="Сообщение или идентификатор"><button class="btn" type="submit">Найти</button></form><section class="panel"><div class="table-scroll"><table><thead><tr><th>Время МСК</th><th>Сотрудник</th><th>Событие</th><th>Сообщение</th></tr></thead><tbody>{% for row in result['items'] %}<tr><td>{{ msk(row.at) }}</td><td>{{ row.actor }}</td><td title="{{ row.kind }}">{{ labels.get(row.kind,row.kind) }}</td><td>{% if row.posting_number %}<b class="shipment-number">{{ row.posting_number }}</b><br>{% endif %}{{ row.message or '—' }}{% if row.shipment_id and user.can('orders') %}<div><a href="/orders/{{ row.shipment_id }}">Открыть отправление</a></div>{% endif %}</td></tr>{% else %}<tr><td colspan="4" class="muted">Событий не найдено.</td></tr>{% endfor %}</tbody></table></div><div class="pagination"><span>{{ result.total }} событий · страница {{ result.page }} из {{ result.pages }}</span>{% if result.page > 1 %}<a class="btn small" href="{{ page_url(result.page-1) }}">Назад</a>{% endif %}{% if result.page < result.pages %}<a class="btn small" href="{{ page_url(result.page+1) }}">Ещё</a>{% endif %}</div></section>{% endblock %}
+{% extends 'base.html' %}{% block content %}
+<h1>Журнал</h1>
+<form class="catalog-filters" data-auto-filters>
+  <select name="account_id" aria-label="Кабинет">
+    <option value="">Все кабинеты</option>
+    {% for account in accounts %}<option value="{{ account.id }}" {{ 'selected' if selected_account == account.id }}>{{ account.title }}</option>{% endfor %}
+  </select>
+  <select name="kind" aria-label="Событие">
+    <option value="">Все события</option>
+    {% for event in result.kinds %}<option value="{{ event }}" {{ 'selected' if kind == event }}>{{ labels.get(event,event) }}</option>{% endfor %}
+  </select>
+  <input name="q" value="{{ q }}" maxlength="256" placeholder="Сообщение или идентификатор">
+  <button class="btn" type="submit">Найти</button>
+</form>
+<section class="panel">
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Время МСК</th><th>Сотрудник</th><th>Событие</th><th>Сообщение</th></tr></thead>
+      <tbody>
+        {% for row in result['items'] %}
+        <tr>
+          <td>{{ msk(row.at) }}</td>
+          <td>{{ row.actor }}</td>
+          <td title="{{ row.kind }}">{{ labels.get(row.kind,row.kind) }}</td>
+          <td>
+            {% if row.posting_number %}<b class="shipment-number">{{ row.posting_number }}</b><br>{% endif %}
+            <span class="journal-message {{ 'journal-success' if row.ok else 'journal-failure' }}"><span class="sr-only">{{ 'Успешное действие' if row.ok else 'Неуспешное действие' }}. </span>{{ row.message or labels.get(row.kind,row.kind) }}</span>
+            {% if row.shipment_id and user.can('orders') %}<div><a href="/orders/{{ row.shipment_id }}">Открыть отправление</a></div>{% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="muted">Событий не найдено.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="pagination">
+    <span>{{ result.total }} событий · страница {{ result.page }} из {{ result.pages }}</span>
+    {% if result.page > 1 %}<a class="btn small" href="{{ page_url(result.page-1) }}">Назад</a>{% endif %}
+    {% if result.page < result.pages %}<a class="btn small" href="{{ page_url(result.page+1) }}">Ещё</a>{% endif %}
+  </div>
+</section>
+{% endblock %}

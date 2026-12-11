@@ -426,6 +426,20 @@ class Operations:
                     if (row.started_at or row.preparation.get("write_started")) and not definite
                     else "failed"
                 )
+                if row.status != "checking":
+                    tx.add(
+                        AuditEvent(
+                            kind="order_operation_failed",
+                            actor_id=row.actor_id,
+                            subject_id=row.id,
+                            details={
+                                "ok": False,
+                                "shipment_id": str(row.shipment_id),
+                                "action": row.action,
+                                "message": message,
+                            },
+                        )
+                    )
         except LeaseLost:
             return
 

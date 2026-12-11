@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import Date, func, or_, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 
+from pack_v2.infrastructure.error_events import record_error
 from pack_v2.infrastructure.jobs import LeaseLost, Queue, enqueue
 from pack_v2.infrastructure.models import AuditEvent, Job
 from pack_v2.integrations.public import AccountSync, ReadError
@@ -575,6 +576,19 @@ class Returns:
             return {"ok": True, "record": self._record(row, accounts)}
 
     def scan_return(self, actor, code, account_id=None):
+        actor.require("returns")
+        try:
+            return self._scan_return(actor, code, account_id)
+        except DomainError as error:
+            record_error(
+                self.db,
+                "return_sticker_scan",
+                {"ok": False, "message": str(error), "account_id": str(account_id) if account_id else None},
+                actor_id=actor.id,
+            )
+            raise
+
+    def _scan_return(self, actor, code, account_id):
         code = code.rstrip("\r\n")
         if not code or len(code) > 4096 or "\x00" in code:
             raise DomainError("Проверьте сканируемый стикер возврата")
@@ -610,7 +624,31 @@ class Returns:
                 raise Conflict(
                     "Возврат не найден либо найдено несколько возвратов. Выберите кабинет и выполните поиск"
                 )
-            return self._record(rows[0], accounts)
+            row = rows[0]
+            record = self._record(row, accounts)
+            act = tx.get(ReturnAct, row.act_id) if row.act_id else None
+            ok = bool(act and not act.confirmed_at and not act.voided_at)
+            if not act:
+                message = "Для возврата ещё не составлен акт"
+            elif not ok:
+                message = "Приёмка недоступна. Акт закрыт"
+            else:
+                message = "Возврат найден для приёмки"
+            tx.add(
+                AuditEvent(
+                    kind="return_sticker_scan",
+                    actor_id=actor.id,
+                    subject_id=row.id,
+                    details={
+                        "ok": ok,
+                        "account_id": str(row.account_id),
+                        "posting_number": record["posting_number"],
+                        "shipment_id": str(row.shipment_id) if row.shipment_id else None,
+                        "message": message,
+                    },
+                )
+            )
+            return record
 
     def receipt(self, actor, act_id, return_id):
         act = self.detail(actor, act_id)
@@ -918,8 +956,27 @@ class Returns:
         tx.flush()
         return act.id, {"ok": True, "act_id": str(act.id)}
 
-    def _execute(self, actor, command_id, action, payload, callback):
+    def _execute(self, actor, command_id, action, payload, callback, *, audit_context=None):
         actor.require("returns")
+        try:
+            return self._execute_command(actor, command_id, action, payload, callback)
+        except DomainError as error:
+            record_error(
+                self.db,
+                f"return_act_{action}_failed",
+                {
+                    "account_id": payload.get("account_id"),
+                    **(audit_context or {}),
+                    "ok": False,
+                    "message": str(error),
+                },
+                actor_id=actor.id,
+                subject_id=UUID(payload["act_id"]) if "act_id" in payload else None,
+                command_id=command_id,
+            )
+            raise
+
+    def _execute_command(self, actor, command_id, action, payload, callback):
         fingerprint = hashlib.sha256(json.dumps([action, payload], sort_keys=True).encode()).hexdigest()
         with self.db.transaction() as tx:
             # Serialize the same operator's idempotency keys without storing scanned codes in plaintext.
@@ -977,10 +1034,13 @@ class Returns:
         if action in ("reopen", "void") and actor.role != "owner":
             raise Conflict("Изменять историю актов может только владелец")
 
+        audit_context = {}
+
         def apply(tx):
             act = tx.get(ReturnAct, act_id, with_for_update=True)
             if not act:
                 raise NotFound("Акт не найден")
+            audit_context["account_id"] = str(act.account_id)
             if act.voided_at:
                 raise Conflict("Акт аннулирован. История приёмки и отвязки сохранена")
             if act.confirmed_at and action not in ("reopen", "void"):
@@ -995,7 +1055,10 @@ class Returns:
             scoped = lines if return_id is None else [line for line in lines if line.return_id == return_id]
             if return_id is not None and not scoped:
                 raise NotFound("Возврат не найден в акте")
+            if return_id is not None:
+                audit_context["posting_number"] = scoped[0].posting_number
             message = "Отметка сохранена"
+            line = None
             if action == "reopen":
                 act.confirmed_at, act.confirmed_by = None, None
                 message = "Акт открыт для исправления. История отвязки Честного знака сохранена"
@@ -1056,12 +1119,18 @@ class Returns:
                         message = "Товар не принят"
                 line.marked_at, line.marked_by = datetime.now(UTC), actor.id
             act.revision += 1
+            journal_message = (
+                "Сохранена отметка «Не принят»" if action == "mark" and decision == "rejected" else message
+            )
+            details = {"ok": True, **audit_context, "message": journal_message}
+            if line:
+                details["posting_number"] = line.posting_number
             tx.add(
                 AuditEvent(
                     kind="return_act_" + action,
                     actor_id=actor.id,
                     subject_id=act.id,
-                    details={"account_id": str(act.account_id), "message": message},
+                    details=details,
                 )
             )
             return act.id, {"ok": True, "act_id": str(act.id), "message": message}
@@ -1080,6 +1149,7 @@ class Returns:
                 **({"return_id": str(return_id)} if return_id is not None else {}),
             },
             apply,
+            audit_context=audit_context,
         )
         return dict(result, act=self.detail(actor, act_id))
 

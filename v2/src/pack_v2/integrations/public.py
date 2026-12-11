@@ -511,7 +511,21 @@ class Connections:
             else:
                 status = "unavailable"
             check.status, check.finished_at, check.results = status, now, results
-            store.audit(tx, actor.id, account_id, "account_access_checked")
+            store.audit(
+                tx,
+                actor.id,
+                account_id,
+                "account_access_checked",
+                details={
+                    "ok": status == "passed",
+                    "message": {
+                        "passed": "Доступ к кабинету подтверждён",
+                        "partial": "Подтверждена только часть прав доступа к кабинету",
+                        "failed": "Площадка отклонила проверку доступа к кабинету",
+                        "unavailable": "Проверка доступа к кабинету недоступна",
+                    }[status],
+                },
+            )
         return results
 
     @staticmethod

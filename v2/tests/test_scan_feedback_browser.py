@@ -65,6 +65,18 @@ def test_assembly_scan_sounds_wait_for_the_first_check_and_follow_product_result
     expect(browser.locator("[data-assembly-count]")).to_have_text("1 из 3")
     sounds(browser, 308, 241, 308, 241)
 
+    browser.get_by_role("button", name="Отменить сборку").click()
+    expect(product).not_to_be_visible()
+    browser.goto("http://testserver/logs")
+    expect(browser.locator(".journal-success").filter(has_text="Сборка отменена")).to_have_css(
+        "color", "rgb(36, 112, 71)"
+    )
+    expect(
+        browser.locator(".journal-failure").filter(has_text="Не найдено доступное отправление")
+    ).to_have_css("color", "rgb(189, 60, 60)")
+    expect(browser.get_by_role("cell", name="Товар отсканирован", exact=True)).to_be_visible()
+    assert "SYNTHETIC-WRONG-PRODUCT" not in browser.locator("main").inner_text()
+
 
 def test_return_sticker_receipt_and_act_scans_play_success_and_error(operations, owner, audio_page):
     service = operations[0]
@@ -94,6 +106,14 @@ def test_return_sticker_receipt_and_act_scans_play_success_and_error(operations,
     sounds(browser, 308)
     scan(scanner, MUFT)
     sounds(browser, 308, 241)
+
+    browser.goto("http://testserver/logs")
+    expect(browser.locator(".journal-success").filter(has_text="Возврат найден для приёмки")).to_be_visible()
+    expect(
+        browser.locator(".journal-failure").filter(has_text="Товар не соответствует возврату.")
+    ).to_be_visible()
+    expect(browser.locator(".journal-success").filter(has_text="Товар принят")).to_have_count(2)
+    expect(browser.locator(".journal-failure").filter(has_text="Товар не найден в акте")).to_be_visible()
 
 
 def test_packer_can_mute_success_without_muting_errors(operations, owner, client, identity, audio_page):

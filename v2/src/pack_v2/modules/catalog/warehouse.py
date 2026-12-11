@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
+from pack_v2.infrastructure.error_events import record_error
 from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.modules.identity.public import Identity
 from pack_v2.shared.errors import Conflict, DomainError, NotFound
@@ -91,8 +92,22 @@ class Warehouse:
                 )
                 tx.flush()
                 return outcome
-        except IntegrityError as error:
-            raise Conflict("Данные товара изменились или код уже используется. Обновите страницу") from error
+        except (DomainError, IntegrityError) as error:
+            message = (
+                str(error)
+                if isinstance(error, DomainError)
+                else "Данные товара изменились или код уже используется. Обновите страницу"
+            )
+            record_error(
+                self.db,
+                "catalog_" + action,
+                {"ok": False, "message": message},
+                actor_id=actor.id,
+                command_id=command_id,
+            )
+            if isinstance(error, DomainError):
+                raise
+            raise Conflict(message) from error
 
     @staticmethod
     def _product(tx, product_id, revision=None):

@@ -20,6 +20,24 @@ from .models import ReportSettings, ShipmentCompletion
 
 MSK = ZoneInfo("Europe/Moscow")
 
+_FAILED_EVENTS = {
+    "assembly_error",
+    "instance_submission_rejected",
+    "yandex_instance_data_not_written",
+    "returns_missing",
+    "sticker_archive_expired",
+}
+
+
+def _journal_success(event):
+    if isinstance(result := event.details.get("ok"), bool):
+        return result
+    if event.kind == "print_delivery_result":
+        return event.details.get("state") in ("browser", "submitted")
+    return event.kind not in _FAILED_EVENTS and not event.kind.endswith(
+        ("_error", "_failed", "_failure_observed", "_retrying", "_stale")
+    )
+
 
 def day_of(moment, cutoff):
     local = moment.astimezone(MSK)
@@ -292,10 +310,12 @@ class Reports:
                     "id": str(r.id),
                     "at": r.created_at,
                     "kind": r.kind,
+                    "ok": _journal_success(r),
                     "actor": names.get(r.actor_id, "Система"),
                     "message": r.details.get("message") or r.details.get("reason") or "",
                     "account_id": r.details.get("account_id"),
                     "shipment_id": r.details.get("shipment_id"),
+                    "posting_number": r.details.get("posting_number"),
                     "subject_id": str(r.subject_id) if r.subject_id else None,
                 }
                 for r in rows
@@ -309,12 +329,11 @@ class Reports:
                     pass
             labels = self.orders.report_labels(tx, ids)
             for row in result:
-                try:
-                    row["posting_number"] = (
-                        labels.get(UUID(row["shipment_id"])) if row["shipment_id"] else None
-                    )
-                except ValueError:
-                    row["posting_number"] = None
+                if not row["posting_number"] and row["shipment_id"]:
+                    try:
+                        row["posting_number"] = labels.get(UUID(row["shipment_id"]))
+                    except ValueError:
+                        pass
             kinds = list(
                 tx.scalars(
                     select(AuditEvent.kind).where(business_events).distinct().order_by(AuditEvent.kind)

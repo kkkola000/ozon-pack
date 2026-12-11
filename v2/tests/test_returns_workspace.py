@@ -299,6 +299,13 @@ def test_rejection_in_receipt_requires_barcode_mismatch_and_comment(operations, 
     line = service.detail(owner, act_id)["lines"][0]
     assert line["decision"] == "rejected" and line["scanned"] == 0
     assert line["note"] == "В упаковке другой товар"
+    browser.goto("http://testserver/logs")
+    expect(
+        browser.locator(".journal-success").filter(has_text="Сохранена отметка «Не принят»")
+    ).to_be_visible()
+    expect(
+        browser.locator(".journal-failure").filter(has_text="Товар не соответствует возврату.")
+    ).to_be_visible()
 
 
 def test_daily_act_lost_ack_recovers_the_original_command(operations, owner, client, db, page):

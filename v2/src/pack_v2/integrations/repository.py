@@ -67,5 +67,12 @@ def invalidate_running(tx: Session, account_id: UUID) -> None:
     )
 
 
-def audit(tx: Session, actor_id: UUID, subject_id: UUID, kind: str) -> None:
-    tx.add(AuditEvent(actor_id=actor_id, subject_id=subject_id, kind=kind))
+def audit(tx: Session, actor_id: UUID, subject_id: UUID, kind: str, *, details=None) -> None:
+    tx.add(
+        AuditEvent(
+            actor_id=actor_id,
+            subject_id=subject_id,
+            kind=kind,
+            details={"account_id": str(subject_id), **(details or {})},
+        )
+    )

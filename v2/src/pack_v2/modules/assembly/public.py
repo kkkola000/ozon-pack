@@ -10,12 +10,16 @@ from cryptography.fernet import InvalidToken
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
+from pack_v2.infrastructure.error_events import record_error
 from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.integrations.contracts import market_title
 from pack_v2.shared.errors import Conflict, DomainError, Forbidden, NotFound
 
 from . import composition
 from .models import ACTIVE, AssemblyCommand, AssemblyLine, AssemblySession, AssemblyUnit
+
+_RECORDED_COMMANDS = {"activate", "prepare", "complete", "retry", "retry_label", "check_data"}
+_COUNTED_PRODUCT = {"accepted", "component_scanned"}
 
 
 def _result(ok=True, message="", code="ok", **extra):
@@ -550,31 +554,50 @@ class Assembly:
                     outcome=outcome,
                 )
                 tx.add(saved)
-                if outcome.get("ok") is False:
-                    tx.add(
-                        AuditEvent(
-                            kind="assembly_error",
-                            actor_id=actor.id,
-                            subject_id=row.id if row else None,
-                            details={
-                                "message": outcome.get("message") or "Ошибка сборки",
-                                "code": outcome.get("code"),
-                                **(
-                                    {"account_id": str(row.account_id), "shipment_id": str(row.shipment_id)}
-                                    if row
-                                    else {}
-                                ),
-                            },
-                        )
-                    )
+                self._audit_command(tx, actor.id, row, action, payload, outcome)
                 tx.flush()
                 return self._reply(tx, actor, saved)
+        except DomainError as error:
+            record_error(
+                self.db,
+                "assembly_error",
+                {"ok": False, "action": action, "message": str(error)},
+                actor_id=actor.id,
+                subject_id=payload.get("session_id"),
+                command_id=command_id,
+            )
+            raise
         except IntegrityError:
             with self.db.transaction() as tx:
                 previous = tx.get(AssemblyCommand, (actor.id, command_id))
                 if previous and previous.fingerprint == fingerprint:
                     return self._reply(tx, actor, previous)
             raise Conflict("Сборка уже изменена другим запросом. Обновите окно") from None
+
+    @staticmethod
+    def _audit_command(tx, actor_id, row, action, payload, outcome):
+        ok, code = outcome["ok"], outcome["code"]
+        if not ok:
+            kind = "assembly_error"
+        elif action == "open" and payload["code"] is not None:
+            kind = "assembly_scan_opened"
+        elif code in _COUNTED_PRODUCT:
+            return  # The product count already recorded this command.
+        elif action == "scan" or action == "activate" and code in ("mark_saved", "mark_duplicate"):
+            kind = "assembly_scan"
+        elif action in _RECORDED_COMMANDS:
+            kind = "assembly_" + action
+        else:
+            return
+        details = {"ok": ok, "action": action, "message": outcome["message"], "code": code}
+        if kind == "assembly_scan_opened" and code == "opening":
+            details["message"] = "Отправление найдено по скану. Запрошена проверка"
+        account_id = row.account_id if row else payload.get("account_id")
+        if account_id:
+            details["account_id"] = str(account_id)
+        if row:
+            details.update(shipment_id=str(row.shipment_id), posting_number=row.posting_number)
+        tx.add(AuditEvent(kind=kind, actor_id=actor_id, subject_id=row.id if row else None, details=details))
 
     def open(self, actor, command_id, *, shipment_id=None, code=None, account_id=None):
         if (shipment_id is None) == (code is None):
@@ -771,14 +794,15 @@ class Assembly:
                     revision=0,
                 )
                 tx.add(row)
-            tx.add(
-                AuditEvent(
-                    actor_id=actor.id,
-                    kind="assembly_opened",
-                    subject_id=row.id,
-                    details={"shipment_id": str(target)},
+            if code is None:
+                tx.add(
+                    AuditEvent(
+                        actor_id=actor.id,
+                        kind="assembly_opened",
+                        subject_id=row.id,
+                        details={"shipment_id": str(target)},
+                    )
                 )
-            )
             tx.flush()
             return row, _result(True, "Проверяем отправление на площадке", "opening")
 
@@ -1058,7 +1082,11 @@ class Assembly:
                 kind="assembly_unit_scanned",
                 subject_id=row.id,
                 details={
+                    "ok": True,
+                    "message": message,
+                    "account_id": str(row.account_id),
                     "shipment_id": str(row.shipment_id),
+                    "posting_number": row.posting_number,
                     "unit_id": str(unit.unit_id),
                     "source_revision": row.source_revision,
                 },
@@ -1346,7 +1374,11 @@ class Assembly:
                         actor_id=actor.id,
                         kind="assembly_cancelled",
                         subject_id=row.id,
-                        details={"shipment_id": str(row.shipment_id)},
+                        details={
+                            "ok": True,
+                            "shipment_id": str(row.shipment_id),
+                            "message": "Сборка отменена",
+                        },
                     )
                 )
             return row, _result(True, "Проверка отменена", "cancelled")
