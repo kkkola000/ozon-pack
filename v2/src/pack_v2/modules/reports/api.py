@@ -37,6 +37,7 @@ LABELS = {
     "login_failed": "Неудачный вход",
     "logout": "Выход из панели",
     "report_cutoff_set": "Изменено закрытие дня",
+    "economics_report_saved": "Сохранён отчёт экономики",
     "orders_sync_requested": "Запрошены заказы",
     "orders_sync_succeeded": "Заказы загружены",
     "returns_sync_requested": "Запрошены возвраты",

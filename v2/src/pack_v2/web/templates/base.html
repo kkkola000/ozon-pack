@@ -10,6 +10,7 @@
   {% if active_tab=='orders' %}<link rel="stylesheet" href="/static-v2/orders.css?v={{ version }}">{% endif %}
   {% if active_tab=='returns' %}<link rel="stylesheet" href="/static-v2/returns.css?v={{ version }}">{% endif %}
   {% if active_tab=='products' %}<link rel="stylesheet" href="/static-v2/products.css?v={{ version }}">{% endif %}
+  {% if active_tab=='economics' %}<link rel="stylesheet" href="/static-v2/economics.css?v={{ version }}"><script src="/static-v2/economics.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab=='pack' %}<link rel="stylesheet" href="/static-v2/orders-sheet.css?v={{ version }}"><link rel="stylesheet" href="/static-v2/picking-sheet.css?v={{ version }}">{% endif %}
   <script src="/static-v2/app.js?v={{ version }}" defer></script>
   {% if user %}<script src="/static-v2/navigation.js?v={{ version }}" defer></script>{% endif %}
@@ -39,7 +40,7 @@
   <nav aria-label="Основные разделы">
     {% for section,label,href in nav %}<a href="{{ href }}" aria-label="{{ label }}" class="{{ 'active' if active_tab == section }}" {% if active_tab == section %}aria-current="page"{% endif %}><span>{{ label }}</span>{% if section in ('pack','orders','returns') %}<span class="nav-count" data-nav-count="{{ section }}" role="status" aria-live="polite" aria-atomic="true" hidden></span>{% endif %}</a>{% endfor %}
     {% if reports_nav %}<details class="dropdown reports-menu">
-      <summary class="{{ 'active' if active_tab in ('reports','logs','stickers') }}">Отчёты {{ icon('chevron') }}</summary>
+      <summary class="{{ 'active' if active_tab in ('reports','logs','stickers','economics') }}">Отчёты {{ icon('chevron') }}</summary>
       <div class="menu-list">{% for section,label,href in reports_nav %}<a href="{{ href }}" {% if request.url.path == href %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</div>
     </details>{% endif %}
   </nav>

@@ -51,7 +51,11 @@ class Identity:
                 continue
             if row["role"] not in ROLES or not legacy.valid_hash(row["password_hash"]):
                 raise DomainError("Не поддерживается роль или хеш пароля сотрудника старой панели")
-            defaults = {"pack", "orders", "returns"} if row["role"] == "packer" else SECTIONS
+            defaults = (
+                {"pack", "orders", "returns"}
+                if row["role"] == "packer"
+                else SECTIONS - {"economics", "economics_edit"}
+            )
             sections = frozenset(defaults if row.get("sections") is None else row["sections"])
             sections = sections & SECTIONS
             imported = store.add_user(

@@ -5,7 +5,9 @@ from uuid import UUID
 
 from pack_v2.shared.errors import DomainError, Forbidden
 
-SECTIONS = frozenset({"pack", "orders", "returns", "products", "reports", "logs", "stickers"})
+SECTIONS = frozenset(
+    {"pack", "orders", "returns", "products", "reports", "logs", "stickers", "economics", "economics_edit"}
+)
 ROLES = {"owner": "Владелец", "admin": "Администратор", "packer": "Сборщик"}
 
 
@@ -29,6 +31,8 @@ class Principal:
         if section == "settings":
             return self.role == "admin"
         if section == "printing":
+            return True
+        if section == "economics" and "economics_edit" in self.sections:
             return True
         return section in self.sections
 

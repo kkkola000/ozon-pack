@@ -5,6 +5,7 @@ def load_models() -> None:
     from pack_v2.modules.assembly import models as assembly_models  # noqa: F401
     from pack_v2.modules.catalog import models as catalog_models  # noqa: F401
     from pack_v2.modules.documents import models as document_models  # noqa: F401
+    from pack_v2.modules.economics import models as economics_models  # noqa: F401
     from pack_v2.modules.identity import models as identity_models  # noqa: F401
     from pack_v2.modules.instance_data import models as instance_models  # noqa: F401
     from pack_v2.modules.legacy_import import models as legacy_models  # noqa: F401

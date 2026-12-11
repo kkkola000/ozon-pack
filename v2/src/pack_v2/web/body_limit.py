@@ -8,8 +8,10 @@ class AuthBodyLimit:
         self.app, self.limit = app, limit
 
     async def __call__(self, scope, receive, send):
-        protected = scope.get("path") in {"/login", "/logout", "/api/v2/users"}
-        protected |= scope.get("path", "").startswith(
+        path = scope.get("path", "")
+        economics = path.startswith("/api/v2/economics/")
+        protected = path in {"/login", "/logout", "/api/v2/users"} or economics
+        protected |= path.startswith(
             (
                 "/api/v2/stickers",
                 "/api/v2/printing",
@@ -25,19 +27,20 @@ class AuthBodyLimit:
                 "/api/v2/mobile",
             )
         )
-        if scope["type"] != "http" or scope.get("method") not in {"POST", "PATCH"} or not protected:
+        methods = {"POST", "PATCH", "PUT"} if economics else {"POST", "PATCH"}
+        if scope["type"] != "http" or scope.get("method") not in methods or not protected:
             return await self.app(scope, receive, send)
         # A valid 1000-unit layout contains about 40 KiB of UUIDs; other commands stay at 16 KiB.
-        layout = scope.get("path", "").startswith("/api/v2/assembly/") and scope.get("path", "").endswith(
-            "/layout"
-        )
+        layout = path.startswith("/api/v2/assembly/") and path.endswith("/layout")
         limit = 65_536 if layout else self.limit
-        if scope.get("path") in {
+        if path in {
             "/api/v2/catalog/matching-table/preview",
             "/api/v2/catalog/matching-table/apply",
         }:
             # The workbook has its own compressed/expanded bounds; other catalogue commands stay small.
             limit = 4 * 1024 * 1024 + 65_536
+        if economics:
+            limit = 5 * 1024 * 1024 + 65_536
         chunks, size = [], 0
         while True:
             message = await receive()

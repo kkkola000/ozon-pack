@@ -22,7 +22,8 @@ class UserSection(Base):
     __tablename__ = "user_sections"
     __table_args__ = (
         CheckConstraint(
-            "section IN ('pack','orders','returns','products','reports','logs','stickers')", name="section"
+            "section IN ('pack','orders','returns','products','reports','logs','stickers','economics','economics_edit')",
+            name="section",
         ),
     )
     user_id: Mapped[UUID] = mapped_column(

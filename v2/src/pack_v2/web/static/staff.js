@@ -16,7 +16,12 @@
   function sectionsPolicy() {
     const owner = form.elements.role.value === 'owner';
     form.querySelectorAll('[name=sections]').forEach(input => { input.disabled = owner; if (owner) input.checked = true; });
+    if (economicsEdit.checked) economicsView.checked = true;
   }
+  const economicsView = form.querySelector('[name=sections][value=economics]');
+  const economicsEdit = form.querySelector('[name=sections][value=economics_edit]');
+  economicsView.addEventListener('change', () => { if (!economicsView.checked) economicsEdit.checked = false; });
+  economicsEdit.addEventListener('change', () => { if (economicsEdit.checked) economicsView.checked = true; });
   form.elements.role.addEventListener('change',sectionsPolicy);
   document.querySelector('[data-staff-add]').addEventListener('click', () => open(null));
   document.querySelectorAll('[data-staff-edit]').forEach(button => button.addEventListener('click', () => open(JSON.parse(button.dataset.staffEdit))));

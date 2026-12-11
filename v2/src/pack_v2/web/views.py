@@ -14,6 +14,7 @@ NAV = (
 REPORTS = (
     ("reports", "Акты возвратов", "/reports/returns"),
     ("reports", "Отгруженные товары", "/reports/shipped"),
+    ("economics", "Экономика", "/reports/economics"),
     ("logs", "Журнал", "/logs"),
     ("stickers", "Стикеры", "/reports/stickers"),
 )
@@ -98,6 +99,8 @@ def settings_page(
             "returns": "Возвраты",
             "products": "Товары",
             "reports": "Отчёты",
+            "economics": "Просмотр экономики",
+            "economics_edit": "Редактирование экономики",
             "logs": "Журнал",
             "stickers": "Стикеры",
         },

@@ -47,6 +47,8 @@ from pack_v2.modules.documents.api import build_router as documents_router
 from pack_v2.modules.documents.archive import StickerArchive
 from pack_v2.modules.documents.archive_api import build_router as archive_router
 from pack_v2.modules.documents.public import Documents
+from pack_v2.modules.economics.api import build_router as economics_router
+from pack_v2.modules.economics.public import Economics
 from pack_v2.modules.identity.api import build_router as staff_router
 from pack_v2.modules.identity.public import Identity
 from pack_v2.modules.instance_data.public import InstanceData
@@ -75,7 +77,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0031_yandex_market_sku"
+SCHEMA_REVISION = "0032_economics_reports"
 
 
 def create_app(
@@ -205,6 +207,7 @@ def create_app(
     app.state.reports = Reports(
         db, app.state.connections, app.state.assembly, app.state.orders, app.state.identity
     )
+    app.state.economics = Economics(db)
     app.state.readiness.on_complete = app.state.reports.capture
     app.state.assembly.on_complete = app.state.reports.capture
     app.state.returns = Returns(
@@ -355,6 +358,7 @@ def create_app(
     app.include_router(staff_router())
     app.include_router(returns_router())
     app.include_router(reports_router())
+    app.include_router(economics_router())
     app.include_router(connections_router())
     app.include_router(catalog_router())
     app.include_router(orders_router())
