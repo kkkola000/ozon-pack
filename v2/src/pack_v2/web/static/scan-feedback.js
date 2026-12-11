@@ -1,4 +1,35 @@
 (() => {
+  const preferenceKey = 'pack-v2:scan-success:' + document.body.dataset.downloadUser;
+
+  function successEnabled() {
+    try {
+      return localStorage.getItem(preferenceKey) !== 'off';
+    } catch (_) {
+      return true;
+    }
+  }
+
+  const toggle = document.querySelector('[data-scan-success-enabled]');
+  if (toggle) {
+    const notice = document.querySelector('[data-scan-success-notice]');
+    const refresh = () => { toggle.checked = successEnabled(); };
+    refresh();
+    window.addEventListener('pageshow', refresh);
+    window.addEventListener('storage', event => {
+      if (event.key === preferenceKey || event.key === null) refresh();
+    });
+    toggle.addEventListener('change', () => {
+      try {
+        localStorage.setItem(preferenceKey, toggle.checked ? 'on' : 'off');
+        notice.hidden = true;
+      } catch (_) {
+        refresh();
+        notice.hidden = false;
+      }
+    });
+    return;
+  }
+
   const AudioContext = window.AudioContext || window.webkitAudioContext;
   if (!AudioContext) return;
 
@@ -32,17 +63,19 @@
       if (context.state !== 'running' && !resuming) {
         resuming = context.resume().catch(() => {}).finally(() => { resuming = null; });
       }
-      load('scan-success.wav');
+      if (successEnabled()) load('scan-success.wav');
       load('scan-error.wav');
     } catch (_) { /* Scanner controls also work when the browser blocks audio. */ }
   }
 
   async function play(accepted) {
+    if (accepted && !successEnabled()) return;
     const request = ++sequence;
     if (!context || document.hidden) return;
     try {
       const buffer = await load(accepted ? 'scan-success.wav' : 'scan-error.wav');
       if (!buffer || request !== sequence || context.state !== 'running' || document.hidden) return;
+      if (accepted && !successEnabled()) return;
       const source = context.createBufferSource();
       source.buffer = buffer;
       source.connect(context.destination);

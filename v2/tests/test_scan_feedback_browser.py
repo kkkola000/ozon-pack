@@ -4,6 +4,7 @@ from datetime import date
 from uuid import uuid4
 
 import pytest
+from conftest import PASSWORD, login
 from playwright.sync_api import expect
 from test_instance_data import MUFT, job
 from test_instance_data import pipeline as pipeline
@@ -93,3 +94,56 @@ def test_return_sticker_receipt_and_act_scans_play_success_and_error(operations,
     sounds(browser, 308)
     scan(scanner, MUFT)
     sounds(browser, 308, 241)
+
+
+def test_packer_can_mute_success_without_muting_errors(operations, owner, client, identity, audio_page):
+    two_records(operations, owner)
+    operations[0].create_daily(owner, uuid4(), date(2026, 11, 28))
+    identity.create_user(owner, "scan-packer", PASSWORD, "packer", frozenset({"pack", "returns"}))
+    client.cookies.clear()
+    login(client, "scan-packer")
+
+    browser = audio_page
+    settings = "http://testserver/settings/printing"
+    returns = "http://testserver/returns?tab=acceptance"
+    browser.goto(settings)
+    toggle = browser.get_by_role("checkbox", name="Звук при успешном скане")
+    expect(toggle).to_be_checked()
+    toggle.uncheck()
+    browser.reload()
+    expect(toggle).not_to_be_checked()
+
+    success_requests = []
+
+    def record_success_request(request):
+        if "scan-success.wav?" in request.url:
+            success_requests.append(request.url)
+
+    browser.on("request", record_success_request)
+    browser.goto(returns)
+    scan(browser.locator("#return-sticker"), "RETURN-100")
+    dialog = browser.locator("[data-return-dialog]")
+    expect(dialog).to_be_visible()
+    product = dialog.locator("#return-receipt-scan")
+    scan(product, "SYNTHETIC-WRONG-PRODUCT")
+    expect(dialog.locator("[data-return-message]")).to_have_text("Товар не соответствует возврату.")
+    sounds(browser, 308)
+    scan(product, MUFT)
+    expect(dialog.locator("[data-return-message]")).to_have_text("Возврат принят")
+    assert browser.evaluate("window.scanSounds") == [308]
+    assert not success_requests
+
+    client.cookies.clear()
+    login(client)
+    browser.goto(settings)
+    expect(toggle).to_be_checked()
+    client.cookies.clear()
+    login(client, "scan-packer")
+    browser.goto(settings)
+    expect(toggle).not_to_be_checked()
+    toggle.check()
+
+    browser.goto(returns)
+    scan(browser.locator("#return-sticker"), "RETURN-101")
+    expect(dialog).to_be_visible()
+    sounds(browser, 241)

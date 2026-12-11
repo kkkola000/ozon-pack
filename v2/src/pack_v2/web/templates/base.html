@@ -18,7 +18,7 @@
   <script src="/static-v2/filters.js?v={{ version }}" defer></script>
   {% if selected|default('') == 'updates' %}<script src="/static-v2/updates.js?v={{ version }}" defer></script>{% endif %}
   {% if user and (active_tab=='pack' or selected|default('') == 'printing') %}<script src="/static-v2/downloads.js?v={{ version }}" defer></script>{% endif %}
-  {% if user and active_tab in ('pack','returns') %}<script src="/static-v2/scan-feedback.js?v={{ version }}" defer></script>{% endif %}
+  {% if user and (active_tab in ('pack','returns') or selected|default('') == 'printing') %}<script src="/static-v2/scan-feedback.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab in ('returns','reports') %}<script src="/static-v2/returns.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab=='returns' %}<script src="/static-v2/returns-workspace.js?v={{ version }}" defer></script>{% endif %}
   {% if selected|default('') == 'staff' %}<script src="/static-v2/staff.js?v={{ version }}" defer></script>{% endif %}

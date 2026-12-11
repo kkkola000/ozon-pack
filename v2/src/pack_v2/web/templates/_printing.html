@@ -1,3 +1,11 @@
+<section class="panel printing-policy">
+  <label>
+    <input type="checkbox" data-scan-success-enabled checked aria-labelledby="scan-success-label" aria-describedby="scan-success-description">
+    <b id="scan-success-label">Звук при успешном скане</b>
+    <span class="muted small" id="scan-success-description">Настройка действует для вашей учётной записи в этом браузере. Сигнал ошибки всегда включён.</span>
+  </label>
+  <p class="notice error" data-scan-success-notice role="status" hidden>Браузер не смог сохранить настройку звука.</p>
+</section>
 <div data-printing-settings data-setup='{{ printing|tojson }}'>
 <section class="panel printing-policy">
   <label><input type="checkbox" data-print-auto {% if printing.automatic_printing %}checked{% endif %}><b>Автоматически печатать стикеры</b></label>
