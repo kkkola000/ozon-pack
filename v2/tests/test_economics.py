@@ -59,6 +59,7 @@ def test_economics_read_and_edit_permissions_are_separate(client, owner, identit
     login(client, "finance-view")
     page = client.get("/reports/economics?year=2026&month=12")
     assert page.status_code == 200 and "data-economics-editor" not in page.text
+    assert "data-economics-edit" not in page.text
     assert save(client, 0, []).status_code == 403
     assert (
         client.post(
@@ -149,7 +150,12 @@ def test_browser_edits_and_imports_a_monthly_report(client, owner):
         income = page.locator('[data-economics-group="income"]')
         expenses = page.locator('[data-economics-group="expense"]')
         assert income.bounding_box()["y"] == pytest.approx(expenses.bounding_box()["y"], abs=1)
-        income.get_by_role("button", name="Добавить строку").click()
+        pencil = page.get_by_role("button", name="Редактировать отчёт")
+        add_income = income.get_by_role("button", name="Добавить строку")
+        expect(add_income).to_be_hidden()
+        pencil.click()
+        expect(add_income).to_be_focused()
+        add_income.click()
         income.get_by_label("Наименование", exact=True).fill("Выплата")
         income.get_by_label("Сумма, ₽").fill("150,50")
         page.get_by_role("button", name="Импорт XLSX / CSV").click()
@@ -168,9 +174,18 @@ def test_browser_edits_and_imports_a_monthly_report(client, owner):
         expect(page.locator("[data-economics-net]")).to_contain_text("120,25")
         page.get_by_role("button", name="Сохранить отчёт").click()
         expect(page.locator("[data-economics-status]")).to_have_text("Отчёт сохранён")
-        page.reload()
-        expect(income.get_by_label("Наименование", exact=True)).to_have_value("Выплата")
+        expect(income.get_by_text("Выплата", exact=True)).to_be_visible()
+        expect(income.get_by_label("Наименование", exact=True)).to_be_hidden()
+        expect(pencil).to_be_focused()
         expect(page.locator("[data-economics-net]")).to_contain_text("120,25")
+        pencil.click()
+        name = income.get_by_label("Наименование", exact=True)
+        expect(name).to_have_value("Выплата")
+        name.fill("Черновик")
+        page.once("dialog", lambda confirmation: confirmation.accept())
+        page.get_by_role("button", name="Отмена", exact=True).click()
+        expect(income.get_by_text("Выплата", exact=True)).to_be_visible()
+        expect(name).to_be_hidden()
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         previous = "11" if page.locator('[name="month"]').input_value() == "12" else "12"

@@ -5,6 +5,7 @@
 }
 
 .economics-heading h1 { margin: 0; }
+.economics-title { display: flex; align-items: center; gap: 10px; }
 .economics-period.catalog-filters { display: flex; margin: 0; }
 .economics-period label { min-width: 115px; }
 
@@ -51,6 +52,9 @@
 .economics-read-row > :last-child { flex-shrink: 0; }
 .economics-group [data-add-entry] { margin-top: 8px; }
 .economics-actions { justify-content: flex-end; flex-wrap: wrap; margin-top: 16px; }
+
+[data-economics]:not([data-economics-editing]) :is(.economics-row, [data-add-entry], .economics-actions),
+[data-economics-editing] :is([data-entry-display], [data-economics-edit]) { display: none; }
 
 .economics-dialog { max-width: min(620px, calc(100% - 24px)); }
 .economics-import-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

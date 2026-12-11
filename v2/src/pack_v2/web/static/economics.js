@@ -23,6 +23,7 @@
 
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const fieldset = editor.querySelector('fieldset');
+  const edit = root.querySelector('[data-economics-edit]');
   const save = editor.querySelector('[data-economics-save]');
   const reset = editor.querySelector('[data-economics-reset]');
   const template = root.querySelector('[data-entry-template]');
@@ -37,6 +38,19 @@
     target.classList.toggle('error', error);
     target.hidden = !text;
   }
+
+  function setEditing(editing) {
+    root.toggleAttribute('data-economics-editing', editing);
+    fieldset.disabled = !editing;
+    edit.setAttribute('aria-expanded', String(editing));
+    if (editing) editor.querySelector('[data-entry-name], [data-add-entry]').focus();
+    else edit.focus();
+  }
+
+  edit.addEventListener('click', () => {
+    message(notice, '');
+    setEditing(true);
+  });
 
   async function request(path, method, body, json = false) {
     const response = await fetch(path, {
@@ -84,7 +98,7 @@
 
   function changed() {
     dirty = true;
-    save.disabled = reset.disabled = false;
+    save.disabled = false;
     totals();
     message(notice, 'Есть несохранённые изменения');
   }
@@ -138,18 +152,28 @@
       const result = await request(`/api/v2/economics/${root.dataset.year}/${root.dataset.month}`, 'PUT',
         JSON.stringify({revision: Number(root.dataset.revision), rows}), true);
       root.dataset.revision = result.revision;
+      editor.querySelectorAll('[data-economics-row]').forEach((element, index) => {
+        const row = result.rows[index];
+        element.querySelector('[data-display-name]').textContent = row.name;
+        const amount = row.type === 'expense' && row.amount ? -row.amount : row.amount;
+        element.querySelector('[data-display-amount]').textContent = money(amount);
+      });
       dirty = false;
-      save.disabled = reset.disabled = true;
+      save.disabled = true;
+      setEditing(false);
       message(notice, 'Отчёт сохранён');
     } catch (error) {
       message(notice, error.message || 'Отчёт не сохранён', true);
     } finally {
-      fieldset.disabled = false;
+      fieldset.disabled = !root.hasAttribute('data-economics-editing');
     }
   });
 
   reset.addEventListener('click', () => {
-    if (window.confirm('Отменить несохранённые изменения?')) {
+    if (!dirty) {
+      message(notice, '');
+      setEditing(false);
+    } else if (window.confirm('Отменить несохранённые изменения?')) {
       dirty = false;
       window.location.reload();
     }

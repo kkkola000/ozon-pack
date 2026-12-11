@@ -1,16 +1,25 @@
 {% extends 'base.html' %}
 {% from '_icons.html' import icon %}
-{% macro entry(name='', amount='0,00') %}
-<div class="economics-row" data-economics-row>
-  <input data-entry-name aria-label="Наименование" placeholder="Наименование" value="{{ name }}" maxlength="{{ max_name }}" required>
-  <input data-entry-amount aria-label="Сумма, ₽" value="{{ amount }}" inputmode="decimal" maxlength="24" required>
-  <button class="btn icon-only" type="button" data-remove-entry aria-label="Удалить строку">{{ icon('close') }}</button>
+{% macro display_entry(name, amount, kind) %}
+<div class="economics-read-row" data-entry-display><span data-display-name>{{ name }}</span><span data-display-amount>{{ rubles(-amount if kind == 'expense' else amount) }}</span></div>
+{% endmacro %}
+{% macro entry(name='', amount=0, kind='income') %}
+<div data-economics-row>
+  {{ display_entry(name, amount, kind) }}
+  <div class="economics-row">
+    <input data-entry-name aria-label="Наименование" placeholder="Наименование" value="{{ name }}" maxlength="{{ max_name }}" required>
+    <input data-entry-amount aria-label="Сумма, ₽" value="{{ edit_amount(amount) }}" inputmode="decimal" maxlength="24" required>
+    <button class="btn icon-only" type="button" data-remove-entry aria-label="Удалить строку">{{ icon('close') }}</button>
+  </div>
 </div>
 {% endmacro %}
 {% block content %}
 <div data-economics data-year="{{ year }}" data-month="{{ month }}" data-revision="{{ report.revision }}" data-max-rows="{{ max_rows }}" data-max-amount="{{ max_amount }}">
   <header class="section-heading economics-heading">
-    <h1>Экономика</h1>
+    <div class="economics-title">
+      <h1>Экономика</h1>
+      {% if can_edit %}<button class="btn icon-only" type="button" data-economics-edit aria-label="Редактировать отчёт" title="Редактировать отчёт" aria-controls="economics-editor" aria-expanded="false">{{ icon('pencil') }}</button>{% endif %}
+    </div>
     <form class="catalog-filters economics-period" action="/reports/economics" method="get" data-economics-period>
       <label>Месяц<select name="month">{% for number,label in months %}<option value="{{ number }}" {{ 'selected' if number == month }}>{{ label }}</option>{% endfor %}</select></label>
       <label>Год<select name="year">{% for number in years %}<option value="{{ number }}" {{ 'selected' if number == year }}>{{ number }}</option>{% endfor %}</select></label>
@@ -23,7 +32,7 @@
     <strong data-economics-net data-negative="{{ 'true' if report.net < 0 else 'false' }}">{{ rubles(report.net) }}</strong>
   </section>
 
-  {% if can_edit %}<form data-economics-editor><fieldset class="economics-fieldset">{% endif %}
+  {% if can_edit %}<form data-economics-editor id="economics-editor"><fieldset class="economics-fieldset" disabled>{% endif %}
   <div class="economics-columns">
     {% for kind,title in groups %}
     {% set rows = report.rows|selectattr('type', 'equalto', kind)|list %}
@@ -31,8 +40,8 @@
       <div class="economics-group-heading"><h2>{{ title }}</h2><strong data-economics-total>{{ rubles(-report.expense if kind == 'expense' else report.income) }}</strong></div>
       <div data-economics-entries>
         {% for row in rows %}
-          {% if can_edit %}{{ entry(row.name, edit_amount(row.amount)) }}
-          {% else %}<div class="economics-read-row"><span>{{ row.name }}</span><span>{{ rubles(-row.amount if kind == 'expense' else row.amount) }}</span></div>{% endif %}
+          {% if can_edit %}{{ entry(row.name, row.amount, kind) }}
+          {% else %}{{ display_entry(row.name, row.amount, kind) }}{% endif %}
         {% endfor %}
       </div>
       <p class="muted small" data-economics-empty {{ 'hidden' if rows }}>За этот месяц записей пока нет.</p>
@@ -43,7 +52,7 @@
   {% if can_edit %}
     <div class="catalog-actions economics-actions">
       <button class="btn" type="button" data-open-economics-import>Импорт XLSX / CSV</button>
-      <button class="btn" type="button" data-economics-reset disabled>Отменить изменения</button>
+      <button class="btn" type="button" data-economics-reset>Отмена</button>
       <button class="btn primary" type="submit" data-economics-save disabled>Сохранить отчёт</button>
     </div>
   </fieldset></form>
