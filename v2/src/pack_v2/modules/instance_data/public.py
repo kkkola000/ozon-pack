@@ -67,6 +67,7 @@ class InstanceData:
         self.documents = None
         self.on_data_ready = None
         self.edit_guard = None
+        self.require_live_assembly = None
         orders.on_observed = self.observe_cancellation
 
     def observe_cancellation(self, tx, shipment_id, snapshot):
@@ -366,7 +367,7 @@ class InstanceData:
                         if remote_gtd:
                             values["gtd"] = remote_gtd
                         detail.encrypted_values, detail.revision = self._seal(values), detail.revision + 1
-                for field in ("rnpt", "weight", "imei"):
+                for field in ("rnpt", "weight", "imei", "origin_country"):
                     native = (
                         next((m["mark"] for m in slot.get("marks", []) if m["mark_type"] == "imei"), None)
                         if field == "imei"
@@ -581,8 +582,11 @@ class InstanceData:
         row = self._context(tx, context_id)
         self._guard_context(row, manifest)
         self._editable(tx, row)
-        if absent and self._open(row.encrypted_snapshot).get("marketplace") == "yandex":
+        market = self._open(row.encrypted_snapshot).get("marketplace")
+        if absent and market == "yandex":
             raise DomainError("Яндекс Маркет требует номер ГТД. Укажите его в поле под товаром")
+        if absent and market == "wildberries":
+            raise DomainError("Укажите номер декларации в поле под товаром")
         value = value.strip()
         if type(absent) is not bool or absent and value:
             raise DomainError("Выберите «Не указывать» либо укажите номер ГТД")
@@ -590,6 +594,8 @@ class InstanceData:
             raise DomainError("Сканируйте Честный знак в поле сканирования, а не в поле ГТД")
         if not absent and (not 1 <= len(value) <= 100 or not value.isprintable()):
             raise DomainError("Укажите номер ГТД без управляющих символов, до 100 знаков")
+        if market == "wildberries" and not 17 <= len(value) <= 29:
+            raise DomainError("Wildberries принимает номер ДТ длиной от 17 до 29 символов")
         detail = tx.get(UnitDetail, unit_id)
         if (
             detail is None
@@ -658,6 +664,9 @@ class InstanceData:
                 and Decimal(str(value)) > Decimal(str(req["weight_max"]))
             ):
                 raise DomainError("Вес не соответствует диапазону, указанному площадкой")
+        elif field == "origin_country":
+            if not value.isascii() or not value.isdigit() or len(value) != 3 or value == "000":
+                raise DomainError("Укажите трёхзначный код страны происхождения")
         elif field == "imei":
             if len(value) != 15 or not value.isascii() or not value.isdigit():
                 raise DomainError("IMEI должен содержать 15 цифр")
@@ -759,7 +768,7 @@ class InstanceData:
                             for field in req.get("extra", ())
                         ],
                         "gtd_omission_allowed": self._open(row.encrypted_snapshot).get("marketplace")
-                        != "yandex",
+                        not in ("yandex", "wildberries"),
                         "market_cis_status": proof.get("cis_status"),
                         "market_cis_substatus": proof.get("cis_substatus"),
                         "market_cis_message": proof.get("cis_message"),
@@ -1000,6 +1009,12 @@ class InstanceData:
         ):
             raise Conflict("Раскладка Яндекс Маркета изменилась во время проверки")
         return fresh, observed
+
+    @staticmethod
+    def check_wildberries_dispatch(client, manifest, evidence):
+        from .wildberries_jobs import check_evidence
+
+        return check_evidence(client, manifest, evidence)
 
     def check_avito_dispatch(self, client, manifest, evidence):
         fresh = client.discover(manifest.posting_number)

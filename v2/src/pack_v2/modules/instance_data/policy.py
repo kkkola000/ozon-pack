@@ -57,8 +57,11 @@ def requirements(manifest, snapshot):
             unknown.append("cis")
         if not gtd_positive and product.get("is_gtd_needed") is None:
             unknown.append("gtd")
-        extra = set(required & (SUPPORTED - {"cis", "gtd"}))
-        other = set(required - SUPPORTED - {"uin"})
+        supported = (
+            SUPPORTED | {"origin_country"} if snapshot.source.marketplace == "wildberries" else SUPPORTED
+        )
+        extra = set(required & (supported - {"cis", "gtd"}))
+        other = set(required - supported - {"uin"})
         for flag, field in (
             ("is_rnpt_needed", "rnpt"),
             ("is_weight_needed", "weight"),
@@ -142,7 +145,7 @@ def to_request(context, details, marks):
             unit["exemplar_id"] = int(unit["exemplar_id"])
             detail = units[(key, str(original["exemplar_id"]))]
             value = detail.values
-            for field in ("rnpt", "weight"):
+            for field in ("rnpt", "weight", "origin_country"):
                 if field in value:
                     unit[field] = value[field]
                     if field == "rnpt":

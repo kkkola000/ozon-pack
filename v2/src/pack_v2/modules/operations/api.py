@@ -3,16 +3,17 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from pack_v2.web.deps import check_csrf, current
 
 
 class Batch(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     command_id: UUID
-    action: Literal["ready", "dispatch", "labels", "reset"]
+    action: Literal["ready", "dispatch", "labels", "reset", "receive", "reject"]
     shipment_ids: list[UUID] = Field(min_length=1, max_length=100)
+    confirmation_code: SecretStr | None = Field(default=None, max_length=16)
 
 
 class Selected(BaseModel):
@@ -32,7 +33,13 @@ def build_router():
     @router.post("/api/v2/order-operations", status_code=202)
     def batch(request: Request, payload: Batch):
         return request.app.state.operations.request(
-            actor(request), payload.command_id, payload.action, payload.shipment_ids
+            actor(request),
+            payload.command_id,
+            payload.action,
+            payload.shipment_ids,
+            confirmation_code=payload.confirmation_code.get_secret_value()
+            if payload.confirmation_code
+            else None,
         )
 
     @router.post("/api/v2/order-operations/status")

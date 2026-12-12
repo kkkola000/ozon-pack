@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 from uuid import UUID
 
 from fastapi import APIRouter, Form, Query, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from pack_v2.integrations.contracts import market_title
 from pack_v2.shared.errors import DomainError
@@ -104,6 +104,7 @@ def build_router():
             title=result.shipment.posting_number,
             active_tab="orders",
             detail=result,
+            delivery=request.app.state.orders.delivery(saved.user, shipment_id),
             states=STATES,
             fields=FIELDS,
             money=money,
@@ -141,6 +142,19 @@ def build_router():
         if ids is not None:
             return service.refresh_status(actor, ids)
         return [asdict(r) for r in service.sync_status(actor)]
+
+    @router.get("/api/v2/orders/{shipment_id}/wildberries-contact")
+    def wildberries_contact(request: Request, shipment_id: UUID):
+        actor = current(request).user
+        orders, connections = request.app.state.orders, request.app.state.connections
+        shipment = orders.shipment(actor, shipment_id).shipment
+        with orders.db.transaction() as tx:
+            source = connections.source_for_sync(tx, shipment.account_id)
+        if source.marketplace != "wildberries" or shipment.state not in ("awaiting_dispatch", "in_delivery"):
+            raise DomainError("Контакт доступен после подтверждения сборки Wildberries")
+        with connections.reader_for_sync(source) as reader:
+            contact = reader.delivery_contact(shipment.posting_number)
+        return JSONResponse(contact, headers={"Cache-Control": "no-store"})
 
     @router.get("/api/v2/orders/{shipment_id}")
     def data_detail(request: Request, shipment_id: UUID):

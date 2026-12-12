@@ -1,5 +1,7 @@
 """Allowlisted explanations and diagnostics; never interpolate provider values."""
 
+from .contracts import market_title
+
 OPERATIONS = {
     "shipment.read": "Получение отправления",
     "instances.discover": "Получение требований Честного знака и ГТД",
@@ -94,7 +96,7 @@ BRIEF = {
 
 
 def explain(default, kind, marketplace, status, operation, reason, field):
-    market = {"ozon": "Ozon", "yandex": "Яндекс Маркет", "avito": "Авито"}[marketplace]
+    market = market_title(marketplace)
     message = (
         REASONS[reason].format(market=market, field=FIELDS.get(field, "дополнительные данные"))
         if reason

@@ -63,7 +63,7 @@ class PrintJob(Record, Base):
         UniqueConstraint("user_id", "request_id"),
         CheckConstraint("section IN ('pack','stickers','test','returns','reports')", name="section"),
         CheckConstraint(
-            "kind IN ('ozon:label','yandex:label','avito:label','marking:duplicate','pack:sheet','returns:sheet','returns:act')",
+            "kind IN ('ozon:label','yandex:label','avito:label','wildberries:label','marking:duplicate','pack:sheet','returns:sheet','returns:act')",
             name="kind",
         ),
         CheckConstraint(

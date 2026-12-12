@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pack_v2.shared.errors import Conflict, DomainError
 
-from .contracts import OzonCredentials
+from .contracts import MARKET_TITLES, OzonCredentials
 from .read_failures import FIELDS, OPERATIONS, REASONS, explain
 
 
@@ -52,7 +52,9 @@ class ReadError(DomainError):
             message = message.replace("Ozon", "Авито").replace(
                 "Client-Id или Api-Key", "Client ID или Client secret"
             )
-        self.marketplace = marketplace if marketplace in ("ozon", "yandex", "avito") else "ozon"
+        if marketplace == "wildberries":
+            message = message.replace("Ozon", "Wildberries").replace("Client-Id или Api-Key", "API-токен")
+        self.marketplace = marketplace if marketplace in MARKET_TITLES else "ozon"
         self.operation = operation if operation in OPERATIONS else None
         self.reason = reason if reason in REASONS else None
         self.field = field if field in FIELDS else None
@@ -172,6 +174,7 @@ class ShipmentSnapshot:
     requirements_complete: bool
     observed_at: datetime = field(compare=False, repr=False)
     cancelled_before_delivery: bool = False
+    delivery_details: dict[str, str] | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)

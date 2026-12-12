@@ -52,7 +52,7 @@
         if (shipment.busy && !shipment.mine) row.setAttribute('aria-disabled', 'true');
         const number = element('td'); number.append(element('b', shipment.posting_number, 'shipment-number'));
         if (shipment.secondary_number) { const extra=element('div',shipment.secondary_number,'muted small code-value');extra.dataset.shipmentSecondary='';number.append(extra); }
-        const due=element('div',`Отгрузить до ${deadline(shipment.deadline)}${shipment.deadline ? ' МСК' : ''}`,'muted small');due.dataset.shipmentDeadline='';number.append(due);
+        const due=element('div',`${shipment.marketplace === 'wildberries' ? 'Доставка до' : 'Отгрузить до'} ${deadline(shipment.deadline)}${shipment.deadline ? ' МСК' : ''}`,'muted small');due.dataset.shipmentDeadline='';number.append(due);
         if (shipment.busy) number.append(element('div', shipment.mine ? 'Идёт ваша сборка' : 'Собирает другой сотрудник', 'muted small'));
         row.append(number);
         const products = element('td');
@@ -65,10 +65,10 @@
         }
         row.append(products);
         const account = element('td');account.append(element('b',shipment.account_title));
-        account.append(element('div',`${({ozon:'Ozon',yandex:'Яндекс Маркет',avito:'Авито'})[shipment.marketplace] || shipment.marketplace} · ${shipment.warehouse || '—'}`,'muted small')); row.append(account);
+        account.append(element('div',`${({ozon:'Ozon',yandex:'Яндекс Маркет',avito:'Авито',wildberries:'Wildberries'})[shipment.marketplace] || shipment.marketplace} · ${shipment.warehouse || '—'}`,'muted small')); row.append(account);
         const statusCell = element('td'), waiting = shipment.state === 'awaiting_assembly';
         const badge = element(
-          'span', waiting ? 'Ожидает сборки' : 'Ожидает отгрузки',
+          'span', waiting ? 'Ожидает сборки' : shipment.marketplace === 'wildberries' ? 'На сборке' : 'Ожидает отгрузки',
           'badge shipment-status ' + (waiting ? 'shipment-awaiting-assembly' : 'shipment-awaiting-dispatch')
         );
         badge.title = [shipment.source_status, shipment.source_substatus].filter(Boolean).join(' / ');

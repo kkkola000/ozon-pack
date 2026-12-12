@@ -5,11 +5,12 @@ import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, or_, select
 
 from pack_v2.infrastructure.jobs import enqueue
 from pack_v2.infrastructure.models import Job
 from pack_v2.shared.errors import Conflict, NotFound
+from pack_v2.shared.product_codes import variants
 
 from .contracts import PackingCandidate, PackingLine, PackingManifest, PlannedUnit
 from .models import Order, OrderLine, OrderSync, OrderUnit, Shipment, ShipmentItem, ShipmentRef, ShipmentUnit
@@ -61,6 +62,8 @@ def manifest(tx, shipment_id, catalog, *, allow_ship_failed=False):
     lines = []
     for row in items:
         card = cards.get(row.offer_id)
+        # eDBS provides the exact variant barcodes on the assignment itself.
+        wb_codes = tuple(r["value"] for r in row.references if r["kind"] == "wb_barcode")
         lines.append(
             PackingLine(
                 row.id,
@@ -70,7 +73,7 @@ def manifest(tx, shipment_id, catalog, *, allow_ship_failed=False):
                 card["recipe"]["article"] if card and card.get("recipe") else row.article,
                 row.quantity,
                 tuple((r["kind"], r["value"]) for r in row.references),
-                card["codes"] if card else (),
+                wb_codes or (card["codes"] if card else ()),
                 (card.get("recipe") or {}).get("image_url") or card["card"].image_url if card else None,
                 "cis" in row.required_fields
                 or "cis" in row.optional_fields
@@ -92,6 +95,11 @@ def manifest(tx, shipment_id, catalog, *, allow_ship_failed=False):
         )
         for i in lines
     ]
+    physical.extend(
+        (i.source_line_id, tuple(value for kind, value in i.references if kind == "wb_barcode"))
+        for i in lines
+        if any(kind == "wb_barcode" for kind, _ in i.references)
+    )
     basis = hashlib.sha256(json.dumps(physical, separators=(",", ":")).encode()).hexdigest()
     return PackingManifest(
         shipment.id,
@@ -200,7 +208,8 @@ def candidates(
         if not labels:
             labels = tx.scalars(
                 select(ShipmentRef.shipment_id).where(
-                    ShipmentRef.value == code, ShipmentRef.kind.not_in(("campaign_id", "layout_digest"))
+                    ShipmentRef.value == code,
+                    ShipmentRef.kind.not_in(("campaign_id", "layout_digest", "wb_meta", "wb_b2b")),
                 )
             ).all()
         if labels:
@@ -214,7 +223,13 @@ def candidates(
                     select(ShipmentItem.id).where(
                         ShipmentItem.shipment_id == Shipment.id,
                         ShipmentItem.source_present.is_(True),
-                        ShipmentItem.offer_id.in_(offers),
+                        or_(
+                            ShipmentItem.offer_id.in_(offers),
+                            *(
+                                ShipmentItem.references.contains([{"kind": "wb_barcode", "value": value}])
+                                for value in variants(code)
+                            ),
+                        ),
                     )
                 )
             )
@@ -265,7 +280,7 @@ def plan_units(tx, manifest, *, historical=False):
     if not historical and not manifest.eligible or not manifest.items:
         raise Conflict("Отправление сейчас недоступно для сборки")
     if not historical and any(
-        i.offer_id is None or not i.codes and i.recipe.get("kind") != "set" for i in manifest.items
+        not i.codes and (i.offer_id is None or i.recipe.get("kind") != "set") for i in manifest.items
     ):
         raise Conflict("Для товара не найдены штрихкоды. Обновите каталог и сопоставление")
     if not historical and any(

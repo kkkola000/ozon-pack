@@ -97,7 +97,8 @@ class Readiness:
                 (
                     market_title(self.connections.account_label(tx, row.account_id).marketplace)
                     + " обрабатывает сборку. Ожидаем подтверждения готовности к отгрузке"
-                    if self.connections.account_label(tx, row.account_id).marketplace in ("yandex", "avito")
+                    if self.connections.account_label(tx, row.account_id).marketplace
+                    in ("yandex", "avito", "wildberries")
                     else WAITING
                 )
                 if status in PENDING
@@ -367,7 +368,11 @@ class Readiness:
     def waiting(self, job):
         with self.db.transaction() as tx:
             row = tx.get(AssemblyDispatch, UUID(job.payload["dispatch_id"]))
-            if row and self.connections.account_label(tx, row.account_id).marketplace in ("yandex", "avito"):
+            if row and self.connections.account_label(tx, row.account_id).marketplace in (
+                "yandex",
+                "avito",
+                "wildberries",
+            ):
                 return (
                     market_title(self.connections.account_label(tx, row.account_id).marketplace)
                     + " обрабатывает сборку. Ожидаем подтверждения готовности к отгрузке"
@@ -401,6 +406,10 @@ class Readiness:
             return run(self, job, source, manifest, evidence, started, cancelled)
         if source.marketplace == "avito":
             from .avito_readiness import run
+
+            return run(self, job, source, manifest, evidence, started, cancelled)
+        if source.marketplace == "wildberries":
+            from .wildberries_readiness import run
 
             return run(self, job, source, manifest, evidence, started, cancelled)
         if len(layout) > 1:

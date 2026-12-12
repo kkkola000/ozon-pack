@@ -3,7 +3,7 @@
   const api = window.PackPrinting, body = root.querySelector('[data-printer-rows]');
   let setup = JSON.parse(root.dataset.setup), rows = structuredClone(setup.profiles), names = [], busy = false;
   const sizes = {'58x40':'58×40 мм','75x120':'75×120 мм','100x150':'100×150 мм',a4:'A4',custom:'Свой размер…'};
-  const titles = {'ozon:label':'Ozon: стикеры','yandex:label':'Яндекс Маркет: ярлыки','avito:label':'Авито: этикетки','marking:duplicate':'Дубликаты «Честный знак»','pack:sheet':'Лист заказов А4','returns:sheet':'Лист возвратов А4','returns:act':'Акт возврата А4'};
+  const titles = {'ozon:label':'Ozon: стикеры','yandex:label':'Яндекс Маркет: ярлыки','avito:label':'Авито: этикетки','wildberries:label':'Wildberries eDBS: стикеры панели','marking:duplicate':'Дубликаты «Честный знак»','pack:sheet':'Лист заказов А4','returns:sheet':'Лист возвратов А4','returns:act':'Акт возврата А4'};
   const papers = {'58x40':[58,40],'75x120':[75,120],'100x150':[100,150],a4:[210,297]};
   const make = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
   const report = (text, state='') => { const n = root.querySelector('[data-print-settings-notice]'); n.hidden = !text; n.textContent = text; n.className = `notice ${state}`; };

@@ -111,6 +111,7 @@ class Submission(Record, Base):
     set_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     set_acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     update_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    customs_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error: Mapped[str | None] = mapped_column(String(500))
     field_errors: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")

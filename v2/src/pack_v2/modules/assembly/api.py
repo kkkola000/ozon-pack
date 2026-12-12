@@ -50,7 +50,7 @@ class Gtd(SessionCommand):
 
 class Extra(SessionCommand):
     unit_id: UUID
-    field: Literal["rnpt", "weight", "imei"]
+    field: Literal["rnpt", "weight", "imei", "origin_country"]
     value: str = Field(max_length=100)
 
 

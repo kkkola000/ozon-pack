@@ -37,7 +37,7 @@ class Operations:
             select(Operation.id)
             .where(
                 Operation.shipment_id.in_(ids),
-                Operation.action.in_(("ready", "dispatch")),
+                Operation.action.in_(("ready", "dispatch", "receive", "reject")),
                 Operation.status.in_(("queued", "checking", "uncertain")),
             )
             .limit(1)
@@ -54,14 +54,25 @@ class Operations:
         if self.assembly.readiness:
             self.assembly.readiness.guard_marking_release(tx, row.shipment_id)
 
-    def request(self, actor, command_id, action, shipment_ids):
+    def request(self, actor, command_id, action, shipment_ids, *, confirmation_code=None):
         actor.require("orders")
         if (
-            action not in ("ready", "dispatch", "labels", "reset")
+            action not in ("ready", "dispatch", "labels", "reset", "receive", "reject")
             or not 1 <= len(shipment_ids) <= 100
             or len(set(shipment_ids)) != len(shipment_ids)
         ):
             raise DomainError("Выберите действие и от одного до ста разных заказов")
+        if action in ("receive", "reject"):
+            if (
+                len(shipment_ids) != 1
+                or not confirmation_code
+                or not confirmation_code.isascii()
+                or not confirmation_code.isdigit()
+                or not 1 <= len(confirmation_code) <= 16
+            ):
+                raise DomainError("Укажите код подтверждения из приложения покупателя")
+        elif confirmation_code is not None:
+            raise DomainError("Код подтверждения нужен при вручении или отказе")
         if action == "reset" and actor.role not in ("owner", "admin"):
             raise Forbidden("Сброс сборки доступен только администратору")
         fingerprint = hashlib.sha256(
@@ -77,6 +88,12 @@ class Operations:
                 if old:
                     if old.fingerprint != fingerprint:
                         raise Conflict("ID команды уже использован для другого действия")
+                    if confirmation_code:
+                        row = tx.get(Operation, UUID(old.operations[0]))
+                        if not row.encrypted_confirmation or self.connections.box.open(
+                            row.encrypted_confirmation
+                        ) != confirmation_code.encode("ascii"):
+                            raise Conflict("ID команды уже использован для другого кода")
                     return {"operation_ids": old.operations}
                 ids = []
                 targets = [
@@ -84,6 +101,8 @@ class Operations:
                 ]
                 for account_id, shipment_id in sorted(targets):
                     label = self.connections.account_label(tx, account_id)
+                    if action in ("receive", "reject") and label.marketplace != "wildberries":
+                        raise DomainError("Действие доступно только для Wildberries eDBS")
                     self.connections.source_at_revision(tx, account_id, label.credential_revision)
                     self.orders.packing_lock(tx, shipment_id)
                     manifest = self.orders.packing_ready_manifest(tx, shipment_id)
@@ -102,6 +121,9 @@ class Operations:
                         account_id=manifest.account_id,
                         shipment_id=shipment_id,
                         action=action,
+                        encrypted_confirmation=self.connections.box.seal(confirmation_code.encode("ascii"))
+                        if confirmation_code
+                        else None,
                         credential_revision=label.credential_revision,
                         source_revision=manifest.assembly_revision,
                         basis=manifest.basis,
@@ -191,10 +213,11 @@ class Operations:
         manifest = self.orders.packing_ready_manifest(tx, row.shipment_id)
         split_sent = row.started_at and row.preparation.get("kind") == "ozon"
         layout_sent = row.preparation.get("kind") == "yandex" and row.preparation.get("write_started")
+        wb_sent = source.marketplace == "wildberries" and row.started_at
         if not split_sent and (
             manifest.basis != row.basis
             or manifest.assembly_revision != row.source_revision
-            and not layout_sent
+            and not (layout_sent or wb_sent)
         ):
             raise SourceChanged("Состав заказа изменился. Повторите сверку")
         return row, actor, source, manifest
@@ -231,7 +254,13 @@ class Operations:
                 self._success(tx, job, row)
                 return None
             if row.action == "labels":
-                self.documents.request(tx, source, row.shipment_id, retry=True)
+                if (
+                    self.documents.request(tx, source, row.shipment_id, retry=True) is None
+                    and source.marketplace == "wildberries"
+                ):
+                    raise Conflict(
+                        "Стикер Wildberries готовится после сканирования товаров в разделе «Сборка»"
+                    )
                 self._success(tx, job, row)
                 return None
             row.status = "checking"
@@ -244,6 +273,10 @@ class Operations:
         if started and preparation.get("kind") == "ozon":
             Preparation(self).ozon(job, source, manifest, preparation)
             return
+        if source.marketplace == "wildberries":
+            from .wildberries import run
+
+            return run(self, job, action, started, source, manifest)
         if action == "dispatch" and source.marketplace != "avito":
             raise Conflict("Передача в доставку из этого раздела доступна только для Авито")
         with self.connections.reader_for_sync(source) as reader:

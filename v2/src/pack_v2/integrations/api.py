@@ -18,7 +18,7 @@ class Revision(BaseModel):
 
 class CreateAccount(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-    marketplace: Literal["ozon", "yandex", "avito"] = "ozon"
+    marketplace: Literal["ozon", "yandex", "avito", "wildberries"] = "ozon"
     title: str = Field(min_length=1, max_length=200)
     client_id: str | None = Field(default=None, min_length=1, max_length=128)
     business_id: str | None = Field(default=None, min_length=1, max_length=32)
@@ -29,6 +29,10 @@ class CreateAccount(BaseModel):
     def identity(self):
         if self.marketplace == "avito":
             valid = self.client_id and not self.business_id and self.client_secret and self.api_key is None
+        elif self.marketplace == "wildberries":
+            valid = self.api_key is not None and not (
+                self.client_secret or self.client_id or self.business_id
+            )
         else:
             valid = (
                 self.api_key is not None
@@ -108,9 +112,9 @@ def build_router() -> APIRouter:
         request: Request,
         csrf: Annotated[str, Form()],
         title: Annotated[str, Form(max_length=200)],
-        client_id: Annotated[str, Form(max_length=128)],
         api_key: Annotated[str, Form()],
-        marketplace: Annotated[Literal["ozon", "yandex", "avito"], Form()] = "ozon",
+        client_id: Annotated[str, Form(max_length=128)] = "",
+        marketplace: Annotated[Literal["ozon", "yandex", "avito", "wildberries"], Form()] = "ozon",
     ):
         saved = manager(request, csrf)
         try:

@@ -83,6 +83,8 @@ class Documents:
     def _size(self, tx, shipment_id):
         target = self.orders.label_target(tx, shipment_id)
         market = self.connections.account_label(tx, target.account_id).marketplace
+        if market == "wildberries":
+            return "small"
         return self.configuration(tx)["ozon_size"] if market == "ozon" else self.label_size
 
     def capture_archive(self, job):
@@ -110,12 +112,12 @@ class Documents:
         with self.db.transaction() as tx:
             enqueue(tx, "documents.archive", "documents.archive:" + str(bucket))
 
-    def request(self, tx, source, shipment_id, *, retry=False, defer=False):
+    def request(self, tx, source, shipment_id, *, retry=False, defer=False, assembly_ready=False):
         """Called under the account/order locks, after an authorized assembly refresh."""
         target = self.orders.label_target(tx, shipment_id)
         if target.account_id != source.account_id:
             raise Conflict("Кабинет стикера не совпадает с отправлением")
-        if not target.eligible:
+        if not target.eligible or source.marketplace == "wildberries" and not assembly_ready:
             return None
         size = self._size(tx, shipment_id)
         native_format = self.configuration(tx)["yandex_format"] if source.marketplace == "yandex" else size
@@ -485,27 +487,32 @@ class Documents:
             or before.source_substatus == "ship_failed"
         ):
             raise SourceChanged(f"{market} не подтвердил доступность стикера этого отправления")
-        with self.connections.label_client(source) as client:
-            if task_id is None:
-                # Repeating PDF generation after a lost response is safe: it does
-                # not ship an order or change its codes. The local file is unique.
-                task_id = client.create(target.posting_number, size)
-                self._write(job, lambda tx, row, *_: setattr(row, "task_id", task_id))
-                self.defer(job)
-                return
-            remote = client.poll(task_id, target.posting_number)
-            if remote.state == "pending":
-                self.defer(job)
-                return
-            if remote.state != "ready" or not remote.url:
-                raise ReadError("invalid_response")
-            if source.marketplace == "yandex" and remote.identity_digest != next(
-                (value for kind, value in target.references if kind == "layout_digest"), None
-            ):
-                raise SourceChanged(
-                    "Яндекс Маркет изменил отгрузку или грузоместа. Повторите сверку перед печатью"
-                )
-            pdf = client.download(remote.url)
+        if source.marketplace == "wildberries":
+            from pack_v2.modules.printing.public import internal_shipment_label
+
+            pdf = internal_shipment_label("WB-" + target.posting_number)
+        else:
+            with self.connections.label_client(source) as client:
+                if task_id is None:
+                    # Repeating PDF generation after a lost response is safe: it does
+                    # not ship an order or change its codes. The local file is unique.
+                    task_id = client.create(target.posting_number, size)
+                    self._write(job, lambda tx, row, *_: setattr(row, "task_id", task_id))
+                    self.defer(job)
+                    return
+                remote = client.poll(task_id, target.posting_number)
+                if remote.state == "pending":
+                    self.defer(job)
+                    return
+                if remote.state != "ready" or not remote.url:
+                    raise ReadError("invalid_response")
+                if source.marketplace == "yandex" and remote.identity_digest != next(
+                    (value for kind, value in target.references if kind == "layout_digest"), None
+                ):
+                    raise SourceChanged(
+                        "Яндекс Маркет изменил отгрузку или грузоместа. Повторите сверку перед печатью"
+                    )
+                pdf = client.download(remote.url)
         validate_pdf(pdf)
         if (
             source.marketplace == "yandex"

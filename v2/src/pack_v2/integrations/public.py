@@ -17,12 +17,14 @@ from pack_v2.shared.errors import Conflict, DomainError, Forbidden
 
 from . import repository as store
 from .contracts import (
+    MARKET_TITLES,
     AccessChecker,
     AccountLabel,
     AccountView,
     AvitoCredentials,
     OzonCredentials,
     SyncView,
+    WildberriesCredentials,
     YandexCredentials,
 )
 from .documents import LabelFactory
@@ -42,6 +44,7 @@ from .reading import (
 )
 from .shipping import ShippingFactory
 from .synchronization import AccountSync
+from .wildberries.access import seller_id
 
 
 def _manager(actor: Principal) -> None:
@@ -82,11 +85,11 @@ def _client_id(value: str, marketplace="ozon") -> str:
     return value
 
 
-def _key(value: SecretStr) -> bytes:
+def _key(value: SecretStr, marketplace="ozon") -> bytes:
     raw = value.get_secret_value().strip()
     if (
         not raw
-        or len(raw) > 512
+        or len(raw) > (4096 if marketplace == "wildberries" else 512)
         or not raw.isascii()
         or any(c.isspace() or ord(c) < 33 or ord(c) == 127 for c in raw)
     ):
@@ -115,6 +118,9 @@ class Connections:
         avito_instance_factory=None,
         avito_shipping_factory=None,
         avito_label_factory=None,
+        wildberries_checker=None,
+        wildberries_reader_factory=None,
+        wildberries_instance_factory=None,
     ):
         self.db, self.box, self.checker = db, box, checker
         self.reader_factory = reader_factory
@@ -132,14 +138,20 @@ class Connections:
         self.avito_shipping_factory = avito_shipping_factory
         self.avito_label_factory = avito_label_factory
         self.avito_resolver = None
+        self.wildberries_checker = wildberries_checker
+        self.wildberries_reader_factory = wildberries_reader_factory
+        self.wildberries_instance_factory = wildberries_instance_factory
+        self.wildberries_resolver = None
 
     def _factory(self, kind, source):
-        prefix = source.marketplace + "_" if source.marketplace in ("yandex", "avito") else ""
-        return getattr(self, prefix + kind + "_factory")
+        prefix = source.marketplace + "_" if source.marketplace != "ozon" else ""
+        return getattr(self, prefix + kind + "_factory", None)
 
     def _client(self, factory, source, credentials):
         if source.marketplace == "avito":
             return factory(source, credentials, resolver=self.avito_resolver)
+        if source.marketplace == "wildberries":
+            return factory(source, credentials, resolver=self.wildberries_resolver)
         return factory(source, credentials)
 
     def account_labels(self, actor: Principal, section: str = "products") -> list[AccountLabel]:
@@ -167,7 +179,7 @@ class Connections:
                 for a in tx.scalars(
                     select(MarketplaceAccount).where(
                         MarketplaceAccount.active.is_(True),
-                        MarketplaceAccount.marketplace.in_(("ozon", "yandex", "avito")),
+                        MarketplaceAccount.marketplace.in_(tuple(MARKET_TITLES)),
                     )
                 )
             ]
@@ -182,7 +194,7 @@ class Connections:
         saved = store.account(tx, account_id, lock=True)
         if not saved.active:
             raise SourceChanged("Кабинет отключён")
-        if saved.marketplace not in ("ozon", "yandex", "avito"):
+        if saved.marketplace not in MARKET_TITLES:
             raise DomainError("Адаптер этой площадки ещё не подключён")
         return AccountSource(saved.id, saved.marketplace, saved.credential_revision)
 
@@ -264,11 +276,15 @@ class Connections:
         with self.db.transaction() as tx:
             self.lock_source(tx, source)
 
-    def _credentials(self, tx, account_id: UUID) -> OzonCredentials | YandexCredentials | AvitoCredentials:
+    def _credentials(
+        self, tx, account_id: UUID
+    ) -> OzonCredentials | YandexCredentials | AvitoCredentials | WildberriesCredentials:
         values = store.secrets_for(tx, account_id)
         market = store.account(tx, account_id).marketplace
         yandex = market == "yandex"
         try:
+            if market == "wildberries":
+                return WildberriesCredentials(SecretStr(self.box.open(values["api_key"]).decode("ascii")))
             return (
                 YandexCredentials if yandex else AvitoCredentials if market == "avito" else OzonCredentials
             )(
@@ -284,9 +300,12 @@ class Connections:
         self, actor: Principal, title: str, client_id: str, api_key: SecretStr, *, marketplace="ozon"
     ) -> UUID:
         _manager(actor)
-        if marketplace not in ("ozon", "yandex", "avito"):
+        if marketplace not in MARKET_TITLES:
             raise DomainError("Площадка не поддерживается")
-        title, client_id, api_key_bytes = _title(title), _client_id(client_id, marketplace), _key(api_key)
+        title, api_key_bytes = _title(title), _key(api_key, marketplace)
+        client_id = (
+            seller_id(api_key_bytes) if marketplace == "wildberries" else _client_id(client_id, marketplace)
+        )
         fingerprint = hashlib.sha256(
             (marketplace + "\0" + (client_id if marketplace == "avito" else client_id.lstrip("0"))).encode(
                 "ascii"
@@ -313,7 +332,9 @@ class Connections:
                 store.audit(tx, actor.id, saved.id, "account_created")
                 return saved.id
         except IntegrityError as exc:
-            name = "Business ID" if marketplace == "yandex" else "Client-Id"
+            name = {"yandex": "Business ID", "wildberries": "ID продавца Wildberries"}.get(
+                marketplace, "Client-Id"
+            )
             raise Conflict(f"Кабинет с этим {name} уже добавлен. Найдите его в списке кабинетов") from exc
 
     def import_legacy_account(self, tx, actor, row):
@@ -366,9 +387,9 @@ class Connections:
         if api_key is not None and client_secret is not None:
             raise DomainError("Укажите один ключ выбранной площадки")
         key = client_secret if client_secret is not None else api_key
-        raw = _key(key) if key and key.get_secret_value().strip() else None
         with self.db.transaction() as tx:
             saved = store.account(tx, account_id, lock=True)
+            raw = _key(key, saved.marketplace) if key and key.get_secret_value().strip() else None
             self._revision(saved, revision)
             if client_secret is not None and saved.marketplace != "avito":
                 raise DomainError("Client secret используется только для Авито")
@@ -376,7 +397,7 @@ class Connections:
             if raw is not None:
                 try:
                     # Do not mix keys from different encryption configurations.
-                    self.box.open(
+                    old_id = self.box.open(
                         store.secrets_for(tx, account_id)[
                             "business_id" if saved.marketplace == "yandex" else "client_id"
                         ]
@@ -385,6 +406,8 @@ class Connections:
                     raise DomainError(
                         "Не удалось прочитать идентификатор кабинета. Проверьте ключ шифрования панели"
                     ) from exc
+                if saved.marketplace == "wildberries" and seller_id(raw) != old_id.decode("ascii"):
+                    raise DomainError("Новый токен принадлежит другому продавцу Wildberries")
                 store.save_secret(tx, saved.id, "api_key", self.box.seal(raw))
                 saved.credential_revision += 1
                 store.invalidate_running(tx, account_id)
@@ -454,11 +477,11 @@ class Connections:
             saved = store.account(tx, account_id, lock=True)
             self._revision(saved, revision)
             checker = (
-                getattr(self, saved.marketplace + "_checker")
-                if saved.marketplace in ("yandex", "avito")
+                getattr(self, saved.marketplace + "_checker", None)
+                if saved.marketplace != "ozon"
                 else self.checker
             )
-            if saved.marketplace not in ("ozon", "yandex", "avito") or checker is None:
+            if saved.marketplace not in MARKET_TITLES or checker is None:
                 raise DomainError("Проверка этой площадки ещё не подключена")
             pending = store.running(tx, account_id)
             if pending and pending.lease_until > now:

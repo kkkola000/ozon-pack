@@ -106,7 +106,7 @@ class InstanceJobs:
             row.status = "reading"
             reusable = bool(
                 observation
-                and source.marketplace == "ozon"
+                and source.marketplace in ("ozon", "wildberries")
                 and observation.snapshot.source == source
                 and observation.shipment_id == manifest.shipment_id
                 and observation.snapshot.source_id == manifest.posting_number
@@ -153,6 +153,8 @@ class InstanceJobs:
 
         if source.marketplace in ("yandex", "avito"):
             payload.update(marketplace=source.marketplace, native=snapshot.posting[source.marketplace])
+        elif source.marketplace == "wildberries":
+            payload["marketplace"] = source.marketplace
 
         def save(tx, row, batch, source, manifest):
             if row.status != "reading":
@@ -224,8 +226,10 @@ class InstanceJobs:
         ):
             raise SourceChanged("Ozon изменил состав или состояние отправления. Повторите сверку")
 
-    def _intent(self, job, kind):
+    def _intent(self, job, kind, *, guard=None):
         def save(tx, row, batch, source, manifest):
+            if guard:
+                guard(tx, row.id)
             if getattr(batch, kind + "_started_at") is not None:
                 raise Conflict("Повторная запись без сверки запрещена")
             setattr(batch, kind + "_started_at", datetime.now(UTC))
@@ -274,12 +278,18 @@ class InstanceJobs:
                 self.s._open(batch.encrypted_payload),
                 bool(batch.set_started_at),
                 bool(batch.update_started_at),
+                bool(batch.customs_started_at),
             )
 
         saved = self.write(job, read)
         if saved is None:
             return
+        *saved, customs_started = saved
         source, manifest, baseline, req, signature, packet, set_started, update_started = saved
+        if source.marketplace == "wildberries":
+            from .wildberries_jobs import submit
+
+            return submit(self, job, saved, customs_started)
         if source.marketplace == "yandex":
             from .yandex_jobs import submit
 
@@ -502,7 +512,9 @@ class InstanceJobs:
                         batch.status = "checking"
                     else:
                         batch.status = (
-                            "uncertain" if batch.set_started_at or batch.update_started_at else "rejected"
+                            "uncertain"
+                            if batch.set_started_at or batch.update_started_at or batch.customs_started_at
+                            else "rejected"
                         )
                     if batch.status == "uncertain":
                         packet = self.s._open(batch.encrypted_payload)

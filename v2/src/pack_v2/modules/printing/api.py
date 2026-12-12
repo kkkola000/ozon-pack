@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pack_v2.web.deps import check_csrf, current
 
+from .profiles import MAX_PROFILES
+
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
@@ -17,6 +19,7 @@ class Profile(Strict):
         "ozon:label",
         "yandex:label",
         "avito:label",
+        "wildberries:label",
         "marking:duplicate",
         "pack:sheet",
         "returns:sheet",
@@ -36,7 +39,7 @@ class Setup(Strict):
     revision: int = Field(ge=0, strict=True)
     product_barcodes: bool = Field(strict=True)
     marking_duplicates: bool = Field(strict=True)
-    profiles: list[Profile] = Field(min_length=2, max_length=16)
+    profiles: list[Profile] = Field(min_length=2, max_length=MAX_PROFILES)
     automatic_printing: bool = Field(default=True, strict=True)
     ozon_size: Literal["small", "big"] | None = None
     yandex_format: Literal["A7", "A9", "A9_HORIZONTALLY", "A4"] | None = None

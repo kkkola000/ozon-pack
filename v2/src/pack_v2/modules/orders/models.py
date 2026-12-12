@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -77,6 +78,7 @@ class OrderUnit(Record, Base):
 
 class Shipment(Record, Base):
     __tablename__ = "shipments"
+    encrypted_delivery: Mapped[bytes | None] = mapped_column(LargeBinary)
     account_id: Mapped[UUID]
     order_id: Mapped[UUID]
     parent_id: Mapped[UUID | None]

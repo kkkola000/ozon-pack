@@ -169,11 +169,13 @@ document.querySelectorAll('[data-sync-status]').forEach((catalogStatus) => {
 document.querySelectorAll('[data-marketplace]').forEach((select) => {
   const form = select.closest('form');
   const update = () => {
-    const avito = select.value === 'avito';
+    const avito = select.value === 'avito', wb = select.value === 'wildberries';
     form.querySelector('[data-account-identifier]').textContent = avito ? 'Client ID' : select.value === 'yandex' ? 'Business ID' : 'Client-Id';
-    form.querySelector('[data-account-secret]').textContent = avito ? 'Client secret' : 'Api-Key';
+    form.querySelector('[data-account-secret]').textContent = avito ? 'Client secret' : wb ? 'API-токен' : 'Api-Key';
     const field = form.querySelector('[data-account-id-field]');
     field.maxLength = avito ? 128 : 32;
+    field.closest('label').hidden = wb;
+    field.disabled = wb;
     if (avito) { field.removeAttribute('pattern'); field.removeAttribute('inputmode'); }
     else { field.pattern = '[0-9]+'; field.inputMode = 'numeric'; }
   };

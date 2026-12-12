@@ -26,7 +26,12 @@ class AvitoCredentials:
     client_secret: SecretStr
 
 
-MARKET_TITLES = {"ozon": "Ozon", "yandex": "Яндекс Маркет", "avito": "Авито"}
+@dataclass(frozen=True)
+class WildberriesCredentials:
+    token: SecretStr
+
+
+MARKET_TITLES = {"ozon": "Ozon", "yandex": "Яндекс Маркет", "avito": "Авито", "wildberries": "Wildberries"}
 
 
 def market_title(marketplace):

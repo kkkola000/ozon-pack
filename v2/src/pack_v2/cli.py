@@ -36,6 +36,9 @@ from pack_v2.integrations.ozon.instances import OzonInstanceAdapter
 from pack_v2.integrations.ozon.reader import OzonReadAdapter
 from pack_v2.integrations.ozon.shipping import OzonShippingAdapter
 from pack_v2.integrations.public import Connections
+from pack_v2.integrations.wildberries.access import WildberriesAccessChecker
+from pack_v2.integrations.wildberries.instances import WildberriesInstanceAdapter
+from pack_v2.integrations.wildberries.reader import WildberriesReadAdapter
 from pack_v2.integrations.yandex.access import YandexAccessChecker
 from pack_v2.integrations.yandex.documents import YandexLabelAdapter
 from pack_v2.integrations.yandex.instances import YandexInstanceAdapter
@@ -301,6 +304,9 @@ def main(argv: list[str] | None = None) -> int:
                     avito_instance_factory=AvitoInstanceAdapter,
                     avito_shipping_factory=AvitoShippingAdapter,
                     avito_label_factory=AvitoLabelAdapter,
+                    wildberries_checker=WildberriesAccessChecker(),
+                    wildberries_reader_factory=WildberriesReadAdapter,
+                    wildberries_instance_factory=WildberriesInstanceAdapter,
                 )
                 catalog = Catalog(db, connections)
                 orders = Orders(db, connections, catalog, lookback_days=settings.orders_lookback_days)

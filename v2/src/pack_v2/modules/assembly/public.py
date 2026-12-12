@@ -107,6 +107,23 @@ class Assembly:
             ],
         }
 
+    def completed_dispatch_evidence(self, tx, manifest, credential_revision):
+        session = tx.scalar(
+            select(AssemblySession)
+            .where(
+                AssemblySession.shipment_id == manifest.shipment_id,
+                AssemblySession.status == "ready",
+                AssemblySession.source_revision == manifest.assembly_revision,
+                AssemblySession.credential_revision == credential_revision,
+                AssemblySession.basis == manifest.basis,
+            )
+            .order_by(AssemblySession.finished_at.desc())
+            .limit(1)
+        )
+        if session is None:
+            raise Conflict("Сначала завершите сканирование заказа в разделе «Сборка»")
+        return self.instances.dispatch_evidence(tx, session.instance_context_id, manifest)
+
     def completed_history(self, tx, known, limit=100):
         from .models import AssemblyDispatch
 
@@ -212,6 +229,20 @@ class Assembly:
         self.documents = documents
         self.on_complete = None
         self.native_guard = None
+        self.instances.require_live_assembly = self.require_live_assembly
+
+    @staticmethod
+    def require_live_assembly(tx, context_id):
+        if not tx.scalar(
+            select(AssemblySession.id)
+            .where(
+                AssemblySession.instance_context_id == context_id,
+                AssemblySession.status == "scanning",
+                AssemblySession.lease_until > datetime.now(UTC),
+            )
+            .limit(1)
+        ):
+            raise Conflict("Откройте окно сборки для передачи данных Wildberries")
 
     def _until(self):
         return datetime.now(UTC) + timedelta(seconds=self.lease_seconds)
@@ -344,7 +375,7 @@ class Assembly:
             "account_title": label.title,
             "marketplace": label.marketplace,
             "market_title": market_title(label.marketplace),
-            "shipping_supported": label.marketplace in ("ozon", "yandex", "avito"),
+            "shipping_supported": label.marketplace in ("ozon", "yandex", "avito", "wildberries"),
             "posting_number": row.posting_number,
             "status": status,
             "revision": row.revision,
@@ -456,7 +487,7 @@ class Assembly:
         labels = {
             a.id: a
             for a in self.connections.account_labels(actor, section="pack")
-            if a.active and a.marketplace in ("ozon", "yandex", "avito")
+            if a.active and a.marketplace in ("ozon", "yandex", "avito", "wildberries")
         }
         with self.db.transaction() as tx:
             _, rows = self.orders.packing_candidates(tx, account_id=account_id, account_ids=labels, limit=50)
@@ -647,7 +678,7 @@ class Assembly:
             a.id: a.credential_revision
             for a in self.connections.account_labels(actor, section="pack")
             if a.active
-            and a.marketplace in ("ozon", "yandex", "avito")
+            and a.marketplace in ("ozon", "yandex", "avito", "wildberries")
             and (account_id is None or a.id == account_id)
         }
 
@@ -1033,7 +1064,7 @@ class Assembly:
             return
         data = self.instances.view(tx, row.instance_context_id, manifest)
         if data["can_verify"] or data.get("can_complete_sticker"):
-            self.documents.request(tx, source, row.shipment_id)
+            self.documents.request(tx, source, row.shipment_id, assembly_ready=True)
 
     def instance_data_ready(self, tx, context):
         """Run under the order lock when the worker has confirmed the current data."""
@@ -1147,7 +1178,12 @@ class Assembly:
                 return row, error
             if row.status != "scanning":
                 return row, _result(False, "Дождитесь проверки отправления", "not_scanning")
-            if self.readiness and self.orders.packing_label_matches(tx, row.shipment_id, code):
+            market = self.connections.account_label(tx, row.account_id).marketplace
+            if (
+                self.readiness
+                and (market != "wildberries" or code == "WB-" + row.posting_number)
+                and self.orders.packing_label_matches(tx, row.shipment_id, code)
+            ):
                 return self._begin_ready(tx, row, sticker=True)
             return row, self._count(tx, actor, row, manifest, code)
 
@@ -1219,6 +1255,19 @@ class Assembly:
             return row, _result(False, "Сначала отсканируйте все товары", "incomplete")
         if self.readiness is None:
             raise DomainError("Операция готовности не настроена")
+        market = self.connections.account_label(tx, row.account_id).marketplace
+        if (
+            finish
+            and market == "wildberries"
+            and (
+                not sticker
+                or not self.documents
+                or not any(label["status"] == "ready" for label in self.documents.view(tx, [row.shipment_id]))
+            )
+        ):
+            return row, _result(
+                False, "Наклейте и отсканируйте стикер панели Wildberries", "sticker_required"
+            )
         data = self.instances.view(tx, row.instance_context_id, manifest)
         if data.get("can_complete_sticker") and not sticker:
             return row, _result(False, data["message"], "sticker_required")
@@ -1549,7 +1598,7 @@ class Assembly:
             ]
             for shipment_id in targets:
                 self.orders.packing_lock(tx, shipment_id)
-                self.documents.request(tx, source, shipment_id, retry=True)
+                self.documents.request(tx, source, shipment_id, retry=True, assembly_ready=True)
             row.revision += 1
             return row, _result(True, "Получаем стикер площадки", "label_queued")
 

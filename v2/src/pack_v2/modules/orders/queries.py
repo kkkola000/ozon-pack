@@ -46,7 +46,8 @@ def views(tx, rows, catalog, *, history=False):
                 line.offer_id,
                 line.match_state,
                 card.image_url if card else None,
-                card.codes if card else (),
+                tuple(r["value"] for r in line.references if r["kind"] == "wb_barcode")
+                or (card.codes if card else ()),
                 tuple(line.required_fields),
                 tuple(line.optional_fields),
                 line.source_present,

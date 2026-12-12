@@ -196,7 +196,7 @@
 
         for (const unit of extra?.units || []) for (const entry of unit.extra || []) {
           const form=make('form','assembly-gtd'), field=make('input');
-          const title={rnpt:'Указать РНПТ',weight:'Вес, г',imei:'Указать IMEI'}[entry.field];
+          const title={rnpt:'Указать РНПТ',weight:'Вес, г',imei:'Указать IMEI',origin_country:'Код страны происхождения'}[entry.field];
           field.type=entry.field==='weight'?'number':'text';field.value=entry.value;field.placeholder=title;field.setAttribute('aria-label',title);field.autocomplete='off';field.maxLength=100;
           if(entry.field==='weight')field.step=session.marketplace==='ozon'?'any':'1';
           field.disabled=!unit.scanned||paused||session.status!=='scanning'||['prepared','checking','uncertain'].includes(session.data?.status);
@@ -244,7 +244,7 @@
     const verify = root.querySelector('[data-assembly-action=complete], [data-assembly-action=verify]');
     verify.dataset.assemblyAction = session.shipping_supported === false ? 'verify' : 'complete';
     verify.textContent = session.shipping_supported === false ? 'Проверить товары' : 'Завершить сборку';
-    verify.hidden = Boolean(session.readiness?.children?.length) || !['scanning', ...(session.shipping_supported === false ? [] : ['verified'])].includes(session.status);
+    verify.hidden = session.marketplace === 'wildberries' || Boolean(session.readiness?.children?.length) || !['scanning', ...(session.shipping_supported === false ? [] : ['verified'])].includes(session.status);
     verify.disabled = busy || paused || Boolean(layoutDraft) || queue.length > 0 || session.need === 0 || session.scanned !== session.need || session.data?.can_verify === false;
     root.querySelector('[data-assembly-action=check_data]').hidden = !['uncertain', 'rejected'].includes(session.data?.status);
     root.querySelector('[data-assembly-action=cancel]').disabled = busy || paused || queue.length > 0;

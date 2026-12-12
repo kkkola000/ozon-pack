@@ -1,7 +1,9 @@
+import json
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from cryptography.fernet import InvalidToken
 from sqlalchemy import select
 
 from pack_v2.infrastructure.jobs import ClaimedJob
@@ -45,7 +47,7 @@ class Orders:
                 select(ShipmentRef.shipment_id).where(
                     ShipmentRef.value == code,
                     ShipmentRef.account_id.in_(account_ids),
-                    ShipmentRef.kind.not_in(("campaign_id", "layout_digest")),
+                    ShipmentRef.kind.not_in(("campaign_id", "layout_digest", "wb_meta", "wb_b2b")),
                 )
             )
         )
@@ -302,7 +304,9 @@ class Orders:
         codes = self.catalog.print_codes(tx, {r.offer_id for r in rows if r.offer_id}, prefix)
         result = []
         for row in rows:
-            code = codes.get(row.offer_id)
+            code = next(
+                (r["value"] for r in row.references if r["kind"] == "wb_barcode"), codes.get(row.offer_id)
+            )
             if code:
                 if len(result) + row.quantity > 500:
                     raise DomainError("За один раз можно напечатать не больше 500 товарных штрихкодов")
@@ -345,6 +349,7 @@ class Orders:
     def __init__(self, db, connections, catalog: Catalog, *, lookback_days=30):
         self.db, self.connections, self.catalog = db, connections, catalog
         connections.avito_resolver = self.avito_identity
+        connections.wildberries_resolver = self.wildberries_shipments
         self.lookback_days = lookback_days
         self.on_observed = None
         options = dict(
@@ -386,6 +391,13 @@ class Orders:
             scope=lambda model: model.mode == "assembly",
             prepare_run=lambda tx, source, automatic, now: self._prepare_window(tx, source, now, "assembly"),
         )
+
+    def wildberries_shipments(self, source, numbers):
+        from .wildberries import saved_shipments
+
+        with self.db.transaction() as tx:
+            self.connections.lock_source(tx, source)
+            return saved_shipments(tx, source, numbers)
 
     def _prepare(self, tx, source, prefer_incremental, now):
         last_full = tx.scalar(
@@ -602,7 +614,7 @@ class Orders:
                 .where(
                     ShipmentRef.shipment_id == shipment_id,
                     ShipmentRef.value == code,
-                    ShipmentRef.kind.not_in(("campaign_id", "layout_digest")),
+                    ShipmentRef.kind.not_in(("campaign_id", "layout_digest", "wb_meta", "wb_b2b")),
                 )
                 .limit(1)
             )
@@ -634,9 +646,49 @@ class Orders:
         self._apply_page(tx, run, (snapshot,))
         tx.flush()
 
+    def _save_delivery(self, tx, run, snapshots):
+        from .models import Shipment, ShipmentRef
+
+        by_number = {snapshot.source_id: snapshot for snapshot in snapshots if snapshot.delivery_details}
+        stored = tx.execute(
+            select(ShipmentRef.value, Shipment)
+            .join(Shipment, Shipment.id == ShipmentRef.shipment_id)
+            .where(
+                ShipmentRef.account_id == run.account_id,
+                ShipmentRef.kind == "posting_number",
+                ShipmentRef.authoritative.is_(True),
+                ShipmentRef.value.in_(by_number),
+            )
+        )
+        for number, row in stored:
+            snapshot = by_number[number]
+            if row.observed_at == snapshot.observed_at:
+                delivery = self._open_delivery(row)
+                updated = {**delivery, **snapshot.delivery_details}
+                if updated != delivery:
+                    row.encrypted_delivery = self.connections.box.seal(json.dumps(updated).encode())
+
+    def _open_delivery(self, row):
+        if row.encrypted_delivery is None:
+            return {}
+        try:
+            return json.loads(self.connections.box.open(row.encrypted_delivery))
+        except (InvalidToken, ValueError):
+            return {}
+
+    def delivery(self, actor, shipment_id):
+        from .models import Shipment
+
+        actor.require("orders")
+        with self.db.transaction() as tx:
+            row = tx.get(Shipment, shipment_id)
+            return self._open_delivery(row) if row else {}
+
     def _apply_page(self, tx, run, snapshots):
         store.apply_page(tx, run, snapshots, self.catalog)
         tx.flush()
+        if any(snapshot.delivery_details for snapshot in snapshots):
+            self._save_delivery(tx, run, snapshots)
         if self.on_observed:
             for snapshot in snapshots:
                 ids = self.packing_ids(tx, run.account_id, {snapshot.source_id})
@@ -857,6 +909,22 @@ class Orders:
             )
             if not pending:
                 break
+            if context.source.marketplace == "wildberries":
+                snapshots = reader.get_shipments(number for _, number in pending)
+                context.page(
+                    ReadPage(context.source, "shipments", tuple(snapshots.values()), None, True),
+                    self._apply_page,
+                )
+                missing = [sid for sid, number in pending if number not in snapshots]
+                if missing:
+
+                    def mark_missing(tx, run, missing=missing):
+                        for sid in missing:
+                            store.missing(tx, run, sid)
+
+                    context.write(mark_missing)
+                after = pending[-1][0]
+                continue
             for shipment_id, number in pending:
                 snapshot = reader.get_shipment(number)
                 if snapshot is None:

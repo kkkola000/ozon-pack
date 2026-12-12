@@ -11,8 +11,10 @@ KINDS = {
     "pack:sheet": "Лист заказов А4",
     "returns:sheet": "Лист возвратов А4",
     "returns:act": "Акт возврата А4",
+    "wildberries:label": "Wildberries eDBS: стикеры панели",
 }
 A4_KINDS = ("pack:sheet", "returns:sheet", "returns:act")
+MAX_PROFILES = 20
 
 
 def default_profiles():
@@ -58,7 +60,7 @@ def profile(kind, *, size="58x40", printer="", orientation="", width=58, height=
 
 
 def validate(values):
-    if not isinstance(values, list) or not 2 <= len(values) <= 16:
+    if not isinstance(values, list) or not 2 <= len(values) <= MAX_PROFILES:
         raise DomainError("Настройте стикеры Ozon и один общий принтер Честного знака")
     try:
         rows = [profile(**value) for value in values]
@@ -70,13 +72,15 @@ def validate(values):
         rows.append(profile("yandex:label", size="75x120"))
     if not any(r["kind"] == "avito:label" for r in rows):
         rows.append(profile("avito:label", size="100x150"))
+    if not any(r["kind"] == "wildberries:label" for r in rows):
+        rows.append(profile("wildberries:label"))
     for kind in A4_KINDS:
         found = [r for r in rows if r["kind"] == kind]
         if len(found) > 1:
             raise DomainError("Для каждого документа А4 укажите один принтер")
         if not found:
             rows.append(profile(kind, size="a4"))
-    for kind in ("ozon:label", "yandex:label", "avito:label"):
+    for kind in ("ozon:label", "yandex:label", "avito:label", "wildberries:label"):
         labels = [r for r in rows if r["kind"] == kind]
         if not 1 <= len(labels) <= 4 or len({(r["width"], r["height"]) for r in labels}) != len(labels):
             raise DomainError("Укажите от одного до четырёх разных размеров ярлыков каждой площадки")

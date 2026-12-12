@@ -15,6 +15,10 @@ from . import pdf, profiles, signing
 from .models import PrintJob, PrintSettings
 
 
+def internal_shipment_label(code):
+    return pdf.labels([code], *profiles.PAPER["58x40"])
+
+
 class Printing:
     @staticmethod
     def import_settings(tx, values):
@@ -212,7 +216,7 @@ class Printing:
         kind = market + ":label"
         codes = (
             self.orders.print_codes(
-                tx, source["shipment_id"], prefix={"ozon": "OZN", "yandex": "MRKT", "avito": ""}[market]
+                tx, source["shipment_id"], prefix={"ozon": "OZN", "yandex": "MRKT"}.get(market, "")
             )
             if setup.product_barcodes
             else []
@@ -408,7 +412,7 @@ class Printing:
             ):
                 raise Conflict("Стикер недоступен. Проверьте сканы товаров и обязательные данные")
         source = None
-        if row.label_id and row.kind in ("ozon:label", "yandex:label", "avito:label"):
+        if row.label_id and row.kind in ("ozon:label", "yandex:label", "avito:label", "wildberries:label"):
             source = self.documents.print_source(
                 tx, row.label_id, row.generation, archived=row.section == "stickers", content=content
             )
@@ -453,7 +457,7 @@ class Printing:
             else pdf.sample(profile)
             if section == "test"
             else pdf.prepend(source["data"], products)
-            if kind in ("ozon:label", "yandex:label", "avito:label")
+            if kind in ("ozon:label", "yandex:label", "avito:label", "wildberries:label")
             else pdf.labels(codes, profile["width"], profile["height"], marking=True)
         )
         return pdf.fit(data, profile)
