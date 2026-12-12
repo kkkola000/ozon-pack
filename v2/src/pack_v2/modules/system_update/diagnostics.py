@@ -85,7 +85,9 @@ def _audit_note(row, accounts):
     parts.extend(
         _details(details, ("code", "kind", "state", "status", "method", "route", "type", "incident"))
     )
-    parts.extend(_details(details.get("api_error") or {}, ("kind", "reason", "field", "http_status")))
+    parts.extend(
+        _details(details.get("api_error") or {}, ("kind", "method", "reason", "field", "http_status"))
+    )
     parts.extend(_details(details.get("db_error") or {}, ("sqlstate", "table", "column", "constraint")))
     message = details.get("message")
     if message in ("Конфликт идентификаторов. Загрузка остановлена", "База данных временно недоступна"):

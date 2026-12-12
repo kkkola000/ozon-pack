@@ -1,12 +1,13 @@
 """Read eDBS assignments, retaining the saved composition once WB removes it from /new."""
 
 from dataclasses import replace
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from pack_v2.integrations.reading import (
     WORKING_STATES,
     LineSnapshot,
+    ReadError,
     ReadPage,
     ShipmentSnapshot,
 )
@@ -36,35 +37,78 @@ WB_CANCELLED = {
 }
 
 
-def safe_text(value, maximum=256):
+def safe_text(value, maximum=256, *, field=None):
     if not isinstance(value, str) or not 1 <= len(value) <= maximum or not value.isprintable():
-        raise error()
+        raise error(reason="field_format", field=field)
     return value
 
 
-def deadline(row):
-    if not row or not row.get("dDate") or not row.get("dTimeTo"):
-        return None
+def assignments(rows, operation, on_invalid):
+    result = {}
+    for row in rows:
+        if str(row.get("deliveryType")).casefold() != "edbs":
+            continue
+        try:
+            key = str(order_id(row.get("id"), operation=operation))
+        except ReadError as failure:
+            if on_invalid is None:
+                raise
+            on_invalid(failure)
+            continue
+        if key in result:
+            raise error("pagination", operation=operation, field="id")
+        result[key] = row
+    return result
+
+
+def delivery_slot(row):
+    """An optional courier window must not prevent importing the assignment."""
+    if not row:
+        return {}
     try:
-        day = datetime.strptime(row["dDate"], "%Y-%m-%d").date()
-        end = time.fromisoformat(row["dTimeTo"])
-        if end.tzinfo is not None:
-            raise ValueError
-        return datetime.combine(day, end, ZoneInfo("Europe/Moscow")).astimezone(UTC)
-    except (ValueError, TypeError):
-        raise error() from None
+        day = date.fromisoformat(row["dDate"].split("T", 1)[0])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return {}
+    result = {"date": day.isoformat()}
+    for key, field in (("from", "dTimeFrom"), ("to", "dTimeTo")):
+        value = row.get(field)
+        if value in ("24:00", "24:00:00") and key == "to":
+            result[key] = "24:00"
+        elif value:
+            try:
+                parsed = time.fromisoformat(value)
+            except (TypeError, ValueError):
+                continue
+            if parsed.tzinfo is None:
+                result[key] = parsed.isoformat(timespec="seconds" if parsed.second else "minutes")
+    return result
+
+
+def deadline(slot):
+    if not slot.get("to"):
+        return None
+    day = date.fromisoformat(slot["date"])
+    if slot["to"] == "24:00":
+        day, end = day + timedelta(days=1), time.min
+    else:
+        end = time.fromisoformat(slot["to"])
+    return datetime.combine(day, end, ZoneInfo("Europe/Moscow")).astimezone(UTC)
 
 
 def status_fields(row):
     errors = row.get("errors")
+    if errors is None:
+        errors = []
     if not isinstance(errors, list) or any(not isinstance(item, dict) for item in errors):
-        raise error()
+        raise error(reason="field_format", field="errors")
     if errors:
-        if all(item.get("code") == 404 for item in errors):
+        if all(item.get("code") in (404, "404") for item in errors):
             return None
-        raise error("invalid_request")
-    seller = safe_text(row.get("supplierStatus"), 64)
-    wb = safe_text(row.get("wbStatus"), 64)
+        raise error("invalid_request", field="errors")
+    if "isError" in row and row["isError"] is not False:
+        raise error("invalid_request", field="errors")
+    seller = safe_text(row.get("supplierStatus"), 64, field="supplierStatus")
+    wb = safe_text(row.get("wbStatus"), 64, field="wbStatus")
     state = (
         "cancelled" if wb in WB_CANCELLED else "delivered" if wb == "sold" else STATES.get(seller, "unknown")
     )
@@ -74,16 +118,6 @@ def status_fields(row):
         "state": state,
         "cancelled_before_delivery": state == "cancelled"
         and seller in ("new", "confirm", "cancel", "cancel_missed_call"),
-    }
-
-
-def delivery_slot(row):
-    if not row:
-        return {}
-    return {
-        key: safe_text(row[field], 10)
-        for key, field in (("date", "dDate"), ("from", "dTimeFrom"), ("to", "dTimeTo"))
-        if row.get(field)
     }
 
 
@@ -106,37 +140,41 @@ class WildberriesReadAdapter:
     def iter_catalog(self, *, cursor=""):
         return iter_catalog(self.http, self.source, cursor=cursor)
 
-    def new_orders(self):
+    def iter_returns(self, since, until):
+        from .returns import iterate
+
+        return iterate(self.http, self.source, since, until)
+
+    def new_orders(self, on_invalid=None):
         if self.new is None:
             observed_at = datetime.now(UTC)
-            orders = {}
-            for row in self.http.rows(NEW):
-                if row.get("deliveryType") != "edbs":
-                    continue
-                key = str(order_id(row.get("id")))
-                if key in orders:
-                    raise error("pagination")
-                orders[key] = row
+            orders = assignments(self.http.rows(NEW), NEW, on_invalid)
             self.new, self.new_observed_at = orders, observed_at
         return self.new
 
-    def shipment(self, row, status, date=None, *, observed_at=None):
+    def shipment(self, row, status, date=None, *, observed_at=None, operation=NEW):
+        try:
+            return self._shipment(row, status, date, observed_at)
+        except ReadError as failure:
+            raise failure.at(operation) from None
+
+    def _shipment(self, row, status, date, observed_at):
         number = str(order_id(row.get("id")))
-        article = safe_text(row["article"]) if row.get("article") else None
-        product = str(order_id(row.get("nmId")))
+        article = safe_text(row["article"], field="article") if row.get("article") else None
+        product = str(order_id(row.get("nmId", row.get("nmID")), field="nmId"))
         codes = row.get("skus")
+        if codes is None:
+            codes = []
         meta = row.get("requiredMeta")
         if meta is None:
             meta = []
         options = row.get("options") or {}
-        if (
-            not isinstance(codes, list)
-            or len(codes) > 1000
-            or not isinstance(meta, list)
-            or len(meta) > 30
-            or not isinstance(options, dict)
-        ):
-            raise error()
+        if not isinstance(codes, list) or len(codes) > 1000:
+            raise error(reason="field_format", field="skus")
+        if not isinstance(meta, list) or len(meta) > 30:
+            raise error(reason="field_format", field="requiredMeta")
+        if not isinstance(options, dict):
+            raise error(reason="field_format", field="options")
         fields = {
             "substatus",
             "processing_started_at",
@@ -148,7 +186,8 @@ class WildberriesReadAdapter:
             fields.add("deadline")
         refs = [Ref("posting_number", number, True), Ref("label_barcode", "WB-" + number, origin="edbs")]
         refs.extend(
-            Ref("wb_meta", key, origin="edbs-meta") for key in sorted({safe_text(k, 40) for k in meta})
+            Ref("wb_meta", key, origin="edbs-meta")
+            for key in sorted({safe_text(k, 40, field="requiredMeta") for k in meta})
         )
         if options.get("isB2b") is True:
             refs.append(Ref("wb_b2b", "true", origin="edbs-meta"))
@@ -157,23 +196,31 @@ class WildberriesReadAdapter:
         product_refs = [Ref("item_id", product), Ref("product_id", product)]
         if article:
             product_refs.append(Ref("offer_id", article))
-        product_refs.extend(Ref("wb_barcode", code) for code in sorted({safe_text(c) for c in codes}))
-        warehouse = str(order_id(row.get("warehouseId")))
+        barcodes = {
+            safe_text(str(c) if type(c) is int and c > 0 else c, 512, field="skus")
+            for c in codes
+            if c not in (None, "")
+        }
+        product_refs.extend(Ref("wb_barcode", code) for code in sorted(barcodes))
+        warehouse_id = row.get("warehouseId", row.get("warehouseID"))
+        warehouse = (
+            None if warehouse_id in (None, 0, "0") else str(order_id(warehouse_id, field="warehouseId"))
+        )
         started = moment(row.get("createdAt"))
         if started is None:
-            raise error()
+            raise error(reason="field_format", field="createdAt")
         address = row.get("address") or {}
         if not isinstance(address, dict):
-            raise error()
+            raise error(reason="field_format", field="address")
         delivery = delivery_slot(date)
-        if address.get("fullAddress"):
-            delivery["address"] = safe_text(address["fullAddress"], 2000)
+        if isinstance(address.get("fullAddress"), str) and address["fullAddress"].strip():
+            delivery["address"] = safe_text(" ".join(address["fullAddress"].split()), 2000, field="address")
         # One WB assembly assignment corresponds to one physical unit. The group is an alias.
         order_refs = [Ref("order_id", number, True)]
         if row.get("orderUid"):
-            order_refs.append(Ref("wb_order_uid", safe_text(row["orderUid"])))
+            order_refs.append(Ref("wb_order_uid", safe_text(row["orderUid"], field="orderUid")))
         if row.get("rid"):
-            order_refs.append(Ref("wb_rid", safe_text(row["rid"])))
+            order_refs.append(Ref("wb_rid", safe_text(row["rid"], field="rid")))
         line = LineSnapshot(
             number,
             tuple(product_refs),
@@ -192,10 +239,10 @@ class WildberriesReadAdapter:
             references=tuple(refs),
             transition_failed=False,
             items=(line,),
-            deadline=deadline(date),
+            deadline=deadline(delivery),
             processing_started_at=started,
             warehouse_id=warehouse,
-            warehouse_name="Склад WB " + warehouse,
+            warehouse_name="Склад WB " + warehouse if warehouse else None,
             parent_reference=None,
             related_references=(),
             package_count_hint=1,
@@ -212,36 +259,61 @@ class WildberriesReadAdapter:
         for part in range(0, len(ids), 100):
             chunk = ids[part : part + 100]
             for row in self.http.rows(DATES, payload={"orders": chunk}):
-                key = order_id(row.get("id"))
+                key = order_id(row.get("id", row.get("orderId")), operation=DATES)
                 if key not in chunk or key in result:
-                    raise error()
+                    raise error(operation=DATES, reason="posting_mismatch", field="id")
                 result[key] = row
         return result
 
-    def _statuses(self, numbers):
+    def _statuses(self, numbers, on_invalid=None):
         ids = list(map(order_id, numbers))
         for part in range(0, len(ids), 1000):
             for key, row in self.http.batch(STATUS, ids[part : part + 1000]).items():
-                yield str(key), status_fields(row)
+                try:
+                    status = status_fields(row)
+                except ReadError as failure:
+                    if on_invalid is None:
+                        raise failure.at(STATUS) from None
+                    on_invalid(failure.at(STATUS))
+                    continue
+                yield str(key), status
 
     def iter_shipments(self, since, until, *, cursor="", states=WORKING_STATES):
-        rows = self.new_orders() if not cursor else {}
+        # Persist well-formed siblings. A partial read must still fail before reconciliation.
+        first_failure = None
+
+        def on_invalid(failure):
+            nonlocal first_failure
+            first_failure = first_failure or failure
+
+        rows = self.new_orders(on_invalid) if not cursor else {}
         if states is None or "awaiting_assembly" in states:
             numbers = tuple(rows)
             for start in range(0, len(numbers), 100):
                 chunk = numbers[start : start + 100]
-                dates = self._dates(chunk)
-                snapshots = tuple(
-                    self.shipment(
-                        rows[n],
-                        status_fields({"supplierStatus": "new", "wbStatus": "waiting", "errors": []}),
-                        dates.get(int(n), {}),
-                        observed_at=self.new_observed_at,
-                    )
-                    for n in chunk
-                )
-                yield ReadPage(self.source, "shipments", snapshots, None, False)
+                try:
+                    dates = self._dates(chunk)
+                except ReadError as failure:
+                    if failure.kind not in ("invalid_response", "incomplete"):
+                        raise
+                    dates = {}
+                    on_invalid(failure)
+                status = status_fields({"supplierStatus": "new", "wbStatus": "waiting"})
+                snapshots = []
+                for n in chunk:
+                    try:
+                        snapshots.append(
+                            self.shipment(
+                                rows[n], status, dates.get(int(n)), observed_at=self.new_observed_at
+                            )
+                        )
+                    except ReadError as failure:
+                        on_invalid(failure)
+                if snapshots:
+                    yield ReadPage(self.source, "shipments", tuple(snapshots), None, False)
         if states is not None:
+            if first_failure:
+                raise first_failure
             yield ReadPage(self.source, "shipments", (), None, True)
             return
         while since <= until:
@@ -249,7 +321,7 @@ class WildberriesReadAdapter:
             next_page, seen = int(cursor or 0), set()
             for _ in range(1000):
                 if next_page in seen:
-                    raise error("pagination")
+                    raise error("pagination", operation=BASE, field="next")
                 seen.add(next_page)
                 page = self.http.request(
                     BASE,
@@ -261,31 +333,50 @@ class WildberriesReadAdapter:
                     },
                 )
                 values, following = page.get("orders"), page.get("next")
-                if not isinstance(values, list) or type(following) is not int or following < 0:
-                    raise error("incomplete")
+                if "orders" in page and values is None:
+                    values = []
+                if not isinstance(values, list):
+                    raise error("incomplete", operation=BASE, field="orders")
+                if (
+                    isinstance(following, str)
+                    and following.isascii()
+                    and following.isdigit()
+                    and len(following) <= 19
+                ):
+                    following = int(following)
+                if type(following) is not int or following < 0:
+                    raise error("incomplete", operation=BASE, field="next")
                 if not values:
                     break
                 if any(not isinstance(row, dict) for row in values):
-                    raise error()
-                saved = {
-                    str(order_id(row.get("id"))): row for row in values if row.get("deliveryType") == "edbs"
-                }
-                snapshots = tuple(
-                    self.shipment(saved[n], status) for n, status in self._statuses(saved) if status
-                )
+                    raise error(operation=BASE, field="orders", reason="field_format")
+                saved = assignments(values, BASE, on_invalid)
+                snapshots = []
+                for n, status in self._statuses(saved, on_invalid):
+                    if status:
+                        try:
+                            snapshots.append(self.shipment(saved[n], status, operation=BASE))
+                        except ReadError as failure:
+                            on_invalid(failure)
                 if snapshots:
                     yield ReadPage(
-                        self.source, "shipments", snapshots, str(following) if following else None, False
+                        self.source,
+                        "shipments",
+                        tuple(snapshots),
+                        str(following) if following else None,
+                        False,
                     )
                 if not following:
                     break
                 next_page = following
             else:
-                raise error("pagination")
+                raise error("pagination", operation=BASE, field="next")
             cursor = ""
             if end == until:
                 break
             since = end + timedelta(seconds=1)
+        if first_failure:
+            raise first_failure
         yield ReadPage(self.source, "shipments", (), None, True)
 
     def get_shipments(self, numbers, *, dates=True):
@@ -313,11 +404,12 @@ class WildberriesReadAdapter:
                 result[number] = self.shipment(sources[number], status, date, observed_at=observed_at)
             else:
                 stored = saved[number]
+                slot = delivery_slot(date)
                 result[number] = replace(
                     stored,
                     observed_at=observed_at,
-                    deadline=deadline(date) if date else stored.deadline,
-                    delivery_details=delivery_slot(date) or None,
+                    deadline=deadline(slot) if slot else stored.deadline,
+                    delivery_details=slot or None,
                     **status,
                 )
         return result

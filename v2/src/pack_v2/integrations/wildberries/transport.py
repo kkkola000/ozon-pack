@@ -1,4 +1,4 @@
-"""Authenticated Wildberries Marketplace and Content requests."""
+"""Authenticated Wildberries Marketplace, Content and Analytics requests."""
 
 import time
 from datetime import UTC, datetime
@@ -18,6 +18,8 @@ DATES = BASE + "/delivery-date"
 CLIENT = BASE + "/client"
 META = BATCH + "/meta/details"
 CARDS = "/content/v2/get/cards/list"
+RETURNS = "/api/analytics/v1/item-returns"
+ANALYTICS_PING = "/ping"
 MUTATIONS = {
     BATCH + suffix
     for suffix in (
@@ -35,11 +37,11 @@ def error(kind="invalid_response", **kwargs):
     return ReadError(kind, marketplace=MARKET, **kwargs)
 
 
-def order_id(value):
+def order_id(value, *, field="id", operation=None):
     if type(value) is str and value.isascii() and value.isdigit() and len(value) <= 19:
         value = int(value)
     if type(value) is not int or not 0 < value < 2**63:
-        raise error()
+        raise error(operation=operation, reason="field_format", field=field)
     return value
 
 
@@ -59,6 +61,12 @@ class WildberriesTransport:
         self.client.close()
 
     def request(self, path, *, params=None, payload=None):
+        try:
+            return self._request(path, params=params, payload=payload)
+        except ReadError as failure:
+            raise failure.at(path) from None
+
+    def _request(self, path, *, params, payload):
         intervals = {DATES: 0.6, CLIENT: 0.6, CARDS: 0.6}
         cadence = (
             1 if path in MUTATIONS or self.last and self.last[0] in MUTATIONS else intervals.get(path, 0.2)
@@ -66,7 +74,11 @@ class WildberriesTransport:
         if self.last:
             self.wait(max(cadence - (time.monotonic() - self.last[1]), 0))
         self.last = (path, time.monotonic())
-        url = "https://content-api.wildberries.ru" + CARDS if path == CARDS else path
+        url = path
+        if path == CARDS:
+            url = "https://content-api.wildberries.ru" + path
+        elif path in (RETURNS, ANALYTICS_PING):
+            url = "https://seller-analytics-api.wildberries.ru" + path
         try:
             result = self.client.request(
                 "GET" if payload is None else "POST", url, params=params, json=payload
@@ -75,6 +87,8 @@ class WildberriesTransport:
             raise error("unavailable", reason="timeout") from None
         except httpx.RequestError:
             raise error("unavailable", reason="connection") from None
+        if path == RETURNS and result.status_code == 204:
+            return {"count": 0, "report": []}
         if result.status_code != 200:
             status = result.status_code
             kind = {
@@ -88,6 +102,8 @@ class WildberriesTransport:
                 result.headers.get("X-Ratelimit-Retry") or result.headers.get("Retry-After"),
                 datetime.now(UTC),
             )
+            if path == RETURNS and status == 429 and delay is None:
+                delay = 60
             raise error(kind, status=status, retry_after=delay)
         if len(result.content) > 16 * 1024**2:
             raise error(reason="response_too_large")
@@ -96,26 +112,30 @@ class WildberriesTransport:
         except ValueError:
             raise error(reason="invalid_json") from None
         if not isinstance(data, dict):
-            raise error()
+            raise error(reason="response_format")
+        if path in (NEW, BASE, DATES, STATUS, RETURNS) and (data.get("error") or data.get("errors")):
+            raise error(reason="api_error")
         return data
 
     def rows(self, path, *, params=None, payload=None):
         data = self.request(path, params=params, payload=payload)
         values = data.get("orders")
+        if path in (NEW, DATES) and "orders" in data and values is None:
+            return []
         if not isinstance(values, list) or any(not isinstance(row, dict) for row in values):
-            raise error("incomplete")
+            raise error("incomplete", operation=path, field="orders")
         return values
 
     def batch(self, path, ids):
         expected = set(ids)
         results = {}
         for row in self.rows(path, payload={"ordersIds": ids}):
-            key = order_id(row.get("orderId"))
+            key = order_id(row.get("orderId", row.get("orderID")), field="orderId", operation=path)
             if key not in expected or key in results:
-                raise error()
+                raise error(operation=path, reason="posting_mismatch", field="orderId")
             results[key] = row
         if results.keys() != expected:
-            raise error("incomplete")
+            raise error("incomplete", operation=path, field="orderId")
         return results
 
     def mutate(self, suffix, identifier, payload):

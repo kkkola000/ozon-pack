@@ -163,7 +163,11 @@ def apply_page(tx, run, snapshots, catalog):
             order = Order(id=uuid4(), account_id=account_id, revision=0)
             orders[order.id] = order
             tx.add(order)
-        for ref in identity_refs:
+        # The seller return report uses the assignment's rid as srid. Keep it
+        # as a non-unique lookup only, never as the primary identity of an order.
+        for ref in snapshot.order_references:
+            if not ref.authoritative and ref.kind != "wb_rid":
+                continue
             key = (order.id, ref.kind, ref.value)
             if key not in all_order_refs:
                 tx.add(
@@ -172,11 +176,12 @@ def apply_page(tx, run, snapshots, catalog):
                         order_id=order.id,
                         kind=ref.kind,
                         value=ref.value,
-                        authoritative=True,
+                        authoritative=ref.authoritative,
                     )
                 )
                 all_order_refs.add(key)
-                order_index[(ref.kind, ref.value)] = order.id
+                if ref.authoritative:
+                    order_index[(ref.kind, ref.value)] = order.id
                 changed_orders.add(order.id)
         fresh = saved is None
         if fresh:

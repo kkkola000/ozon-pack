@@ -8,6 +8,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from pack_v2.integrations.contracts import MARKET_TITLES
 from pack_v2.shared.errors import DomainError
 from pack_v2.web.deps import check_csrf, current
 from pack_v2.web.query import AccountFilter, DayFilter, SyncRequest, msk
@@ -134,7 +135,7 @@ def build_router():
             syncs=service.sync.sync_status(saved.user),
             page_url=lambda number: "/returns?" + urlencode(dict(request.query_params, page=number)),
             today=datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat(),
-            markets={"ozon": "Ozon", "yandex": "Яндекс Маркет", "avito": "Авито"},
+            markets=MARKET_TITLES,
         )
 
     @router.get("/api/v2/returns/daily-preview")

@@ -8,7 +8,13 @@ from pack_v2.integrations.reading import ReadError
 from pack_v2.shared.errors import DomainError
 
 from .catalog import cards_page
-from .transport import NEW, WildberriesTransport
+from .transport import ANALYTICS_PING, NEW, WildberriesTransport, error
+
+
+def check_analytics(client):
+    # A ping checks the token category without spending the return report's quota.
+    if client.request(ANALYTICS_PING).get("Status") != "OK":
+        raise error(operation=ANALYTICS_PING)
 
 
 def seller_id(token):
@@ -40,6 +46,12 @@ class WildberriesAccessChecker:
                     "Каталог товаров",
                     lambda: cards_page(client, {}, limit=1),
                     "Wildberries подтвердил доступ к категории «Контент»",
+                ),
+                self._check(
+                    "returns",
+                    "Возвраты продавцу",
+                    lambda: check_analytics(client),
+                    "Wildberries подтвердил доступ к категории «Аналитика»",
                 ),
             ]
         finally:

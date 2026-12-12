@@ -500,7 +500,11 @@ class Connections:
             market = saved.marketplace
         results = [asdict(item) for item in checker.check(credentials)]
         if market == "wildberries":
-            expected = (("orders", "Заказы eDBS"), ("products", "Каталог товаров"))
+            expected = (
+                ("orders", "Заказы eDBS"),
+                ("products", "Каталог товаров"),
+                ("returns", "Возвраты продавцу"),
+            )
         else:
             expected = (
                 ("orders", "Заказы FBS"),

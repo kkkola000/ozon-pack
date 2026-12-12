@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from pack_v2.infrastructure.error_events import record_error
 from pack_v2.infrastructure.jobs import LeaseLost, Queue, enqueue
 from pack_v2.infrastructure.models import AuditEvent, Job
+from pack_v2.integrations.contracts import MARKET_TITLES
 from pack_v2.integrations.public import AccountSync, ReadError
 from pack_v2.integrations.reading import ExternalReference
 from pack_v2.modules.identity.public import Identity
@@ -186,7 +187,7 @@ class Returns:
         values = {
             a.id: a
             for a in self.connections.account_labels(actor, section=section)
-            if (not active or a.active) and a.marketplace in ("ozon", "yandex", "avito")
+            if (not active or a.active) and a.marketplace in MARKET_TITLES
         }
         if account_id and account_id not in values:
             raise NotFound("Кабинет не найден")
@@ -254,8 +255,9 @@ class Returns:
 
         self.sync.perform(job, process)
 
-    @staticmethod
-    def _complete(tx, run):
+    def _complete(self, tx, run):
+        # WB reports a bounded period, not the complete list of outstanding pickups.
+        bounded = self.connections.account_label(tx, run.account_id).marketplace == "wildberries"
         changed = tx.execute(
             update(ReturnRecord)
             .where(
@@ -263,6 +265,7 @@ class Returns:
                 ReturnRecord.state == "pickup",
                 ReturnRecord.last_run_id != run.id,
                 ReturnRecord.observed_at < run.started_at,
+                ReturnRecord.pickup_until <= run.started_at if bounded else True,
             )
             .values(state="unknown", status_label="Статус не подтверждён. Требуется сверка")
         )
@@ -306,9 +309,16 @@ class Returns:
             ):
                 raise ReadError("invalid_response", marketplace=snapshot.source.marketplace)
             items = []
+            wb = snapshot.source.marketplace == "wildberries"
             for n, item in enumerate(snapshot.items):
                 match = matches[f"{i}:{n}"]
                 card = cards.get(match.offer_id)
+                # A WB card may include every size. Only the returned variant is scannable.
+                codes = (
+                    [value for kind, value in item["references"] if kind == "wb_barcode"]
+                    if wb
+                    else (list(card["codes"]) if card else [])
+                )
                 items.append(
                     dict(
                         item,
@@ -316,7 +326,7 @@ class Returns:
                         name=card["card"].name if card else item["name"],
                         article=card["card"].article if card else item["article"],
                         image_url=card["card"].image_url if card else None,
-                        codes=list(card["codes"]) if card else [],
+                        codes=codes,
                     )
                 )
             with tx.no_autoflush:
@@ -326,6 +336,7 @@ class Returns:
                     snapshot.posting_number,
                     snapshot.external_order_id,
                     snapshot.order_number,
+                    wb_items=items if wb else None,
                 )
             for key in (
                 "posting_number",
@@ -878,7 +889,7 @@ class Returns:
         )
 
     def _create_act(self, tx, actor, account_id, day, return_ids):
-        self.connections.archive_account_lock(tx, account_id)
+        account = self.connections.archive_account_lock(tx, account_id)
         rows = list(
             tx.scalars(
                 select(ReturnRecord)
@@ -905,10 +916,16 @@ class Returns:
         tx.add(act)
         tx.flush()
         order_ids = set()
+        wb = account.marketplace == "wildberries"
         for row in rows:
-            if not row.order_id:
+            if wb or not row.order_id:
                 row.order_id, row.shipment_id = self.orders.return_link(
-                    tx, account_id, row.posting_number, row.external_order_id, row.order_number
+                    tx,
+                    account_id,
+                    row.posting_number,
+                    row.external_order_id,
+                    row.order_number,
+                    wb_items=row.items if wb else None,
                 )
             row.act_id = act.id
             if row.order_id:
@@ -923,7 +940,8 @@ class Returns:
                         name=item["name"],
                         article=item["article"],
                         quantity=item["quantity"],
-                        references=[["barcode", c] for c in item.get("codes", [])] + item["references"],
+                        references=[["barcode", c] for c in item.get("codes", [])]
+                        + ([] if wb else item["references"]),
                         posting_number=row.posting_number
                         or row.external_order_id
                         or row.order_number

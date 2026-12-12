@@ -121,8 +121,15 @@ class Orders:
         return dict(tx.execute(select(Shipment.id, Shipment.state).where(Shipment.id.in_(ids))).all())
 
     @staticmethod
-    def return_link(tx, account_id, posting_number=None, external_order_id=None, order_number=None):
+    def return_link(
+        tx, account_id, posting_number=None, external_order_id=None, order_number=None, *, wb_items=None
+    ):
         from .models import OrderRef, Shipment, ShipmentRef
+
+        if wb_items is not None:
+            from .wildberries import return_link
+
+            return return_link(tx, account_id, posting_number, order_number, wb_items)
 
         found = []
         shipment = None

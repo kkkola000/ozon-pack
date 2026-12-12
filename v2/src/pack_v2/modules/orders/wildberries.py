@@ -10,6 +10,35 @@ from pack_v2.integrations.reading import LineSnapshot, ShipmentSnapshot
 from .models import OrderRef, Shipment, ShipmentItem, ShipmentRef
 
 
+def return_link(tx, account_id, number, srid, items):
+    """Match one assignment in this account and recheck the product before releasing markings."""
+    if not srid or len(items) != 1:
+        return None, None
+    rows = tx.execute(
+        select(Shipment.order_id, Shipment.id, ShipmentItem.references, ShipmentRef.value)
+        .join(OrderRef, OrderRef.order_id == Shipment.order_id)
+        .join(ShipmentItem, ShipmentItem.shipment_id == Shipment.id)
+        .join(ShipmentRef, ShipmentRef.shipment_id == Shipment.id)
+        .where(
+            Shipment.account_id == account_id,
+            OrderRef.kind == "wb_rid",
+            OrderRef.value == srid,
+            ShipmentItem.source_present.is_(True),
+            ShipmentRef.kind == "posting_number",
+            ShipmentRef.authoritative.is_(True),
+        )
+        .limit(2)
+    ).all()
+    if len(rows) != 1:
+        return None, None
+    order_id, shipment_id, refs, posting = rows[0]
+    expected = {(ref["kind"], ref["value"]) for ref in refs}
+    returned = {tuple(pair) for pair in items[0]["references"]}
+    if (number and posting != number) or not returned or not returned.issubset(expected):
+        return None, None
+    return order_id, shipment_id
+
+
 def saved_shipments(tx, source, numbers):
     pairs = list(
         tx.execute(

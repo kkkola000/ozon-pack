@@ -18,7 +18,7 @@ from pack_v2.infrastructure.models import Job
 from pack_v2.integrations.wildberries import access as wb_access
 from pack_v2.integrations.wildberries import catalog
 from pack_v2.integrations.wildberries.reader import WildberriesReadAdapter
-from pack_v2.integrations.wildberries.transport import CARDS, WildberriesTransport
+from pack_v2.integrations.wildberries.transport import ANALYTICS_PING, CARDS, WildberriesTransport
 from pack_v2.modules.catalog.models import CatalogSync, OfferCode
 from pack_v2.modules.orders.models import ShipmentItem
 
@@ -55,6 +55,10 @@ class Content:
         ]
 
     def reply(self, request):
+        if request.url.path == ANALYTICS_PING:
+            assert request.url.host == "seller-analytics-api.wildberries.ru"
+            assert request.headers["Authorization"] == TOKEN
+            return httpx.Response(200, json={"Status": "OK"})
         if request.url.path != CARDS:
             assert request.url.host == "marketplace-api.wildberries.ru"
             return self.remote(request)
@@ -174,6 +178,10 @@ def test_wb_checks_orders_and_content_independently(workflow, content, owner):
     app, _, account = workflow
     content.denied = True
     results = app.connections.verify(owner, account, 0)
-    assert {r["code"]: r["status"] for r in results} == {"orders": "passed", "products": "denied"}
+    assert {r["code"]: r["status"] for r in results} == {
+        "orders": "passed",
+        "products": "denied",
+        "returns": "passed",
+    }
     assert "Контент" in results[1]["message"]
     assert TOKEN not in str(results)

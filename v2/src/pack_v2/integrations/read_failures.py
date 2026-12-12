@@ -5,6 +5,13 @@ from .contracts import market_title
 OPERATIONS = {
     "shipment.read": "Получение отправления",
     "/content/v2/get/cards/list": "Загрузка каталога Wildberries (категория «Контент»)",
+    "/api/v3/dbs/orders/new": "Новые задания Wildberries eDBS",
+    "/api/v3/dbs/orders": "История заданий Wildberries eDBS",
+    "/api/v3/dbs/orders/delivery-date": "Срок доставки Wildberries",
+    "/api/marketplace/v3/dbs/orders/status/info": "Статусы заданий Wildberries",
+    "/api/marketplace/v3/dbs/orders/meta/details": "Требования Wildberries к товару",
+    "/api/analytics/v1/item-returns": "Возвраты Wildberries (категория «Аналитика»)",
+    "/ping": "Доступ Wildberries к категории «Аналитика»",
     "instances.discover": "Получение требований Честного знака и ГТД",
     "instances.submit": "Передача и проверка дополнительных данных",
     "/v3/posting/fbs/get": "Получение отправления",
@@ -18,6 +25,30 @@ OPERATIONS = {
 }
 
 FIELDS = {
+    "id": "ID задания",
+    "orderId": "ID задания",
+    "orders": "список заданий",
+    "next": "курсор следующей страницы",
+    "nmId": "артикул Wildberries",
+    "article": "артикул продавца",
+    "skus": "штрихкоды размера",
+    "requiredMeta": "требования к маркировке",
+    "options": "опции задания",
+    "createdAt": "дата создания задания",
+    "warehouseId": "склад продавца",
+    "address": "адрес доставки",
+    "orderUid": "ID корзины",
+    "rid": "ID заказа Wildberries",
+    "errors": "ошибки задания",
+    "supplierStatus": "статус продавца",
+    "wbStatus": "статус Wildberries",
+    "report": "строки отчёта по возвратам",
+    "count": "число возвратов",
+    "srid": "ID возврата",
+    "returnStatus": "статус возврата",
+    "readyToReturnDt": "дата готовности к выдаче",
+    "completedDt": "дата получения продавцом",
+    "expiredDt": "срок хранения",
     "posting_number": "номер отправления",
     "products": "состав товаров",
     "product_id": "идентификатор товара",
@@ -104,7 +135,11 @@ def explain(default, kind, marketplace, status, operation, reason, field):
         else default
     )
     if operation:
-        if not reason:
+        if marketplace == "wildberries" and reason == "field_format" and field:
+            message = f"Некорректное поле «{FIELDS[field]}» ({field}). Проверьте данные в кабинете WB."
+        elif marketplace == "wildberries" and kind in ("incomplete", "pagination"):
+            message = "Получены неполные данные. Повторите загрузку позже."
+        elif not reason:
             message = BRIEF.get(kind, BRIEF["invalid_response"]).format(market=market)
             message += ". " + ACTIONS.get(kind, ACTIONS["invalid_response"])
         if status is not None and "HTTP" not in message:
