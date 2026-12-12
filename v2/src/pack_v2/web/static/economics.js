@@ -19,6 +19,35 @@
       dirty = false;
     }
   });
+  function expandState(group) {
+    const button = group.querySelector('[data-expand-details]');
+    if (!button) return;
+    const lists = [...group.querySelectorAll('.economics-details:not([hidden])')];
+    const all = lists.every(list => list.open);
+    button.hidden = !lists.length;
+    button.setAttribute('aria-expanded', String(all));
+    button.querySelector('span').textContent = all ? 'Свернуть все' : 'Раскрыть все';
+  }
+
+  root.querySelectorAll('[data-expand-details]').forEach(button => {
+    const group = button.closest('[data-economics-group]');
+    expandState(group);
+    let scheduled = false;
+    group.addEventListener('toggle', () => {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        expandState(group);
+      });
+    }, true);
+    button.addEventListener('click', () => {
+      const expand = button.getAttribute('aria-expanded') !== 'true';
+      group.querySelectorAll('.economics-details:not([hidden])').forEach(list => list.open = expand);
+      expandState(group);
+    });
+  });
+
   if (!editor) return;
 
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
@@ -27,6 +56,8 @@
   const save = editor.querySelector('[data-economics-save]');
   const reset = editor.querySelector('[data-economics-reset]');
   const template = root.querySelector('[data-entry-template]');
+  const customTemplate = root.querySelector('[data-custom-entry-template]');
+  const detailTemplate = root.querySelector('[data-detail-template]');
   const columns = editor.querySelector('[data-economics-blocks]');
   const groups = () => [...columns.querySelectorAll('[data-economics-group]')];
   const addBlockButton = editor.querySelector('[data-add-block]');
@@ -53,7 +84,6 @@
 
   function setEditing(editing) {
     root.toggleAttribute('data-economics-editing', editing);
-    fieldset.disabled = !editing;
     edit.setAttribute('aria-expanded', String(editing));
     if (editing) editor.querySelector('[data-entry-name], [data-add-entry]').focus();
     else edit.focus();
@@ -86,23 +116,28 @@
     return Number.isSafeInteger(amount) && amount <= maxAmount ? amount : NaN;
   }
 
+  function readCell(element) {
+    const name = element.querySelector('[data-entry-name]').value.trim();
+    const value = element.querySelector('[data-entry-amount]').value.trim();
+    const formula = !name.startsWith('=') && value.startsWith('=') ? value : null;
+    const amount = name.startsWith('=') || formula ? NaN : cents(value);
+    return {id: element.dataset.cellId, name, amount: Number.isFinite(amount) ? amount : null, formula};
+  }
+
   function read(group) {
-    return [...group.querySelectorAll('[data-economics-row]')].map(row => {
-      const name = row.querySelector('[data-entry-name]').value.trim();
-      const linked = name.startsWith('=');
-      const value = row.querySelector('[data-entry-amount]').value.trim();
-      const formula = !linked && value.startsWith('=') ? value : null;
-      const amount = linked || formula ? NaN : cents(value);
-      return {
-        id: row.dataset.cellId,
-        block_id: group.dataset.blockId,
-        type: group.dataset.economicsGroup,
-        name,
-        amount: Number.isFinite(amount) ? amount : null,
-        formula,
-      };
+    return [...group.querySelectorAll('[data-economics-row]')].map(element => {
+      const row = {...readCell(element), block_id: group.dataset.blockId, type: group.dataset.economicsGroup};
+      const details = [...element.querySelectorAll('[data-economics-detail]')].map(readCell);
+      if (details.length) {
+        row.details = details;
+        row.formula = null;
+        row.amount = 0; // The server derives the parent from its children.
+      }
+      return row;
     });
   }
+
+  const allCells = rows => rows.flatMap(row => [row, ...(row.details || [])]);
 
   function readBlocks() {
     return groups().map(group => ({
@@ -117,18 +152,21 @@
   const calculated = row => row.formula || row.name.startsWith('=');
 
   function displayTotals(rows, blocks, {amounts = {}, names = {}, errors = {}} = {}, pending = false) {
-    const cells = new Map(rows.map(row => [row.id, row]));
+    const cells = new Map(allCells(rows).map(row => [row.id, row]));
+    const valueOf = row => calculated(row) ? amounts[row.id] : row.amount;
     const sums = new Map(blocks.map(block => [block.id, 0]));
-    columns.querySelectorAll('[data-economics-row]').forEach(element => {
+    columns.querySelectorAll('[data-cell-id]').forEach(element => {
       const row = cells.get(element.dataset.cellId);
       const linked = row.name.startsWith('=');
       const derived = calculated(row);
-      const amount = derived ? amounts[row.id] : row.amount;
+      const amount = row.details
+        ? amounts[row.id] ?? row.details.reduce((sum, part) => sum + (valueOf(part) ?? NaN), 0)
+        : valueOf(row);
       const error = errors[row.id];
       const input = element.querySelector('[data-entry-amount]');
       const nameResult = element.querySelector('[data-entry-name-result]');
-      input.readOnly = linked;
-      if (linked) input.value = Number.isFinite(amount) ? amountInput.format(amount / 100) : '';
+      input.readOnly = linked || Boolean(row.details);
+      if (input.readOnly) input.value = Number.isFinite(amount) ? amountInput.format(amount / 100) : '';
       nameResult.textContent = linked ? names[row.id] || '' : '';
       nameResult.hidden = !nameResult.textContent;
       const output = element.querySelector('[data-entry-result]');
@@ -137,7 +175,10 @@
       output.toggleAttribute('data-error', Boolean(error));
       input.setAttribute('aria-invalid', String(Boolean(error) && !linked));
       element.querySelector('[data-entry-name]').setAttribute('aria-invalid', String(Boolean(error) && linked));
-      sums.set(row.block_id, sums.get(row.block_id) + (Number.isFinite(amount) && !error ? amount : NaN));
+      if (error) element.closest('.economics-details')?.setAttribute('open', '');
+      if (row.block_id) {
+        sums.set(row.block_id, sums.get(row.block_id) + (Number.isFinite(amount) && !error ? amount : NaN));
+      }
     });
     const totalsByKind = {};
     for (const [index, group] of groups().entries()) {
@@ -169,7 +210,7 @@
     cancelCalculation();
     const rows = groups().flatMap(read);
     const blocks = readBlocks();
-    const derived = [...rows.filter(calculated), ...blocks.filter(block => block.formula)];
+    const derived = [...allCells(rows).filter(calculated), ...blocks.filter(block => block.formula)];
     displayTotals(rows, blocks, {}, derived.length > 0);
     if (!derived.length) return;
     const pending = new AbortController();
@@ -177,7 +218,7 @@
     calculationTimer = setTimeout(async () => {
       try {
         const body = JSON.stringify({
-          rows: rows.map(({id, block_id, name, amount, formula}) => ({id, block_id, name, amount, formula})),
+          rows: rows.map(({type, ...cell}) => cell),
           blocks: blocks.map(block => ({...block, title: block.title || 'Без названия'})),
         });
         const result = await request('/api/v2/economics/calculate', 'POST', body, {json: true, signal: pending.signal});
@@ -198,24 +239,36 @@
     message(notice, 'Есть несохранённые изменения');
   }
 
-  function add(entries, group) {
-    if (root.querySelectorAll('[data-economics-row]').length + entries.length > maxRows) {
-      return `В отчёте может быть до ${maxRows} строк`;
+  function syncDetails(parent) {
+    const count = parent.querySelectorAll('[data-economics-detail]').length;
+    const list = parent.querySelector('details');
+    list.hidden = !count;
+    list.open = Boolean(count);
+    parent.querySelector('[data-detail-count]').textContent = count;
+    expandState(parent.closest('[data-economics-group]'));
+  }
+
+  function add(entries, group, parent = null) {
+    if (columns.querySelectorAll('[data-cell-id]').length + entries.length > maxRows) {
+      return `В отчёте может быть до ${maxRows} строк с учётом детализации`;
     }
     if (entries.length > availableIds.length - nextId) {
       return 'Закройте и откройте отчёт заново, чтобы добавить строки';
     }
+    const source = parent ? detailTemplate : group.dataset.economicsGroup === 'custom' ? customTemplate : template;
+    const container = parent ? parent.querySelector('[data-detail-items]') : group.querySelector('[data-economics-entries]');
     let firstInput;
     for (const entry of entries) {
-      const row = template.content.firstElementChild.cloneNode(true);
+      const row = source.content.firstElementChild.cloneNode(true);
       row.dataset.cellId = availableIds[nextId++];
       row.querySelector('[data-entry-id]').textContent = row.dataset.cellId;
       const input = row.querySelector('[data-entry-name]');
       firstInput ??= input;
       input.value = entry.name;
-      row.querySelector('[data-entry-amount]').value = amountInput.format(entry.amount / 100);
-      group.querySelector('[data-economics-entries]').append(row);
+      row.querySelector('[data-entry-amount]').value = entry.value ?? amountInput.format(entry.amount / 100);
+      container.append(row);
     }
+    if (parent) syncDetails(parent);
     changed();
     firstInput?.focus();
     return '';
@@ -239,7 +292,11 @@
   }
 
   editor.addEventListener('input', changed);
+  editor.addEventListener('invalid', event => {
+    event.target.closest('.economics-details')?.setAttribute('open', '');
+  }, true);
   editor.addEventListener('click', event => {
+    if (!root.hasAttribute('data-economics-editing')) return;
     const button = event.target.closest('button');
     const group = button?.closest('[data-economics-group]');
     if (button?.matches('[data-add-block]')) {
@@ -252,40 +309,71 @@
     } else if (button?.matches('[data-add-entry]')) {
       const problem = add([{name: '', amount: 0}], group);
       if (problem) message(notice, problem, true);
+    } else if (button?.matches('[data-start-details], [data-add-detail]')) {
+      const parent = button.closest('[data-economics-row]');
+      const name = parent.querySelector('[data-entry-name]');
+      if (name.value.trim().startsWith('=')) {
+        message(notice, 'Для детализации введите своё название вместо ссылки на другое поле', true);
+        name.focus();
+        return;
+      }
+      const value = button.hasAttribute('data-start-details') ? parent.querySelector('[data-entry-amount]').value : '';
+      const problem = add([{name: '', value: cents(value) === 0 ? '' : value}], group, parent);
+      if (problem) message(notice, problem, true);
     } else if (button?.matches('[data-remove-entry]')) {
-      const row = button.closest('[data-economics-row]');
+      const row = button.closest('[data-cell-id]');
+      const parent = row.parentElement.closest('[data-economics-row]');
+      if (!parent && row.querySelector('[data-economics-detail]') &&
+          !window.confirm('Удалить строку вместе с детализацией?')) return;
       const neighbour = row.nextElementSibling || row.previousElementSibling;
       row.remove();
+      if (parent) {
+        syncDetails(parent);
+        if (!neighbour) parent.querySelector('[data-entry-amount]').value = amountInput.format(0);
+      } else expandState(group);
       changed();
-      (neighbour?.querySelector('[data-entry-name]') || group.querySelector('[data-add-entry]')).focus();
+      (neighbour?.querySelector('[data-entry-name]') || parent?.querySelector('[data-entry-amount]') ||
+        group.querySelector('[data-add-entry]')).focus();
     }
   });
 
   editor.addEventListener('submit', async event => {
     event.preventDefault();
-    if (fieldset.disabled) return;
+    if (fieldset.disabled || !root.hasAttribute('data-economics-editing')) return;
     const rows = groups().flatMap(read);
     const blocks = readBlocks();
     if (blocks.some(block => !block.title)) {
       message(notice, 'Укажите заголовок каждого блока', true);
       return;
     }
-    if (rows.some(row => !row.name || !calculated(row) && row.amount === null)) {
+    if (rows.some(row => row.details && row.name.startsWith('='))) {
+      message(notice, 'Укажите своё название для строки с детализацией', true);
+      return;
+    }
+    if (allCells(rows).some(row => !row.name || !calculated(row) && row.amount === null)) {
       message(notice, 'Заполните названия и укажите суммы без минуса, с точностью до копеек', true);
       return;
     }
     cancelCalculation();
     fieldset.disabled = true;
     try {
-      const payload = rows.map(row => ({...row, amount: row.amount ?? 0}));
+      const serialize = cell => ({...cell, amount: cell.amount ?? 0});
+      const payload = rows.map(row => ({...serialize(row), details: row.details?.map(serialize) ?? []}));
       const result = await request(`/api/v2/economics/${root.dataset.year}/${root.dataset.month}`, 'PUT',
         JSON.stringify({revision: Number(root.dataset.revision), rows: payload, blocks}), {json: true});
       root.dataset.revision = result.revision;
-      const savedRows = new Map(result.rows.map(row => [row.id, row]));
-      columns.querySelectorAll('[data-economics-row]').forEach(element => {
+      const savedCells = allCells(result.rows);
+      const savedRows = new Map(savedCells.map(row => [row.id, row]));
+      columns.querySelectorAll('[data-cell-id]').forEach(element => {
         const row = savedRows.get(element.dataset.cellId);
-        element.querySelector('[data-display-name]').textContent = row.display_name;
-        element.querySelector('[data-display-amount]').textContent = money(signed(row.amount, row.type));
+        element.querySelector('[data-display-name]').textContent = row.details ? '' : row.display_name;
+        const kind = element.closest('[data-economics-group]').dataset.economicsGroup;
+        const amount = money(signed(row.amount, kind));
+        element.querySelector('[data-display-amount]').textContent = amount;
+        if (element.querySelector('[data-detail-title]')) {
+          element.querySelector('[data-detail-title]').textContent = row.details ? row.display_name : '';
+          element.querySelector('[data-detail-sum]').textContent = amount;
+        }
         element.querySelector('[data-entry-name]').value = row.name;
         element.querySelector('[data-entry-amount]').value = row.formula || amountInput.format(row.amount / 100);
       });
@@ -296,8 +384,8 @@
         group.querySelector('[data-block-formula]').value = block.formula || '';
       }
       displayTotals(result.rows, result.blocks, {
-        amounts: Object.fromEntries([...result.rows, ...result.blocks].map(cell => [cell.id, cell.amount])),
-        names: Object.fromEntries(result.rows.map(row => [row.id, row.display_name])),
+        amounts: Object.fromEntries([...savedCells, ...result.blocks].map(cell => [cell.id, cell.amount])),
+        names: Object.fromEntries(savedCells.map(row => [row.id, row.display_name])),
       });
       dirty = false;
       save.disabled = true;
@@ -308,7 +396,7 @@
       totals();
       message(notice, error.message || 'Отчёт не сохранён', true);
     } finally {
-      fieldset.disabled = !root.hasAttribute('data-economics-editing');
+      fieldset.disabled = false;
     }
   });
 

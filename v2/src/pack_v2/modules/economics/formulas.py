@@ -25,12 +25,33 @@ def _ids(rows):
     return used
 
 
+def report_cells(rows):
+    cells = []
+    for row in rows:
+        cells.append(row)
+        cells.extend(row.get("details") or ())
+        if len(cells) > MAX_ROWS:
+            raise DomainError(f"В отчёте может быть до {MAX_ROWS} строк с учётом детализации")
+    return cells
+
+
 def assign_ids(rows, blocks=()):
-    used = _ids([*rows, *blocks])
+    cells = report_cells(rows)
+    used = _ids([*cells, *blocks])
     available = (first + last for first in CELL_LETTERS for last in CELL_SUFFIX if first + last not in used)
-    if len(rows) + len(blocks) > len(CELL_LETTERS) * len(CELL_SUFFIX):
+    if len(cells) + len(blocks) > len(CELL_LETTERS) * len(CELL_SUFFIX):
         raise DomainError("Исчерпаны двухсимвольные ID этого отчёта")
-    return [{**row, "id": row.get("id") or next(available)} for row in rows]
+
+    def assigned(cell):
+        return {**cell, "id": cell.get("id") or next(available)}
+
+    result = []
+    for row in rows:
+        parent = assigned(row)
+        if details := parent.pop("details", None):
+            parent["details"] = [assigned(item) for item in details]
+        result.append(parent)
+    return result
 
 
 def _tokens(formula):
@@ -110,16 +131,18 @@ class _Expression:
 
 
 def calculate(rows, blocks=()):
-    ids = _ids([*rows, *blocks])
+    cells = report_cells(rows)
+    ids = _ids([*cells, *blocks])
     amounts, names, errors, operations, graph = {}, {}, {}, {}, {}
     members = {block["id"]: set() for block in blocks}
+    custom = {block["id"] for block in blocks if block["kind"] == "custom"}
 
     def expression(code, formula):
         tokens = _tokens(formula)
         operations[code] = ("formula", tokens)
         graph[code] = {token for token in tokens if _ID.fullmatch(token)}
 
-    for row in rows:
+    for row in cells:
         code = row["id"]
         block_id = row.get("block_id")
         if block_id:
@@ -128,7 +151,15 @@ def calculate(rows, blocks=()):
             members[block_id].add(code)
         name = row.get("name", "").strip()
         try:
-            if name.startswith("="):
+            if details := row.get("details"):
+                if block_id in custom:
+                    raise DomainError("Детализация доступна только в доходах и расходах")
+                if name.startswith("=") or row.get("formula"):
+                    raise DomainError("Укажите название строки. Сумма считается по детализации")
+                names[code] = name
+                children = {child["id"] for child in details}
+                operations[code], graph[code] = ("sum", children), children
+            elif name.startswith("="):
                 source = name[1:].strip()
                 if not _ID.fullmatch(source):
                     raise DomainError("В названии укажите = и двухсимвольный ID, например =AA")

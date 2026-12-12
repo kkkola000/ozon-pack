@@ -281,8 +281,8 @@
 | `GET` | `/api/v2/reports/settings` | `settings` |
 | `PUT` | `/api/v2/reports/settings` | `save` |
 | `GET` | `/reports/economics?year=…&month=…` | `economics.page`, отчёт за месяц и график за выбранный год |
-| `PUT` | `/api/v2/economics/{year}/{month}` | `economics.save`, сохранение с проверкой ревизии |
-| `POST` | `/api/v2/economics/calculate` | `economics.preview_formulas`, расчёт формул и итогов черновика |
+| `PUT` | `/api/v2/economics/{year}/{month}` | `economics.save`, сохранение строк и их детализации с проверкой ревизии |
+| `POST` | `/api/v2/economics/calculate` | `economics.preview_formulas`, расчёт позиций, формул и итогов черновика |
 | `POST` | `/api/v2/economics/import` | `economics.preview`, предпросмотр XLSX или CSV |
 
 Просмотр экономики требует `economics` или `economics_edit`. Сохранение, расчёт формул и импорт

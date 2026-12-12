@@ -3,22 +3,42 @@
 {% macro display_entry(name, amount, kind) %}
 <div class="economics-read-row" data-entry-display><span data-display-name>{{ name }}</span><span data-display-amount>{{ rubles(-amount if kind == 'expense' else amount) }}</span></div>
 {% endmacro %}
-{% macro entry(name='', amount=0, kind='income', cell_id='', formula='', display_name=none) %}
+{% macro entry(name='', amount=0, kind='income', cell_id='', formula='', display_name=none, details=(), child=false) %}
 {% set linked = name.startswith('=') %}
-<div data-economics-row data-cell-id="{{ cell_id }}">
-  {{ display_entry(display_name or name, amount, kind) }}
+<div class="economics-item" {{ 'data-economics-detail' if child else 'data-economics-row' }}{% if can_edit %} data-cell-id="{{ cell_id }}"{% endif %}>
+  {{ display_entry('' if details else (display_name or name), amount, kind) }}
+  {% if can_edit %}
   <div class="economics-row">
     <span class="economics-cell-id" data-entry-id>{{ cell_id }}</span>
     <div class="economics-cell">
-      <input data-entry-name aria-label="Наименование" placeholder="Наименование" value="{{ name }}" maxlength="{{ max_name }}" required>
+      <input data-entry-name aria-label="{{ 'Описание' if child else 'Наименование' }}" placeholder="{{ 'Описание' if child else 'Наименование' }}" value="{{ name }}" maxlength="{{ max_name }}" required>
       <output data-entry-name-result {{ 'hidden' if not linked }}>{{ (display_name or '') if linked }}</output>
     </div>
     <div class="economics-cell economics-amount">
-      <input data-entry-amount aria-label="Сумма, ₽" value="{{ formula or edit_amount(amount) }}" maxlength="{{ max_formula }}" autocomplete="off" spellcheck="false" {{ 'readonly' if linked }} required>
+      <input data-entry-amount aria-label="{{ 'Сумма позиции, ₽' if child else 'Сумма, ₽' }}" value="{{ formula or edit_amount(amount) }}" maxlength="{{ max_formula }}" autocomplete="off" spellcheck="false" {{ 'readonly' if linked or details }} required>
       <output data-entry-result {{ 'hidden' if not formula }}>{{ rubles(amount) }}</output>
     </div>
-    <button class="btn icon-only" type="button" data-remove-entry aria-label="Удалить строку">{{ icon('close') }}</button>
+    <button class="btn icon-only" type="button" data-remove-entry aria-label="{{ 'Удалить позицию' if child else 'Удалить строку' }}">{{ icon('close') }}</button>
   </div>
+  {% endif %}
+  {% if not child and kind != 'custom' and (can_edit or details) %}
+    {% if can_edit %}<button type="button" class="btn small" data-start-details>{{ icon('plus') }} Добавить детализацию</button>{% endif %}
+    <details class="economics-details" {{ 'hidden' if not details }}>
+      <summary>
+        {{ icon('chevron') }}
+        <span data-detail-title>{{ (display_name or name) if details }}</span>
+        {% if can_edit %}<span class="detail-editor-title">Детализация</span>{% endif %}
+        <span data-detail-count>{{ details|length }}</span>
+        <strong data-detail-sum>{{ rubles(-amount if kind == 'expense' else amount) }}</strong>
+      </summary>
+      <div data-detail-items>
+        {% for part in details %}
+          {{ entry(part.name, part.amount, kind, part.id, part.formula|default(''), part.display_name, child=true) }}
+        {% endfor %}
+      </div>
+      {% if can_edit %}<button type="button" class="btn small" data-add-detail>{{ icon('plus') }} Добавить позицию</button>{% endif %}
+    </details>
+  {% endif %}
 </div>
 {% endmacro %}
 {% macro report_block(block, rows=()) %}
@@ -31,11 +51,11 @@
       {% if block.kind == 'custom' %}<button class="btn icon-only" type="button" data-remove-block aria-label="Удалить блок">{{ icon('close') }}</button>{% endif %}
     </div>
     {% endif %}
+    {% if block.kind != 'custom' %}<button type="button" class="economics-expand" data-expand-details hidden>{{ icon('chevron') }}<span>Раскрыть все</span></button>{% endif %}
   </div>
   <div data-economics-entries>
     {% for row in rows %}
-      {% if can_edit %}{{ entry(row.name, row.amount, block.kind, row.id, row.formula|default(''), row.display_name) }}
-      {% else %}{{ display_entry(row.display_name, row.amount, block.kind) }}{% endif %}
+      {{ entry(row.name, row.amount, block.kind, row.id, row.formula|default(''), row.display_name, row.details|default(())) }}
     {% endfor %}
   </div>
   <p class="muted small" data-economics-empty {{ 'hidden' if rows }}>За этот месяц записей пока нет.</p>
@@ -70,14 +90,11 @@
 
   <section class="panel economics-chart" aria-labelledby="chart-title" data-economics-chart='{{ chart|tojson }}' hidden>
     <div class="economics-chart-heading">
-      <h2 id="chart-title">Доходы и расходы за {{ year }} год</h2>
-      <div class="economics-chart-key small muted" data-chart-key>
-        <span><i class="chart-bars"></i>Доходы</span>
-        <span><i class="chart-line"></i>Расходы</span>
-      </div>
+      <h2 id="chart-title">Динамика за {{ year }} год</h2>
+      <button class="btn icon-only" type="button" data-fold-chart aria-controls="economics-graph" aria-expanded="true" aria-label="Свернуть график">{{ icon('chevron') }}</button>
     </div>
     <p class="muted" data-chart-empty hidden>За этот год пока нет данных о доходах и расходах.</p>
-    <div data-chart-body>
+    <div id="economics-graph" data-chart-body>
       <div class="economics-plot">
         <div class="economics-months" role="group" aria-label="Показать суммы за месяц">
           {% for label in months %}
@@ -88,11 +105,16 @@
         </div>
         <svg aria-hidden="true" data-chart-plot></svg>
       </div>
-      <div class="economics-breakdown" data-chart-details aria-live="polite" aria-atomic="true"></div>
+      <div class="economics-metrics" data-chart-details aria-live="polite" aria-atomic="true">
+        <span><strong data-chart-month></strong><span class="small" data-chart-missing hidden>Нет данных</span></span>
+        <div><span><i class="income-mark"></i>Всего доходов</span><b data-chart-income></b></div>
+        <div><span><i class="expense-mark"></i>Всего расходов</span><b data-chart-expense></b></div>
+        <div><span><i class="net-mark"></i>Итого</span><b data-chart-net></b></div>
+      </div>
     </div>
   </section>
 
-  {% if can_edit %}<form data-economics-editor id="economics-editor"><fieldset class="economics-fieldset" disabled>
+  {% if can_edit %}<form data-economics-editor id="economics-editor"><fieldset class="economics-fieldset">
     <p class="muted small" data-economics-formula-hint>Например, <code>=AA*6%</code> в сумме рассчитает 6% от поля AA. <code>=AA</code> в названии строки подставит название и сумму поля AA. Формулы работают между блоками выбранного месяца.</p>
   {% endif %}
   <div class="economics-columns" data-economics-blocks>
@@ -119,6 +141,8 @@
   </fieldset></form>
   <p class="notice" role="status" data-economics-status hidden></p>
   <template data-entry-template>{{ entry() }}</template>
+  <template data-custom-entry-template>{{ entry(kind='custom') }}</template>
+  <template data-detail-template>{{ entry(child=true) }}</template>
   <template data-block-template>{{ report_block({'id': '', 'kind': 'custom', 'title': '', 'amount': 0}) }}</template>
   <dialog class="staff-dialog economics-dialog" data-economics-import aria-labelledby="economics-import-title">
     <form data-economics-import-form>

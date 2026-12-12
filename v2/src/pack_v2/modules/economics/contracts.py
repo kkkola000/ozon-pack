@@ -13,10 +13,9 @@ CellId = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9]$")]
 Formula = Annotated[str, Field(max_length=MAX_FORMULA)]
 
 
-class Entry(BaseModel):
+class NamedAmount(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    type: EntryType
     name: str = Field(max_length=MAX_NAME)
     amount: int = Field(strict=True, ge=0, le=MAX_AMOUNT)
 
@@ -29,7 +28,17 @@ class Entry(BaseModel):
         return value
 
 
+class Entry(NamedAmount):
+    type: EntryType
+
+
+class ReportDetail(NamedAmount):
+    id: CellId | None = None
+    formula: Formula | None = None
+
+
 class ReportEntry(Entry):
+    details: list[ReportDetail] | None = Field(default=None, max_length=MAX_ROWS)
     id: CellId | None = None
     block_id: CellId | None = None
     formula: Formula | None = None
@@ -60,14 +69,18 @@ class ReportUpdate(BaseModel):
     blocks: list[ReportBlock] | None = Field(default=None, max_length=MAX_ROWS)
 
 
-class CalculationCell(BaseModel):
+class CalculationDetail(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     id: CellId
-    block_id: CellId | None = None
     name: str = Field(default="", max_length=MAX_NAME)
     amount: int | None = Field(strict=True, ge=-MAX_AMOUNT, le=MAX_AMOUNT)
     formula: Formula | None = None
+
+
+class CalculationCell(CalculationDetail):
+    block_id: CellId | None = None
+    details: list[CalculationDetail] | None = Field(default=None, max_length=MAX_ROWS)
 
 
 class Calculation(BaseModel):

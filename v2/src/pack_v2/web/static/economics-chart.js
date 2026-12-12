@@ -3,44 +3,17 @@
   if (!chart) return;
 
   const root = chart.closest('[data-economics]');
-  const reports = JSON.parse(chart.dataset.economicsChart);
+  const months = JSON.parse(chart.dataset.economicsChart);
   const current = Number(root.dataset.month) - 1;
   const plot = chart.querySelector('[data-chart-plot]');
   const details = chart.querySelector('[data-chart-details]');
   const buttons = [...chart.querySelectorAll('.economics-months button')];
-  const currency = new Intl.NumberFormat('ru-RU', {style: 'currency', currency: 'RUB', minimumFractionDigits: 0});
+  const fold = chart.querySelector('[data-fold-chart]');
+  const body = chart.querySelector('[data-chart-body]');
+  const currency = new Intl.NumberFormat('ru-RU', {style: 'currency', currency: 'RUB'});
   const scale = new Intl.NumberFormat('ru-RU', {notation: 'compact', maximumSignificantDigits: 3});
-  const palette = ['#336cc7', '#229981', '#e6ae46', '#8367bf', '#549ebc', '#a97150', '#697d92'];
-  const series = new Map();
-  let months;
   let selected;
-
-  // IDs are local to a monthly report. Use its resolved labels across the year.
-  function prepare(report) {
-    if (!report) return null;
-    const amounts = new Map();
-    for (const [name, amount] of report.rows) {
-      amounts.set(name, (amounts.get(name) ?? 0) + amount);
-      if (!series.has(name)) {
-        const index = series.size;
-        const color = palette[index] ?? `hsl(${(index * 137.5) % 360} 45% 48%)`;
-        series.set(name, {index, color});
-      }
-    }
-    const bars = [...amounts].map(([name, amount]) => ({name, amount, ...series.get(name)}));
-    bars.sort((a, b) => a.index - b.index);
-    if (!bars.length && report.income) {
-      bars.push({name: 'Доходы по формуле', amount: report.income, color: 'var(--neutral)'});
-    }
-    let positive = 0, negative = 0;
-    for (const bar of bars) {
-      bar.start = bar.amount >= 0 ? positive : negative;
-      bar.end = bar.start + bar.amount;
-      if (bar.amount >= 0) positive = bar.end;
-      else negative = bar.end;
-    }
-    return {bars, positive, negative, income: report.income, expense: report.expense};
-  }
+  let folded = false;
 
   function svg(tag, attributes, text) {
     const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -52,9 +25,9 @@
   function draw() {
     const {width, height} = plot.getBoundingClientRect();
     if (!width || !height) return;
-    const data = months.filter(Boolean);
-    const low = Math.min(0, ...data.map(m => Math.min(m.negative, m.expense)));
-    const high = Math.max(0, ...data.map(m => Math.max(m.positive, m.expense)));
+    const values = months.filter(Boolean).flatMap(m => [m.income, m.expense, m.net]);
+    const low = Math.min(0, ...values);
+    const high = Math.max(0, ...values);
     // Choose readable ticks in kopecks, including zero even for negative formulas.
     const target = Math.max(1, (high - low || 100) / 4);
     const power = 10 ** Math.floor(Math.log10(target));
@@ -70,76 +43,66 @@
       svg('text', {x: -8, y: y(value), dy: '0.35em', 'text-anchor': 'end'}, scale.format(value / 100));
     }
 
-    const points = [];
-    let path = '';
+    const x = index => slot * (index + 0.5);
+    const paths = {expense: '', net: ''};
     months.forEach((month, index) => {
       if (!month) return;
-      const x = slot * (index + 0.5);
-      for (const {start, end, color} of month.bars) {
-        if (start === end) continue;
-        svg('rect', {x: x - barWidth / 2, y: y(Math.max(start, end)), width: barWidth,
-          height: Math.abs(y(start) - y(end)), fill: color, rx: Math.min(3, slot / 18)});
-      }
-      const cy = y(month.expense);
-      path += `${months[index - 1] ? 'L' : 'M'}${x} ${cy}`;
-      points.push({cx: x, cy, r: 3.6});
+      svg('rect', {
+        x: x(index) - barWidth / 2, width: barWidth, rx: Math.min(5, slot / 12),
+        y: y(Math.max(0, month.income)), height: Math.abs(y(0) - y(month.income)),
+        'data-index': index, class: index === selected ? 'active' : '',
+      });
+      const command = months[index - 1] ? 'L' : 'M';
+      for (const key of Object.keys(paths)) paths[key] += `${command}${x(index)} ${y(month[key])}`;
     });
-    svg('path', {d: path, class: 'expenses'});
-    for (const point of points) svg('circle', point);
+    svg('path', {d: paths.expense, class: 'expense'});
+    svg('path', {d: paths.net, class: 'net-line'});
+    const r = slot > 32 ? 4 : 2.9;
+    months.forEach((month, index) => {
+      if (!month) return;
+      const cx = x(index), cy = y(month.net), d = r + 1;
+      svg('circle', {cx, cy: y(month.expense), r});
+      svg('polygon', {points: [cx, cy - d, cx + d, cy, cx, cy + d, cx - d, cy].join(' ')});
+    });
   }
 
   function select(index) {
     if (selected === index) return;
     selected = index;
     buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(index === i)));
-    const heading = document.createElement('strong');
-    heading.textContent = buttons[index].getAttribute('aria-label');
-    details.replaceChildren(heading);
-    details.scrollTop = 0;
+    plot.querySelectorAll('rect').forEach(bar => bar.classList.toggle('active', Number(bar.dataset.index) === index));
+    details.querySelector('[data-chart-month]').textContent = buttons[index].getAttribute('aria-label');
     const month = months[index];
-    if (!month) {
-      details.append('Нет данных');
-      return;
+    for (const key of ['income', 'expense', 'net']) {
+      const value = details.querySelector(`[data-chart-${key}]`);
+      value.textContent = month ? currency.format(month[key] / 100) : '—';
     }
-    function item(name, amount, color) {
-      const row = document.createElement('span');
-      const label = document.createElement('span');
-      const value = document.createElement('b');
-      label.textContent = name;
-      value.textContent = currency.format(amount / 100);
-      if (color) {
-        const mark = document.createElement('i');
-        if (color === 'line') mark.className = 'chart-line';
-        else mark.style.backgroundColor = color;
-        row.append(mark);
-      }
-      row.append(label, value);
-      details.append(row);
-    }
-    for (const bar of month.bars) item(bar.name, bar.amount, bar.color);
-    if (month.income !== month.positive + month.negative) item('Доходы по формуле', month.income);
-    else if (month.bars.length > 1) item('Всего доходов', month.income);
-    item('Расходы', month.expense, 'line');
+    details.querySelector('[data-chart-net]').classList.toggle('loss', month?.net < 0);
+    details.querySelector('[data-chart-missing]').hidden = Boolean(month);
   }
 
   function refresh() {
-    series.clear();
-    months = reports.map(prepare);
     const empty = !months.some(Boolean);
     chart.hidden = false;
     chart.querySelector('[data-chart-empty]').hidden = !empty;
-    chart.querySelector('[data-chart-body]').hidden = empty;
-    chart.querySelector('[data-chart-key]').hidden = empty;
+    fold.hidden = empty;
+    fold.setAttribute('aria-expanded', String(!folded));
+    fold.setAttribute('aria-label', folded ? 'Развернуть график' : 'Свернуть график');
+    body.hidden = empty || folded;
     if (empty) return;
     selected = null;
     select(months[current] ? current : months.findLastIndex(Boolean));
     draw();
   }
 
+  fold.addEventListener('click', () => {
+    folded = !folded;
+    refresh();
+  });
   buttons.forEach((button, index) => {
     button.addEventListener('click', () => select(index));
     button.addEventListener('focus', () => select(index));
-    button.addEventListener('pointerenter', event => {
+    button.addEventListener('pointermove', event => {
       if (event.pointerType === 'mouse') select(index);
     });
     button.addEventListener('keydown', event => {
@@ -149,12 +112,10 @@
   });
 
   root.addEventListener('economics:saved', ({detail}) => {
-    const rows = detail.rows.filter(row => row.type !== 'custom');
+    const hasRows = detail.rows.some(row => row.type !== 'custom');
     const formula = detail.blocks.some(block => block.kind !== 'custom' && block.formula);
-    reports[current] = rows.length || formula ? {
-      rows: rows.filter(row => row.type === 'income').map(row => [row.display_name, row.amount]),
-      income: detail.income, expense: detail.expense,
-    } : null;
+    const {income, expense, net} = detail;
+    months[current] = hasRows || formula ? {income, expense, net} : null;
     refresh();
   });
   refresh();

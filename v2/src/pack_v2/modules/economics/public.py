@@ -5,7 +5,7 @@ from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.shared.errors import Conflict, DomainError
 
 from .contracts import ReportUpdate
-from .formulas import assign_ids, calculate
+from .formulas import assign_ids, calculate, report_cells
 from .models import EconomicsReport
 
 BASE_IDS = {"income": "ZA", "expense": "ZB"}
@@ -32,7 +32,8 @@ def _view(report):
     sums = {block["id"]: 0 for block in blocks}
     for row in rows:
         sums[row["block_id"]] += row["amount"]
-        row.setdefault("display_name", row["name"])
+    for cell in report_cells(rows):
+        cell.setdefault("display_name", cell["name"])
     for block in blocks:
         block.setdefault("amount", sums[block["id"]])
     amounts = {block["kind"]: block["amount"] for block in blocks}
@@ -48,15 +49,10 @@ def _view(report):
 
 
 def _chart_month(report):
-    # Only resolved income labels and amounts belong in the annual view.
-    rows = [row for row in report["rows"] if row["type"] != "custom"]
-    if not rows and not any(b.get("formula") for b in report["blocks"] if b["kind"] != "custom"):
+    has_rows = any(row["type"] != "custom" for row in report["rows"])
+    if not has_rows and not any(b.get("formula") for b in report["blocks"] if b["kind"] != "custom"):
         return None
-    return {
-        "rows": [(row["display_name"], row["amount"]) for row in rows if row["type"] == "income"],
-        "income": report["income"],
-        "expense": report["expense"],
-    }
+    return {"income": report["income"], "expense": report["expense"], "net": report["net"]}
 
 
 class Economics:
@@ -94,7 +90,7 @@ class Economics:
         if results["errors"]:
             code, message = next(iter(results["errors"].items()))
             raise DomainError(f"{code}. {message}")
-        for row in rows:
+        for row in report_cells(rows):
             code = row["id"]
             row["amount"] = results["amounts"][code]
             row["display_name"] = results["names"][code]
@@ -110,6 +106,10 @@ class Economics:
                 return previous
             if report.revision != update.revision:
                 raise Conflict("Этот отчёт уже изменён. Откройте свежую версию, чтобы сверить строки")
+            # An older editor sends only the parent value. Clearing the list must be explicit.
+            detailed = {row["id"] for row in previous["rows"] if row.get("details")}
+            if any(row.id in detailed and row.details is None for row in update.rows):
+                raise Conflict("Обновите страницу, чтобы сохранить отчёт с детализацией")
             if update.blocks is None and report.blocks:
                 stored = [{key: block[key] for key in block if key != "amount"} for block in report.blocks]
                 if stored != list(BASE_BLOCKS) or any(
