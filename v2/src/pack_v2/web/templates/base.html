@@ -36,6 +36,9 @@
 </head>
 <body{% if user %} data-download-user="{{ user.id }}"{% endif %}>
 {% from '_icons.html' import icon %}
+{% macro nav_count(key, style='') -%}
+<span class="nav-count{% if style %} {{ style }}{% endif %}" data-nav-count="{{ key }}" role="status" aria-live="polite" aria-atomic="true" hidden></span>
+{%- endmacro %}
 {% include '_icon_sprite.html' %}
 {% if user %}
 <header class="topbar">
@@ -44,7 +47,19 @@
   </button>
   <div class="topbar-links" id="topbar-links">
     <nav aria-label="Основные разделы">
-      {% for section,label,href in nav %}<a href="{{ href }}" aria-label="{{ label }}" class="{{ 'active' if active_tab == section }}" {% if active_tab == section %}aria-current="page"{% endif %}><span>{{ label }}</span>{% if section in ('pack','orders','returns') %}<span class="nav-count" data-nav-count="{{ section }}" role="status" aria-live="polite" aria-atomic="true" hidden></span>{% endif %}</a>{% endfor %}
+      {% for section,label,href in nav %}
+      <a href="{{ href }}" aria-label="{{ label }}" class="{{ 'active' if active_tab == section }}" {% if active_tab == section %}aria-current="page"{% endif %}>
+        <span>{{ label }}</span>
+        {% if section in ('pack','orders','returns') %}
+        <span class="nav-counts">
+          {% if section == 'orders' %}
+          {{ nav_count('orders_awaiting_assembly', 'shipment-awaiting-assembly') }}
+          {{ nav_count('orders_awaiting_dispatch', 'shipment-awaiting-dispatch') }}
+          {% else %}{{ nav_count(section) }}{% endif %}
+        </span>
+        {% endif %}
+      </a>
+      {% endfor %}
       {% if reports_nav %}<details class="dropdown reports-menu">
         <summary class="{{ 'active' if active_tab in ('reports','logs','stickers','economics') }}">Отчёты {{ icon('chevron') }}</summary>
         <div class="menu-list">{% for section,label,href in reports_nav %}<a href="{{ href }}" {% if request.url.path == href %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</div>

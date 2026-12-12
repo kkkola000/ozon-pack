@@ -74,7 +74,10 @@
         const account = element('td');account.append(element('b',shipment.account_title));
         account.append(element('div',`${({ozon:'Ozon',yandex:'Яндекс Маркет',avito:'Авито'})[shipment.marketplace] || shipment.marketplace} · ${shipment.warehouse || '—'}`,'muted small')); row.append(account);
         const statusCell = element('td'), waiting = shipment.state === 'awaiting_assembly';
-        const badge = element('span', waiting ? 'Ожидает сборки' : 'Ожидает отгрузки', 'badge ' + (waiting ? 'warn' : 'ok'));
+        const badge = element(
+          'span', waiting ? 'Ожидает сборки' : 'Ожидает отгрузки',
+          'badge shipment-status ' + (waiting ? 'shipment-awaiting-assembly' : 'shipment-awaiting-dispatch')
+        );
         badge.title = [shipment.source_status, shipment.source_substatus].filter(Boolean).join(' / ');
         statusCell.append(badge); row.append(statusCell);
         const action = element('td', undefined, 'assembly-queue-action');

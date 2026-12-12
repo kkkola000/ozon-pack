@@ -14,7 +14,7 @@
 </div>
 <nav class="tabs orders-tabs" aria-label="Статусы заказов">
 {% for value,label in {'all':'Все','awaiting_assembly':'Ожидает сборки','awaiting_dispatch':'Ожидают отгрузки','in_delivery':'В доставке','delivered':'Доставлены','cancelled':'Отменены'}.items() %}
-  <a class="tab {{ 'active' if state == value }}" href="{{ url(state=value,page=1) }}" {% if state == value %}aria-current="page"{% endif %}>{{ label }}{% if value in state_counts %}<span class="orders-tab-count" data-order-state-count="{{ value }}">{{ state_counts[value] }}</span>{% endif %}</a>
+  <a class="tab {{ 'active' if state == value }}" href="{{ url(state=value,page=1) }}" {% if state == value %}aria-current="page"{% endif %}>{{ label }}{% if value in state_counts %}<span class="orders-tab-count {{ states[value][1] }}" data-order-state-count="{{ value }}">{{ state_counts[value] }}</span>{% endif %}</a>
 {% endfor %}
 </nav>
 {% if queued %}<p class="notice success" role="status">{% if queued == '0' %}Новых заданий нет. Проверьте кабинеты и состояние загрузки.{% else %}Загрузка запрошена. Состояние показано ниже.{% endif %}</p>{% endif %}

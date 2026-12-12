@@ -2,7 +2,10 @@
   const badges = [...document.querySelectorAll('[data-nav-count]')];
   if (!badges.length) return;
   const descriptions = {
-    pack: 'К сборке в панели', orders: 'Ожидают сборки и отгрузки', returns: 'Возвраты к выдаче'
+    pack: 'К сборке в панели',
+    orders_awaiting_assembly: 'Ожидают сборки',
+    orders_awaiting_dispatch: 'Ожидают отгрузки',
+    returns: 'Возвраты к выдаче'
   };
   let timer, request, running = false, dirty = false, active = true, stopped = false;
   function schedule(delay) {
@@ -41,6 +44,7 @@
         const value = String(counts[section]);
         if (badge.textContent !== value) badge.textContent = value;
         badge.title = descriptions[section] + ': ' + value;
+        badge.setAttribute('aria-label', badge.title);
       }
     } catch (_) {
       // A temporary failure keeps the last confirmed numbers and never affects scanning.

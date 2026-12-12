@@ -36,12 +36,22 @@ def pickups(operations, owner, count=1):
     return sync_returns(operations, owner)
 
 
+def expected_counts(pack, assembly, dispatch, returns):
+    return {
+        "pack": pack,
+        "orders": assembly + dispatch,
+        "orders_awaiting_assembly": assembly,
+        "orders_awaiting_dispatch": dispatch,
+        "returns": returns,
+    }
+
+
 def test_zero_counts_and_authentication(client, owner):
     assert client.get("/api/v2/navigation/counts").status_code == 401
     login(client)
     response = client.get("/api/v2/navigation/counts")
     assert response.status_code == 200
-    assert response.json() == {"pack": 0, "orders": 0, "returns": 0}
+    assert response.json() == expected_counts(0, 0, 0, 0)
     assert "no-store" in response.headers["cache-control"]
 
 
@@ -52,6 +62,8 @@ def test_global_counts_ignore_current_filters_and_do_not_load_workspaces(
     orders, connections = assembly.orders, assembly.connections
     second = connections.create(owner, "Второй кабинет", "987", SecretStr("test-key"))
     execute(orders, owner, second, db)
+    with db.transaction() as tx:
+        tx.scalar(select(Shipment).where(Shipment.account_id == second)).state = "awaiting_dispatch"
     pickups(operations, owner)
     before_calls = len(operations[2][2].calls)
     with db.transaction() as tx:
@@ -65,7 +77,7 @@ def test_global_counts_ignore_current_filters_and_do_not_load_workspaces(
     monkeypatch.setattr(navigation.returns, "listing", heavy)
     login(client)
     response = client.get(f"/api/v2/navigation/counts?account_id={second}&q=missing&since=2000-01-01")
-    assert response.json() == {"pack": 2, "orders": 2, "returns": 1}
+    assert response.json() == expected_counts(2, 1, 1, 1)
     assert len(operations[2][2].calls) == before_calls
     with db.transaction() as tx:
         assert list(tx.scalars(select(Job.id))) == jobs
@@ -88,7 +100,10 @@ def test_only_permitted_sections_are_counted(navigation, owner, identity, client
         monkeypatch.setattr(navigation.returns, "pickup_count", denied)
     login(client, "menu-reader")
     response = client.get("/api/v2/navigation/counts")
-    assert response.status_code == 200 and set(response.json()) == sections
+    keys = set(sections)
+    if "orders" in sections:
+        keys.update(("orders_awaiting_assembly", "orders_awaiting_dispatch"))
+    assert response.status_code == 200 and set(response.json()) == keys
 
 
 def test_completed_assembly_leaves_pack_count_but_stays_in_market_waiting_orders(
@@ -101,7 +116,7 @@ def test_completed_assembly_leaves_pack_count_but_stays_in_market_waiting_orders
     assert navigation.counts(owner)["pack"] == 1
     run_ready(pipeline)
     run_ready(pipeline)
-    assert navigation.counts(owner) == {"pack": 0, "orders": 1, "returns": 0}
+    assert navigation.counts(owner) == expected_counts(0, 0, 1, 0)
     with db.transaction() as tx:
         session = tx.get(AssemblySession, UUID(view["id"]))
         session.finished_at = datetime.now(UTC) - timedelta(days=3)
@@ -146,7 +161,7 @@ def test_unready_shipments_are_not_added_to_pack_and_nonwaiting_states_are_not_a
     with db.transaction() as tx:
         shipment = tx.scalar(select(Shipment))
         shipment.transition_failed = True
-    assert navigation.counts(owner) == {"pack": 0, "orders": 1, "returns": 0}
+    assert navigation.counts(owner) == expected_counts(0, 1, 0, 0)
     with db.transaction() as tx:
         tx.scalar(select(Shipment)).state = "delivered"
-    assert navigation.counts(owner) == {"pack": 0, "orders": 0, "returns": 0}
+    assert navigation.counts(owner) == expected_counts(0, 0, 0, 0)

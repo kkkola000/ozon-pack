@@ -5,7 +5,7 @@
 [data-orders-refresh-notice] { margin:0; max-width:100%; text-align:right; overflow-wrap:anywhere; }
 .orders-tabs { overflow:visible; gap:25px; flex-wrap:wrap; }
 .orders-tabs>.tab { gap:8px; }
-.orders-tab-count { min-width:22px; padding:2px 6px; border-radius:6px; background:#fff; color:#000; text-align:center; font-size:11px; }
+.orders-tab-count { min-width:22px; padding:2px 6px; border-radius:6px; text-align:center; font-size:11px; }
 .orders-filter-panel { margin-bottom:18px; }
 .orders-filters { align-items:flex-end; flex-wrap:wrap; }
 .orders-filters>label:first-of-type { width:180px; flex:0 0 180px; }

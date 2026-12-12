@@ -19,9 +19,13 @@ h3 { font-size:15px; font-weight:650; }
 .topbar nav > a.active, .reports-menu > summary.active { border-bottom-color:var(--text); }
 .topbar nav > a.active::before { content:""; display:block; width:6px; height:6px; flex:0 0 6px; border-radius:50%; background:var(--lime); }
 .topbar nav > a { flex:0 0 auto; }
-.topbar .nav-count { display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; min-width:24px; height:24px; padding:0 6px; box-sizing:border-box; border-radius:7px; background:var(--surface); color:var(--text); font-size:12px; font-weight:650; line-height:1; font-variant-numeric:tabular-nums; }
+.topbar .nav-counts { display:inline-flex; align-items:center; gap:4px; }
+.topbar .nav-counts:not(:has(.nav-count:not([hidden]))) { display:none; }
+.topbar .nav-count { display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; min-width:24px; height:24px; padding:0 6px; box-sizing:border-box; border-radius:7px; font-size:12px; font-weight:650; line-height:1; font-variant-numeric:tabular-nums; }
 .topbar .nav-count[hidden] { display:none; }
-.topbar a.active .nav-count { background:var(--text); color:var(--bg); }
+.shipment-awaiting-assembly { --shipment-status-color:var(--err); }
+.shipment-awaiting-dispatch { --shipment-status-color:var(--info); }
+.topbar .nav-count, .badge.shipment-status, .orders-tab-count { background:var(--shipment-status-color,var(--ok)); color:#fff; }
 @media(max-width:640px) { .topbar .nav-count { min-width:20px; height:20px; padding:0 5px; font-size:11px; } }
 .reports-menu { display:flex; align-items:stretch; }
 .menu-list { background:var(--bg); padding:8px; border-radius:16px; box-shadow:0 12px 35px rgba(0,0,0,.06); }
@@ -82,11 +86,11 @@ tbody td > .small, td .muted.small { font-size:11px; line-height:1.65; margin-to
 tbody td .btn { margin:2px 0; }
 .shipment-number { font-size:13px; letter-spacing:-.02em; }
 .badge { display:inline-flex; align-items:center; justify-content:center; vertical-align:middle; gap:6px; padding:5px 9px; border-radius:7px; font-size:11px; line-height:1.4; font-weight:600; max-width:100%; }
-.badge.ok, .badge.warn, .badge.accent, .badge.err { text-align:center; }
+.badge:is(.ok,.warn,.accent,.err,.shipment-status) { text-align:center; }
 .journal-message { position:relative; }
 .journal-message.journal-success { color:var(--ok); }
 .journal-message.journal-failure { color:var(--err); }
-.badge:is(.ok,.warn,.accent,.err)::before { content:""; display:block; flex:0 0 5px; width:5px; height:5px; border-radius:50%; background:currentColor; }
+.badge:is(.ok,.warn,.accent,.err,.shipment-status)::before { content:""; display:block; flex:0 0 5px; width:5px; height:5px; border-radius:50%; background:currentColor; }
 .badge.accent { color:var(--info); background:var(--info-soft); }
 .notice { background:var(--surface); font-size:12px; line-height:1.65; border-radius:10px; padding:12px 15px; overflow-wrap:anywhere; }
 .notice:empty { display:none; }
@@ -320,7 +324,7 @@ tbody td .btn { margin:2px 0; }
     min-height:44px; padding:8px 12px; border:0; border-radius:9px; font-size:14px; gap:8px;
   }
   .topbar nav > a.active, .reports-menu > summary.active, .account-menu[open] > summary { background:var(--surface); }
-  .topbar nav > a .nav-count { margin-left:auto; }
+  .topbar nav > a .nav-counts { margin-left:auto; }
   .reports-menu { display:block; }
   .reports-menu > summary { justify-content:space-between; }
   .topbar-links .menu-list {

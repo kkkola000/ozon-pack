@@ -10,7 +10,9 @@ class Navigation:
         if actor.can("pack"):
             counts["pack"] = self.assembly.queue_count(actor)
         if actor.can("orders"):
-            counts["orders"] = sum(self.orders.shipment_counts(actor).values())
+            orders = self.orders.shipment_counts(actor)
+            counts["orders"] = sum(orders.values())
+            counts.update({f"orders_{state}": count for state, count in orders.items()})
         if actor.can("returns"):
             counts["returns"] = self.returns.pickup_count(actor)
         return counts
