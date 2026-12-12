@@ -20,7 +20,6 @@
   grid-column: 1 / -1;
   flex-wrap: wrap;
   padding: 16px 24px;
-  border-top: 1px solid var(--line);
   background: var(--surface-2);
   font-size: 16px;
   font-weight: 600;
@@ -53,7 +52,7 @@
 .economics-columns > .economics-group { min-width: 0; margin: 0; }
 .economics-group-heading { margin-bottom: 12px; }
 .economics-group-heading h2 { margin: 0; overflow-wrap: anywhere; }
-.economics-group-footer { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-weight: 600; }
+.economics-group-footer { margin-top: 12px; padding-top: 12px; font-weight: 600; }
 .economics-group-footer strong { font-size: 16px; }
 .economics-block-editor, .economics-total-editor { display: flex; align-items: start; gap: 8px; }
 .economics-total-editor { justify-content: flex-end; margin-top: 8px; }
@@ -83,7 +82,7 @@
 .economics-cell output:not([hidden]) { display: block; margin-top: 4px; font-size: 12px; overflow-wrap: anywhere; }
 .economics-cell output[data-error] { color: var(--err); }
 .economics-amount, .economics-total-editor input, .economics-total-editor output { text-align: end; }
-.economics-read-row { padding: 9px 0; border-top: 1px solid var(--line); }
+.economics-read-row { padding: 9px 0; }
 .economics-read-row > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .economics-read-row > :last-child { flex-shrink: 0; }
 .economics-group [data-add-entry] { margin-top: 8px; }
@@ -96,7 +95,7 @@
 .economics-import-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .economics-import-fields > label { min-width: 0; }
 .economics-import-list { max-height: 190px; overflow: auto; list-style: none; margin: 0; padding: 0; }
-.economics-import-list li { padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.economics-import-list li { padding: 7px 0; overflow-wrap: anywhere; }
 
 @media (max-width: 760px) {
   .economics-heading { flex-wrap: wrap; }
