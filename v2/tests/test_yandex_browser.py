@@ -141,8 +141,24 @@ def test_delete_yandex_box_keeps_all_goods(flow, owner, browser_page, separate_p
     session = until(flow, owner, result["session"], lambda s: s["data"]["can_verify"])
     page.goto("http://testserver/pack")
     remove = page.get_by_role("button", name="Удалить грузоместо 2", exact=True)
+    remove_first = page.get_by_role("button", name="Удалить грузоместо 1", exact=True)
     groups = page.locator(".assembly-layout-group")
     expect(groups).to_have_count(2)
+    expect(remove_first).to_have_count(0)
+    if separate_products:
+        page.get_by_role("button", name="Добавить грузоместо", exact=True).click()
+        first = groups.nth(0)
+        second = groups.nth(1)
+        first.locator(".assembly-layout-handle").press("Control+ArrowRight")
+        expect(first.get_by_role("heading", name="Грузоместо 1")).to_be_visible()
+        expect(first.locator("[data-layout-unit]")).to_have_count(0)
+        expect(remove_first).to_have_count(0)
+        save = page.get_by_role("button", name="Сохранить", exact=True)
+        expect(save).to_be_disabled()
+        second.locator(".assembly-layout-handle").first.press("Control+ArrowLeft")
+        expect(first.locator("[data-layout-unit]")).to_have_count(1)
+        expect(save).to_be_enabled()
+        page.get_by_role("button", name="Отменить изменения", exact=True).click()
     remove.click()
     expect(groups).to_have_count(1)
     expect(groups.locator("[data-layout-unit]")).to_have_count(len(units))
@@ -166,5 +182,5 @@ def test_delete_yandex_box_keeps_all_goods(flow, owner, browser_page, separate_p
     ]
     assert len(writes) == 2 and writes[-1]["allowRemove"] is False
     expect(page.locator("#assembly-code")).to_be_editable()
-    expect(page.get_by_role("button", name="Удалить грузоместо 1", exact=True)).to_have_count(0)
+    expect(remove_first).to_have_count(0)
     assert not errors

@@ -43,6 +43,7 @@
   const input = () => session ? root.querySelector('#assembly-code') : root.querySelector('#assembly-home-code');
   const canEditLayout = () => session?.layout?.editable && session.status === 'scanning'
     && !['prepared', 'checking', 'uncertain'].includes(session.data?.status);
+  const fillFirstBox = 'Переместите товар в первое грузоместо перед сохранением.';
   const stages = { opening: 'Проверяем отправление', scanning: 'Проверка товаров', blocked: 'Повторите скан для проверки…',
     verified: 'Товары проверены', preparing: 'Площадка обрабатывает сборку', ready: 'Готов к отгрузке', stale: 'Нужна повторная проверка', expired: 'Время истекло', cancelled: 'Отменено' };
   const make = (tag, cls, text) => {
@@ -110,7 +111,7 @@
         groups.forEach((group, index) => {
           const zone = make('section', 'assembly-layout-group'); zone.dataset.layoutGroup = index;
           const heading = make('h3', 'small', `${yandex ? 'Грузоместо' : 'Отправление'} ${index + 1}`);
-          if (yandex && canEdit && groups.length > 1) {
+          if (yandex && canEdit && index > 0) {
             const header = make('div', 'assembly-layout-heading');
             const remove = make('button', 'btn small assembly-cancel', 'Удалить');
             remove.type = 'button';
@@ -217,7 +218,8 @@
       }
       if (layoutDraft) {
         const save = make('button', 'btn small assembly-layout-save', 'Сохранить'); save.type = 'button';
-        save.dataset.saveLayout = ''; save.disabled = !canEdit || busy || paused || queue.length > 0;
+        save.dataset.saveLayout = '';
+        save.disabled = !canEdit || busy || paused || queue.length > 0 || (yandex && !groups[0]?.length);
         if (yandex) {
           const actions = make('div', 'assembly-layout-actions');
           const discard = make('button', 'btn small', 'Отменить изменения');
@@ -445,18 +447,21 @@
     if (groups[target]?.includes(uid)) return;
     const destination = groups[target] || [];
     if (target === groups.length) groups.push(destination);
-    const makePart = partial && session.marketplace === 'yandex';
+    const yandex = session.marketplace === 'yandex';
+    const makePart = partial && yandex;
     if (makePart) {
       const source = groups.find(g => g.includes(uid));
       if (source && source.length > 1) { source.splice(source.indexOf(uid), 1); groups.push([uid]); }
     } else groups.forEach(group => { const at = group.indexOf(uid); if (at >= 0) group.splice(at, 1); });
-    destination.push(uid); layoutDraft = groups.filter(group => group.length);
-    render(); notice('Сохраните распределение товаров');
+    destination.push(uid);
+    layoutDraft = groups.filter((group, index) => group.length || (yandex && index === 0));
+    render();
+    notice(yandex && !layoutDraft[0].length ? fillFirstBox : 'Сохраните распределение товаров');
   }
   function removeYandexBox(index) {
     if (session?.marketplace !== 'yandex' || !canEditLayout() || busy || paused || queue.length) return;
     const current = layoutDraft || session.layout.groups;
-    if (current.length <= 1 || !current[index]) return;
+    if (index <= 0 || !current[index]) return;
     const remaining = current.filter((_, i) => i !== index).map(group => [...group]);
     const copies = new Map();
     for (const uid of remaining.flat()) copies.set(uid, (copies.get(uid) || 0) + 1);
@@ -476,9 +481,13 @@
     }
     layoutDraft = JSON.stringify(remaining) === JSON.stringify(session.layout.groups) ? null : remaining;
     render();
-    notice(layoutDraft ? message : '');
-    if (layoutDraft) find('save-layout')?.focus({preventScroll:true});
-    else focus();
+    if (layoutDraft) {
+      notice(layoutDraft[0].length ? message : fillFirstBox);
+      find('save-layout')?.focus({preventScroll:true});
+    } else {
+      notice('');
+      focus();
+    }
   }
   root.addEventListener('dragstart', event => {
     const card = event.target.closest('[data-layout-unit]');
