@@ -210,6 +210,10 @@ tbody td .btn { margin:2px 0; }
 .assembly-gtd-choice input { margin:0; width:16px; height:16px; }
 .assembly-layout-group { padding:12px; border-radius:14px; }
 .assembly-layout-group h3 { font-size:12px; font-weight:600; }
+.assembly-layout-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; }
+.assembly-layout-heading h3 { margin:0; }
+.assembly-layout-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin:12px 0; }
+.assembly-layout-actions .assembly-layout-save { margin:0; }
 .assembly-layout-new { border-color:var(--line-strong); font-size:12px; min-height:95px; }
 .assembly-layout-handle { display:flex; align-items:center; justify-content:center; width:25px; min-width:25px; line-height:1; }
 .assembly-layout-save { display:flex; align-items:center; justify-content:center; width:fit-content; }

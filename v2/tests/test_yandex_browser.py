@@ -6,6 +6,7 @@ from uuid import UUID
 import pytest
 from conftest import login
 from playwright.sync_api import expect, sync_playwright
+from test_assembly import call
 from test_yandex_fulfillment import flow as flow
 from test_yandex_fulfillment import opened, until
 from yandex_remote import BARCODE, GTD, ORDER, mark
@@ -121,3 +122,49 @@ def test_add_box_save_and_single_product_scan(flow, owner, browser_page):
     assert len(flow[4].plan(owner, UUID(session["id"]))["jobs"]) == 2
     assert not errors
     page.screenshot(path="/tmp/ozon-pack-v2-yandex-cargo.png", full_page=True)
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+@pytest.mark.parametrize("separate_products", [False, True])
+def test_delete_yandex_box_keeps_all_goods(flow, owner, browser_page, separate_products):
+    page, errors = browser_page
+    assembly, _, remote, _, _ = flow
+    if separate_products:
+        remote.second()
+    else:
+        remote.unmarked()
+    session = opened(flow, owner)
+    units = [unit["id"] for unit in session["layout"]["units"]]
+    boxes = [[units[0]], [units[-1]]]
+    result = call(assembly, owner, session, "layout", boxes)
+    assert result["ok"], result
+    session = until(flow, owner, result["session"], lambda s: s["data"]["can_verify"])
+    page.goto("http://testserver/pack")
+    remove = page.get_by_role("button", name="Удалить грузоместо 2", exact=True)
+    groups = page.locator(".assembly-layout-group")
+    expect(groups).to_have_count(2)
+    remove.click()
+    expect(groups).to_have_count(1)
+    expect(groups.locator("[data-layout-unit]")).to_have_count(len(units))
+    assert len(remote.raw["delivery"]["boxesLayout"]) == 2
+    page.get_by_role("button", name="Отменить изменения", exact=True).click()
+    expect(groups).to_have_count(2)
+    remove.click()
+    with page.expect_response(lambda response: response.url.endswith("/layout") and response.status == 200):
+        page.get_by_role("button", name="Сохранить", exact=True).click()
+    session = until(flow, owner, session, lambda s: s["data"]["can_verify"])
+
+    assert len(session["layout"]["groups"]) == 1
+    assert set(session["layout"]["groups"][0]) == set(units)
+    new_boxes = remote.raw["delivery"]["boxesLayout"]
+    assert len(new_boxes) == 1
+    assert {entry["id"]: entry["fullCount"] for entry in new_boxes[0]["items"]} == {
+        item["id"]: item["count"] for item in remote.raw["items"]
+    }
+    writes = [
+        packet for method, path, packet, _ in remote.calls if method == "PUT" and path.endswith("/boxes")
+    ]
+    assert len(writes) == 2 and writes[-1]["allowRemove"] is False
+    expect(page.locator("#assembly-code")).to_be_editable()
+    expect(page.get_by_role("button", name="Удалить грузоместо 1", exact=True)).to_have_count(0)
+    assert not errors

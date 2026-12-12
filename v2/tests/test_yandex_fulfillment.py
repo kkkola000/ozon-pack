@@ -405,6 +405,9 @@ def test_ready_order_is_adopted_without_new_status_write(flow, owner):
     flow[2].raw["substatus"] = "READY_TO_SHIP"
     session = opened(flow, owner)
     assert not session["layout"]["editable"]
+    uid = session["layout"]["units"][0]["id"]
+    result = call(flow[0], owner, session, "layout", [[uid], [uid]])
+    assert not result["ok"] and result["code"] == "layout_error"
     session = call(flow[0], owner, session, "scan", BARCODE)["session"]
     result = call(flow[0], owner, session, "complete")
     assert result["ok"], result
@@ -502,12 +505,12 @@ def test_repeated_layout_round_trip_creates_new_submission(flow, owner):
     flow[2].unmarked()
     session = opened(flow, owner)
     uid = session["layout"]["units"][0]["id"]
-    for count in (2, 3, 2):
+    for count in (2, 3, 2, 1):
         result = call(flow[0], owner, session, "layout", [[uid] for _ in range(count)])
         assert result["ok"] and not result["session"]["data"]["can_verify"], result
         session = until(flow, owner, result["session"], lambda s: s["data"]["can_verify"])
         assert len(flow[2].raw["delivery"]["boxesLayout"]) == count
-    assert len([c for c in flow[2].calls if c[0] == "PUT" and c[1].endswith("/boxes")]) == 3
+    assert len([c for c in flow[2].calls if c[0] == "PUT" and c[1].endswith("/boxes")]) == 4
 
 
 def test_api_array_reordering_preserves_per_box_pdf_mapping(flow, owner):
