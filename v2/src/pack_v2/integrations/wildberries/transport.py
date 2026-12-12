@@ -1,4 +1,4 @@
-"""Wildberries Marketplace API for seller-delivered express orders."""
+"""Authenticated Wildberries Marketplace and Content requests."""
 
 import time
 from datetime import UTC, datetime
@@ -17,6 +17,7 @@ STATUS = BATCH + "/status/info"
 DATES = BASE + "/delivery-date"
 CLIENT = BASE + "/client"
 META = BATCH + "/meta/details"
+CARDS = "/content/v2/get/cards/list"
 MUTATIONS = {
     BATCH + suffix
     for suffix in (
@@ -58,16 +59,17 @@ class WildberriesTransport:
         self.client.close()
 
     def request(self, path, *, params=None, payload=None):
-        intervals = {DATES: 0.6, CLIENT: 0.6}
+        intervals = {DATES: 0.6, CLIENT: 0.6, CARDS: 0.6}
         cadence = (
             1 if path in MUTATIONS or self.last and self.last[0] in MUTATIONS else intervals.get(path, 0.2)
         )
         if self.last:
             self.wait(max(cadence - (time.monotonic() - self.last[1]), 0))
         self.last = (path, time.monotonic())
+        url = "https://content-api.wildberries.ru" + CARDS if path == CARDS else path
         try:
             result = self.client.request(
-                "GET" if payload is None else "POST", path, params=params, json=payload
+                "GET" if payload is None else "POST", url, params=params, json=payload
             )
         except httpx.TimeoutException:
             raise error("unavailable", reason="timeout") from None

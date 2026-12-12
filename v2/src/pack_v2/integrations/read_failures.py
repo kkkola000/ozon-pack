@@ -4,6 +4,7 @@ from .contracts import market_title
 
 OPERATIONS = {
     "shipment.read": "Получение отправления",
+    "/content/v2/get/cards/list": "Загрузка каталога Wildberries (категория «Контент»)",
     "instances.discover": "Получение требований Честного знака и ГТД",
     "instances.submit": "Передача и проверка дополнительных данных",
     "/v3/posting/fbs/get": "Получение отправления",

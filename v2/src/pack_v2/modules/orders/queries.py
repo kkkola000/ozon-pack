@@ -5,6 +5,7 @@ from sqlalchemy import exists, func, or_, select
 
 from pack_v2.shared.errors import NotFound
 
+from . import wildberries
 from .contracts import ItemView, ShipmentDetail, ShipmentLink, ShipmentPage, ShipmentView
 from .models import OrderRef, Shipment, ShipmentItem, ShipmentRef, ShipmentRelation
 
@@ -30,24 +31,25 @@ def views(tx, rows, catalog, *, history=False):
     if not history:
         query = query.where(ShipmentItem.source_present.is_(True))
     lines = tx.scalars(query.order_by(ShipmentItem.source_line_id)).all()
-    cards = catalog.cards(tx, None, {line.offer_id for line in lines if line.offer_id})
+    offer_ids = wildberries.item_offer_ids(tx, catalog, lines)
+    cards = catalog.cards(tx, None, set(offer_ids.values()))
     for line in lines:
-        card = cards.get(line.offer_id)
+        card = cards.get(offer_ids.get(line.id))
+        wb_codes = tuple(r["value"] for r in line.references if r["kind"] == "wb_barcode")
         items.setdefault(line.shipment_id, []).append(
             ItemView(
                 line.id,
                 line.source_line_id,
-                line.name,
+                card.name if card and wb_codes else line.name,
                 line.article,
                 line.quantity,
                 format(line.price, "f") if line.price is not None else None,
                 line.currency,
                 tuple((r["kind"], r["value"]) for r in line.references),
-                line.offer_id,
-                line.match_state,
+                offer_ids.get(line.id),
+                "matched" if card and wb_codes else line.match_state,
                 card.image_url if card else None,
-                tuple(r["value"] for r in line.references if r["kind"] == "wb_barcode")
-                or (card.codes if card else ()),
+                wb_codes or (card.codes if card else ()),
                 tuple(line.required_fields),
                 tuple(line.optional_fields),
                 line.source_present,

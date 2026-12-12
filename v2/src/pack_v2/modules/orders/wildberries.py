@@ -1,5 +1,7 @@
 """The eDBS API only returns composition while a task is new or after it closes."""
 
+from collections import defaultdict
+
 from sqlalchemy import select
 
 from pack_v2.integrations.reading import ExternalReference as Ref
@@ -71,3 +73,20 @@ def saved_shipments(tx, source, numbers):
         for number, row in pairs
         if row.id in lines
     }
+
+
+def item_offer_ids(tx, catalog, lines, *, all_wb=False):
+    """Expose cards loaded after the order without changing the assignment's packing basis."""
+    result = {line.id: line.offer_id for line in lines if line.offer_id}
+    missing = defaultdict(dict)
+    for line in lines:
+        refs = line.references
+        if not line.offer_id and (all_wb or any(ref["kind"] == "wb_barcode" for ref in refs)):
+            missing[line.account_id][line.id] = tuple(Ref(ref["kind"], ref["value"]) for ref in refs)
+    for account_id, items in missing.items():
+        result.update(
+            (key, match.offer_id)
+            for key, match in catalog.match_offers(tx, account_id, items).items()
+            if match.offer_id
+        )
+    return result

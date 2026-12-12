@@ -89,7 +89,9 @@ def apply_page(tx: Session, account_id: UUID, run_id: UUID, snapshots: tuple[Off
         if "article" in snapshot.fields_present:
             replaced.add("offer_id")
             incoming = {(k, v) for k, v in incoming if k != "offer_id"}
-            if snapshot.article:
+            # A WB seller article is used for search and matching suggestions.
+            # nmID is the stable identity, even when two cards share an article.
+            if snapshot.article and snapshot.source.marketplace != "wildberries":
                 incoming.add(("offer_id", snapshot.article))
         for row in list(refs):
             if row.kind in replaced and (row.kind, row.value) not in incoming:

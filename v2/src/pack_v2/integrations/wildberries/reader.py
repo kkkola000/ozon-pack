@@ -15,6 +15,7 @@ from pack_v2.integrations.reading import (
 )
 from pack_v2.integrations.returns import moment
 
+from .catalog import iter_catalog
 from .transport import BASE, CLIENT, DATES, MARKET, NEW, STATUS, WildberriesTransport, error, order_id
 
 STATES = {
@@ -101,6 +102,9 @@ class WildberriesReadAdapter:
 
     def __exit__(self, *args):
         self.http.close()
+
+    def iter_catalog(self, *, cursor=""):
+        return iter_catalog(self.http, self.source, cursor=cursor)
 
     def new_orders(self):
         if self.new is None:

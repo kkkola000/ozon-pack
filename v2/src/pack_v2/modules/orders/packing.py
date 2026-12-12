@@ -9,9 +9,11 @@ from sqlalchemy import exists, func, or_, select
 
 from pack_v2.infrastructure.jobs import enqueue
 from pack_v2.infrastructure.models import Job
+from pack_v2.integrations.public import Connections
 from pack_v2.shared.errors import Conflict, NotFound
 from pack_v2.shared.product_codes import variants
 
+from . import wildberries
 from .contracts import PackingCandidate, PackingLine, PackingManifest, PlannedUnit
 from .models import Order, OrderLine, OrderSync, OrderUnit, Shipment, ShipmentItem, ShipmentRef, ShipmentUnit
 
@@ -58,31 +60,39 @@ def manifest(tx, shipment_id, catalog, *, allow_ship_failed=False):
         .where(ShipmentItem.shipment_id == shipment_id, ShipmentItem.source_present.is_(True))
         .order_by(ShipmentItem.source_line_id)
     ).all()
-    cards = catalog.packing_cards(tx, {i.offer_id for i in items if i.offer_id})
+    wb = Connections.account_label(tx, shipment.account_id).marketplace == "wildberries"
+    offer_ids = (
+        wildberries.item_offer_ids(tx, catalog, items, all_wb=True)
+        if wb
+        else {row.id: row.offer_id for row in items if row.offer_id}
+    )
+    cards = catalog.packing_cards(tx, set(offer_ids.values()))
     lines = []
     for row in items:
-        card = cards.get(row.offer_id)
-        # eDBS provides the exact variant barcodes on the assignment itself.
-        wb_codes = tuple(r["value"] for r in row.references if r["kind"] == "wb_barcode")
+        card = cards.get(offer_ids.get(row.id))
+        # WB cards group all sizes. The assignment remains the source of physical units and scan codes.
+        wb_codes = tuple(r["value"] for r in row.references if r["kind"] == "wb_barcode") if wb else ()
+        recipe = (card.get("recipe") or {}) if card and not wb else {}
+        card_name = card["card"].name if wb and card else row.name
         lines.append(
             PackingLine(
                 row.id,
                 row.source_line_id,
-                row.offer_id,
-                card["recipe"]["name"] if card and card.get("recipe") else row.name,
-                card["recipe"]["article"] if card and card.get("recipe") else row.article,
+                None if wb else row.offer_id,
+                recipe.get("name", card_name),
+                recipe.get("article", row.article),
                 row.quantity,
                 tuple((r["kind"], r["value"]) for r in row.references),
-                wb_codes or (card["codes"] if card else ()),
-                (card.get("recipe") or {}).get("image_url") or card["card"].image_url if card else None,
+                wb_codes if wb else card["codes"] if card else (),
+                recipe.get("image_url") or (card["card"].image_url if card else None),
                 "cis" in row.required_fields
                 or "cis" in row.optional_fields
                 or bool(card and card["marking_declared"]),
-                card["has_components"] if card else False,
+                card["has_components"] if card and not wb else False,
                 tuple(row.required_fields),
                 tuple(row.optional_fields),
-                card["gtins"] if card else (),
-                card.get("recipe", {}) if card else {},
+                card["gtins"] if card and not wb else (),
+                recipe,
             )
         )
     physical = [

@@ -340,7 +340,7 @@ class Assembly:
             items.append(
                 {
                     "id": str(line.item_id),
-                    "name": line.name,
+                    "name": live.name if live and label.marketplace == "wildberries" else line.name,
                     "article": line.article,
                     "need": line.quantity,
                     "scanned": scanned.get(line.item_id, 0),

@@ -36,7 +36,7 @@ def build_router():
         request: Request,
         cab: Annotated[str, Query(max_length=4000)] = "",
         q: Annotated[str, Query(max_length=512)] = "",
-        market: Literal["all", "ozon", "yandex", "avito"] = "all",
+        market: Literal["all", "ozon", "yandex", "avito", "wildberries"] = "all",
     ):
         from .workspace_api import cabinet_ids
 

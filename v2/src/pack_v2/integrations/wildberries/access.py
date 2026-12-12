@@ -7,6 +7,7 @@ from pack_v2.integrations.contracts import CapabilityCheck
 from pack_v2.integrations.reading import ReadError
 from pack_v2.shared.errors import DomainError
 
+from .catalog import cards_page
 from .transport import NEW, WildberriesTransport
 
 
@@ -27,14 +28,32 @@ class WildberriesAccessChecker:
     def check(self, credentials):
         client = WildberriesTransport(credentials)
         try:
-            client.rows(NEW)
+            return [
+                self._check(
+                    "orders",
+                    "Заказы eDBS",
+                    lambda: client.rows(NEW),
+                    "Wildberries подтвердил доступ к заказам",
+                ),
+                self._check(
+                    "products",
+                    "Каталог товаров",
+                    lambda: cards_page(client, {}, limit=1),
+                    "Wildberries подтвердил доступ к категории «Контент»",
+                ),
+            ]
+        finally:
+            client.close()
+
+    @staticmethod
+    def _check(code, title, read, success):
+        try:
+            read()
         except ReadError as failure:
             status = (
                 failure.kind
                 if failure.kind in {"denied", "unauthorized", "rate_limited", "invalid_response"}
                 else "unavailable"
             )
-            return [CapabilityCheck("orders", "Заказы eDBS", status, str(failure))]
-        finally:
-            client.close()
-        return [CapabilityCheck("orders", "Заказы eDBS", "passed", "Wildberries подтвердил доступ к заказам")]
+            return CapabilityCheck(code, title, status, str(failure))
+        return CapabilityCheck(code, title, "passed", success)

@@ -13,7 +13,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 MAX_BYTES = 4 * 1024 * 1024
 MAX_PIXELS = 12_000_000
-HOSTS = ("ozon.ru", "ozone.ru", "yandex.net", "yandex.ru", "avito.st", "avito.ru")
+HOSTS = ("ozon.ru", "ozone.ru", "yandex.net", "yandex.ru", "avito.st", "avito.ru", "wbbasket.ru")
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="picking-photo")
 _cache, _lock = OrderedDict(), threading.Lock()
 

@@ -83,6 +83,12 @@ def _physical_eligible(row):
     )
 
 
+def _physical_line(source_line_id, quantity, offer_id, match_state, wb_identity=None):
+    if wb_identity is not None:
+        return source_line_id, quantity, wb_identity
+    return source_line_id, quantity, str(offer_id), match_state
+
+
 def apply_page(tx, run, snapshots, catalog):
     account_id = run.account_id
     numbers = [s.source_id for s in snapshots]
@@ -250,8 +256,23 @@ def apply_page(tx, run, snapshots, catalog):
         if not line_ids or len(set(line_ids)) != len(line_ids):
             raise ReadError("invalid_response")
         current_items = items.get(saved.id, {})
+        wb = snapshot.source.marketplace == "wildberries"
         old_physical = sorted(
-            (r.source_line_id, r.quantity, str(r.offer_id), r.match_state)
+            _physical_line(
+                r.source_line_id,
+                r.quantity,
+                r.offer_id,
+                r.match_state,
+                tuple(
+                    sorted(
+                        (v["kind"], v["value"])
+                        for v in r.references
+                        if v["kind"] in ("product_id", "wb_barcode")
+                    )
+                )
+                if wb
+                else None,
+            )
             for r in current_items.values()
             if r.source_present
         )
@@ -307,11 +328,20 @@ def apply_page(tx, run, snapshots, catalog):
                 item.revision += 1
                 changed = True
         new_physical = sorted(
-            (
+            _physical_line(
                 r.source_line_id,
                 r.quantity,
-                str(matches[(snapshot.source_id, r.source_line_id)].offer_id),
+                matches[(snapshot.source_id, r.source_line_id)].offer_id,
                 matches[(snapshot.source_id, r.source_line_id)].state,
+                tuple(
+                    sorted(
+                        (v.kind, v.value)
+                        for v in r.product_references
+                        if v.kind in ("product_id", "wb_barcode")
+                    )
+                )
+                if wb
+                else None,
             )
             for r in snapshot.items
         )
@@ -423,7 +453,7 @@ def complete(tx, run, order_id=None):
         tx.execute(update(Order).where(Order.id.in_(changed_orders)).values(revision=Order.revision + 1))
 
 
-def relink_batch(tx, run, catalog, after=None):
+def relink_batch(tx, run, catalog, after=None, *, changes_packing=True):
     query = select(ShipmentItem).where(ShipmentItem.account_id == run.account_id)
     if run.mode in ("assembly", "recent", "period"):
         query = query.join(Shipment, Shipment.id == ShipmentItem.shipment_id).where(
@@ -446,7 +476,8 @@ def relink_batch(tx, run, catalog, after=None):
     changed_orders = set()
     for shipment in tx.scalars(select(Shipment).where(Shipment.id.in_(changed_shipments))):
         shipment.revision += 1
-        shipment.assembly_revision += 1
+        if changes_packing:
+            shipment.assembly_revision += 1
         changed_orders.add(shipment.order_id)
     for order in tx.scalars(select(Order).where(Order.id.in_(changed_orders))):
         order.revision += 1

@@ -34,7 +34,7 @@ def build_router() -> APIRouter:
         page: Annotated[int, Query(ge=1, le=10000)] = 1,
         cab: Annotated[str, Query(max_length=4000)] = "",
         tab: Literal["catalog", "linked", "unlinked", "sets", "archive", "match"] = "catalog",
-        market: Literal["all", "ozon", "yandex", "avito"] = "all",
+        market: Literal["all", "ozon", "yandex", "avito", "wildberries"] = "all",
         view: Literal["new", "linked", "skipped"] = "new",
         kind: Literal["all", "ordinary", "set", "kit"] = "all",
     ):
@@ -83,7 +83,7 @@ def build_router() -> APIRouter:
         csrf: Annotated[str, Form()],
         account_id: Annotated[AccountFilter, Form()] = None,
         cab: Annotated[str, Form(max_length=4000)] = "",
-        market: Annotated[Literal["all", "ozon", "yandex", "avito"], Form()] = "all",
+        market: Annotated[Literal["all", "ozon", "yandex", "avito", "wildberries"], Form()] = "all",
     ):
         saved = manager(request, csrf)
         selected = cabinet_ids(cab, account_id)

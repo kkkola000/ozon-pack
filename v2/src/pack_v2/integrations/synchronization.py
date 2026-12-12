@@ -136,15 +136,7 @@ class AccountSync:
             actor.require(self.section)
         elif actor.role not in {"owner", "admin"}:
             raise Forbidden("Обновление данных доступно администратору и владельцу")
-        sources = (
-            [account_id]
-            if account_id
-            else [
-                s.account_id
-                for s in self.connections.sync_accounts()
-                if self.dataset != "catalog" or s.marketplace != "wildberries"
-            ]
-        )
+        sources = [account_id] if account_id else [s.account_id for s in self.connections.sync_accounts()]
         result = []
         for current in sources:
             try:
@@ -173,8 +165,6 @@ class AccountSync:
         now = datetime.now(UTC)
         with self.db.transaction() as tx:
             source = self.connections.source_for_sync(tx, account_id)
-            if self.dataset == "catalog" and source.marketplace == "wildberries":
-                raise DomainError("Данные товаров Wildberries eDBS поступают при обновлении заказов")
             running = tx.scalar(
                 select(self.model)
                 .where(

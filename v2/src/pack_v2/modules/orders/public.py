@@ -942,7 +942,9 @@ class Orders:
         after = None
         while True:
             after = context.write(
-                lambda tx, run, after=after: store.relink_batch(tx, run, self.catalog, after)
+                lambda tx, run, after=after: store.relink_batch(
+                    tx, run, self.catalog, after, changes_packing=context.source.marketplace != "wildberries"
+                )
             )
             if after is None:
                 break

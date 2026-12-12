@@ -497,14 +497,17 @@ class Connections:
             tx.flush()
             check_id, credential_revision = check.id, saved.credential_revision
             # All network work is outside the database transaction and account lock.
-            yandex = saved.marketplace == "yandex"
+            market = saved.marketplace
         results = [asdict(item) for item in checker.check(credentials)]
-        expected = (
-            ("orders", "Заказы FBS"),
-            ("products", "Товары"),
-            ("campaigns", "Магазины") if yandex else ("returns", "Возвраты"),
-        )
-        if len(results) != 3 or {r["code"] for r in results} != {c for c, _ in expected}:
+        if market == "wildberries":
+            expected = (("orders", "Заказы eDBS"), ("products", "Каталог товаров"))
+        else:
+            expected = (
+                ("orders", "Заказы FBS"),
+                ("products", "Товары"),
+                ("campaigns", "Магазины") if market == "yandex" else ("returns", "Возвраты"),
+            )
+        if len(results) != len(expected) or {r["code"] for r in results} != {c for c, _ in expected}:
             results = [
                 {
                     "code": code,

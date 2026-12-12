@@ -67,7 +67,11 @@ class MatchingTable:
 
     def export(self, actor, *, account_ids=(), market="all", query=""):
         self._authorize(actor)
-        if market not in ("all", "ozon", "yandex", "avito") or len(account_ids) > 100 or len(query) > 512:
+        if (
+            market not in ("all", "ozon", "yandex", "avito", "wildberries")
+            or len(account_ids) > 100
+            or len(query) > 512
+        ):
             raise DomainError("Проверьте фильтры выгрузки")
         accounts = self.warehouse.connections.account_labels(actor)
         scope = tuple(
