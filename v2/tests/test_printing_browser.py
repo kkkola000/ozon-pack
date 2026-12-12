@@ -52,10 +52,11 @@ def test_settings_save_without_reload_printer_check_and_sample(printing, owner, 
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto("/settings")
-    expect(page.locator("[data-printer-rows] > tr").get_by_label("Принтер", exact=True)).to_have_count(7)
+    expect(page.locator("[data-printer-rows] > tr").get_by_label("Принтер", exact=True)).to_have_count(8)
     page.get_by_role("button", name="Проверить", exact=True).click()
     expect(page.locator("[data-qz-status]")).to_contain_text("принтеров: 2")
     rows = page.locator("[data-printer-rows] > tr")
+    expect(rows.filter(has_text="Wildberries eDBS").get_by_label("Принтер", exact=True)).to_have_count(1)
     rows.nth(0).get_by_label("Принтер", exact=True).select_option("Labels")
     rows.nth(0).get_by_label("Ориентация", exact=True).select_option("portrait")
     rows.filter(has_text="Дубликаты").get_by_label("Принтер", exact=True).select_option("CZ")
