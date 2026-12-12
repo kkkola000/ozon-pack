@@ -1,0 +1,381 @@
+"""Real-page geometry checks for the approved monochrome theme and portrait photos."""
+
+import shutil
+from datetime import date, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from urllib.parse import parse_qs, urlparse
+from uuid import UUID
+
+import pytest
+from conftest import PASSWORD, login
+from playwright.sync_api import expect, sync_playwright
+from test_documents import labels as labels  # noqa: F401
+from test_instance_data import pipeline as pipeline  # noqa: F401
+from test_operations import operations as operations  # noqa: F401
+from test_operations import sync_returns
+from test_printing import printing as printing  # noqa: F401
+from test_readiness import ready_pipeline as ready_pipeline  # noqa: F401
+from test_sticker_archive import archive as archive  # noqa: F401
+from test_sticker_archive import saved_mark
+
+SCREENSHOTS = Path("/tmp/pack-v2-theme-review")
+PHOTO = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400">
+<rect width="300" height="400" fill="white"/>
+<path d="M54 115l76 8-10 150-85-12z" fill="#d3d3d3" stroke="black" stroke-width="4"/>
+<path d="M172 116l76-5 14 151-85 13z" fill="#b4b4b4" stroke="black" stroke-width="4"/>
+<path d="M49 143l77 8m-84 78 78 9m55-95 75-5m-71 99 79-8" fill="none" stroke="black" stroke-width="4"/>
+</svg>"""
+
+
+@pytest.fixture
+def theme_page(operations, printing, client, owner):
+    if not shutil.which("chromium"):
+        pytest.skip("System Chromium required")
+    sync_returns(operations, owner)
+    client.app.state.documents = operations[2][0].documents
+    errors = []
+    SCREENSHOTS.mkdir(exist_ok=True)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1440, "height": 1000}, locale="ru-RU", has_touch=True)
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def external(route):
+            if route.request.resource_type == "image":
+                route.fulfill(content_type="image/svg+xml", body=PHOTO)
+            else:
+                route.abort()
+
+        def request(route):
+            req = route.request
+            response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
+            route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+
+        page.route("https://**", external)
+        page.route("http://testserver/**", request)
+        yield page
+        assert not errors, errors
+        browser.close()
+
+
+def geometry(page):
+    return page.evaluate("""() => {
+      const visible = e => !!e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+      const controls = [...document.querySelectorAll('.btn:has(.ui-icon),.account-menu>summary')].filter(visible);
+      const misaligned = controls.flatMap(button => {
+        const icon = button.querySelector('svg'), b = button.getBoundingClientRect(), i = icon.getBoundingClientRect();
+        return Math.abs((b.top+b.bottom-i.top-i.bottom)/2) > 1 ? [button.textContent.trim() || button.ariaLabel] : [];
+      });
+      const misalignedText = controls.flatMap(button => {
+        const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT), boxes = [];
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          if (!node.textContent.trim() || node.parentElement.closest('svg') || !visible(node.parentElement)) continue;
+          const range = document.createRange(); range.selectNodeContents(node);
+          boxes.push(...[...range.getClientRects()].filter(r => r.width && r.height));
+        }
+        if (!boxes.length) return [];
+        const top = Math.min(...boxes.map(r => r.top)), bottom = Math.max(...boxes.map(r => r.bottom));
+        const b = button.getBoundingClientRect();
+        return Math.abs((b.top+b.bottom-top-bottom)/2) > 2 ? [button.textContent.trim()] : [];
+      });
+      const photos = [...document.querySelectorAll('.warehouse-photo,.assembly-photos img,.product-name img')].filter(visible).map(e => {
+        const r=e.getBoundingClientRect(); return {ratio:r.width/r.height, fit:getComputedStyle(e).objectFit, tag:e.tagName};
+      });
+      return {overflow:document.documentElement.scrollWidth>innerWidth, misaligned, misalignedText, photos,
+        background:getComputedStyle(document.body).backgroundColor};
+    }""")
+
+
+@pytest.fixture
+def filter_page(theme_page, client):
+    """A local HTTP bridge exercises native POST redirects, which page.route bypasses."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def handle_request(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            response = client.request(self.command, self.path, headers=dict(self.headers), content=body)
+            self.send_response(response.status_code)
+            for name, value in response.headers.items():
+                if name.lower() not in {"content-length", "transfer-encoding", "content-encoding"}:
+                    self.send_header(name, value)
+            self.send_header("Content-Length", str(len(response.content)))
+            self.end_headers()
+            self.wfile.write(response.content)
+
+        do_GET = do_POST = handle_request
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    while server.server_port == 50002:  # Reserved Cloud service port.
+        server.server_close()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield theme_page, f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_all_lists_apply_selected_filters_without_find(filter_page):
+    page, origin = filter_page
+    cases = [
+        ("/orders", "account_id", None),
+        ("/products", "market", "ozon"),
+        ("/returns", "day", None),
+        ("/reports/shipped", "account_id", None),
+        ("/reports/returns", "account_id", None),
+        ("/reports/stickers", "account_id", None),
+        ("/logs", "account_id", None),
+        ("/reports/legacy", "category", "events"),
+    ]
+    for path, name, value in cases:
+        assert page.goto(origin + path).status == 200
+        form = page.locator("form[data-auto-filters]")
+        expect(form).to_have_count(1)
+        field = form.locator(f"[name={name}]")
+        if name == "day":
+            value = (date.fromisoformat(field.input_value()) - timedelta(days=1)).isoformat()
+        elif value is None:
+            value = field.locator("option").nth(1).get_attribute("value")
+        with page.expect_response(
+            lambda response, path=path: (
+                response.request.is_navigation_request()
+                and response.request.method == "GET"
+                and urlparse(response.url).path == path
+            )
+        ):
+            if name == "day":
+                field.fill(value)
+            else:
+                field.select_option(value)
+        expect(field).to_have_value(value)
+        if path != "/reports/stickers":
+            assert parse_qs(urlparse(page.url).query)[name] == [value]
+
+
+def test_text_search_debounces_restores_caret_and_resets_page(filter_page):
+    page, origin = filter_page
+    page.goto(origin + "/logs?page=3")
+    requests = []
+    page.on("request", lambda request: requests.append(request) if request.is_navigation_request() else None)
+    search = page.locator("[data-auto-filters] input[name=q]")
+    search.fill("A")
+    search.fill("AB")
+    search.fill("ABC")
+    page.wait_for_url("**/logs?**q=ABC")
+    expect(search).to_be_focused()
+    assert search.evaluate("e => e.selectionStart") == 3
+    assert len(requests) == 1
+    assert "page" not in parse_qs(urlparse(page.url).query)
+    search.fill("ABC")
+    page.wait_for_timeout(650)
+    assert len(requests) == 1
+    search.fill("Запрос с Enter")
+    search.press("Enter")
+    expect(search).to_have_value("Запрос с Enter")
+    page.wait_for_url("**/logs?**q=*")
+    expect(page.locator("[data-auto-filters]")).not_to_have_attribute("aria-busy", "true")
+    page.wait_for_timeout(650)
+    assert len(requests) == 2
+
+
+def test_composing_text_waits_until_input_is_complete(filter_page):
+    page, origin = filter_page
+    page.goto(origin + "/products")
+    search = page.locator("[data-auto-filters] input[name=q]")
+    search.focus()
+    search.evaluate(
+        "e => {e.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true})); e.value='Тов'; e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));}"
+    )
+    page.wait_for_timeout(650)
+    assert page.url == origin + "/products"
+    search.evaluate(
+        "e => {e.value='Товар'; e.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true}));}"
+    )
+    page.wait_for_url("**/products?**q=*")
+    expect(search).to_have_value("Товар")
+    expect(search).to_be_focused()
+
+
+def test_sticker_auto_search_uses_post_and_keeps_code_out_of_url(filter_page):
+    page, origin = filter_page
+    page.goto(origin + "/reports/stickers")
+    requests = []
+    page.on("request", lambda request: requests.append(request) if request.is_navigation_request() else None)
+    code = "0104660291070982215LYt2UggT*5gI91EE92JGnr14nXYedcp3o7pJlmZxCT/MhARgMYHaJFcnPwr6M="
+    search = page.locator("[data-auto-filters] input[name=q]")
+    search.fill(code)
+    page.wait_for_url("**/reports/stickers?search=*")
+    expect(search).to_have_value(code)
+    expect(search).to_be_focused()
+    assert code not in page.url and "04660291070982" not in page.url
+    assert [request.method for request in requests] == ["POST", "GET"]
+    assert "csrf=" in requests[0].post_data
+    since, until = page.get_by_label("Дата с", exact=True), page.get_by_label("Дата по", exact=True)
+    until.fill("2026-12-08")
+    expect(until).to_have_value("2026-12-08")
+    page.wait_for_timeout(250)
+    before = len(requests)
+    since.fill("2026-12-09")
+    expect(until).to_have_js_property(
+        "validationMessage", "Дата окончания периода не может быть раньше даты начала."
+    )
+    page.wait_for_timeout(650)
+    assert len(requests) == before
+    until.fill("2026-12-10")
+    expect(until).to_have_value("2026-12-10")
+    page.wait_for_timeout(250)
+    assert len(requests) == before + 2
+
+
+@pytest.mark.parametrize("width", [1440, 1024, 390])
+def test_all_sections_fit_and_icons_stay_centered(theme_page, width):
+    page = theme_page
+    page.set_viewport_size({"width": width, "height": 1000 if width > 700 else 844})
+    routes = [
+        ("assembly", "/pack"),
+        ("orders", "/orders"),
+        ("returns", "/returns?tab=acceptance"),
+        ("returns-pickup", "/returns"),
+        ("products", "/products"),
+        ("reports", "/reports/shipped"),
+        ("return-acts", "/reports/returns"),
+        ("stickers", "/reports/stickers"),
+        ("logs", "/logs"),
+        ("printing", "/settings?tab=printing"),
+        ("return-settings", "/settings?tab=returns"),
+        ("accounts", "/settings?tab=accounts"),
+        ("staff", "/settings?tab=staff"),
+        ("updates", "/settings?tab=updates"),
+    ]
+    for name, route in routes:
+        response = page.goto("http://testserver" + route)
+        assert response.status == 200, (route, response.status)
+        if (
+            name in ("assembly", "orders", "returns-pickup", "reports", "stickers")
+            and page.locator("table").count()
+        ):
+            headings = [
+                text.strip()
+                for text in page.locator("table").first.locator("thead th").all_text_contents()
+                if text.strip()
+            ]
+            assert headings[0].startswith("Номер отправления"), (route, headings)
+            assert headings[1] == "Фото / Товары", (route, headings)
+            assert headings[2].startswith("Кабинет /"), (route, headings)
+            assert headings[3] == "Статус площадки", (route, headings)
+        if name == "printing":
+            expect(
+                page.locator("[data-printer-rows] > tr").get_by_label("Принтер", exact=True)
+            ).to_have_count(7)
+        result = geometry(page)
+        assert result["background"] == "rgb(248, 249, 250)"
+        assert not result["overflow"], (route, width)
+        assert not result["misaligned"], (route, result["misaligned"])
+        assert not result["misalignedText"], (route, result["misalignedText"])
+        for photo in result["photos"]:
+            assert photo["ratio"] == pytest.approx(3 / 4, abs=0.002), (route, photo)
+            if photo["tag"] == "IMG":
+                assert photo["fit"] == "contain"
+        page.screenshot(path=str(SCREENSHOTS / f"{name}-{width}.png"), full_page=True)
+    page.goto("http://testserver/pack")
+    for label, route in (
+        ("Акты возвратов", "/reports/returns"),
+        ("Отгруженные товары", "/reports/shipped"),
+        ("Стикеры", "/reports/stickers"),
+    ):
+        summary = page.locator(".reports-menu>summary")
+        if width <= 700:
+            toggle = page.get_by_role("button", name="Меню", exact=True)
+            expect(toggle).to_have_attribute("aria-expanded", "false")
+            toggle.tap()
+            summary.tap()
+            if label == "Акты возвратов":
+                page.screenshot(path=str(SCREENSHOTS / "menu-mobile.png"))
+        else:
+            summary.hover()
+        menu = page.locator(".reports-menu .menu-list")
+        expect(menu).to_be_visible()
+        expect(menu.get_by_role("link", name="Отчёты", exact=True)).to_have_count(0)
+        menu.get_by_role("link", name=label, exact=True).click()
+        expect(page).to_have_url("http://testserver" + route)
+        expect(menu.locator(f'a[href="{route}"]')).to_have_attribute("aria-current", "page")
+        if label != "Стикеры":
+            expect(page.get_by_role("heading", name=label, exact=True)).to_be_visible()
+            expect(page.locator("main .tabs")).to_have_count(0)
+
+
+def test_mobile_menu_keeps_staff_access_and_supports_touch_and_keyboard(filter_page, client, identity, owner):
+    page, origin = filter_page
+    identity.create_user(owner, "mobile-packer", PASSWORD, "packer", frozenset({"returns"}))
+    client.cookies.clear()
+    login(client, "mobile-packer")
+    page.set_viewport_size({"width": 320, "height": 480})
+    page.goto(origin + "/returns")
+
+    toggle = page.get_by_role("button", name="Меню", exact=True)
+    navigation = page.get_by_role("navigation", name="Основные разделы")
+    expect(navigation).to_be_hidden()
+    toggle.tap()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    expect(navigation.get_by_role("link")).to_have_count(1)
+    returns = navigation.get_by_role("link", name="Возвраты")
+    expect(returns).to_have_attribute("aria-current", "page")
+    expect(returns.locator(".nav-count")).to_have_text("0")
+
+    account = page.locator(".account-menu > summary")
+    account.tap()
+    settings = page.get_by_role("link", name="Настройки")
+    expect(settings).to_have_attribute("href", "/settings/printing")
+    expect(page.get_by_role("button", name="Выйти")).to_be_visible()
+    account.press("Escape")
+    expect(settings).to_be_hidden()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    account.press("Escape")
+    expect(toggle).to_be_focused()
+    expect(navigation).to_be_hidden()
+
+    toggle.tap()
+    page.touchscreen.tap(2, 270)
+    expect(navigation).to_be_hidden()
+    page.set_viewport_size({"width": 1024, "height": 768})
+    expect(toggle).to_be_hidden()
+    expect(returns).to_be_visible()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_assembly_and_marking_dialogs_keep_portrait_photos_and_aligned_actions(
+    theme_page, ready_pipeline, owner, db, width
+):
+    page = theme_page
+    view = saved_mark(ready_pipeline, owner, db)
+    page.set_viewport_size({"width": width, "height": 1000 if width > 700 else 844})
+    page.goto("http://testserver/pack")
+    expect(page.locator("[data-assembly-modal]")).to_be_visible()
+    expect(page.locator("[data-assembly-message]")).not_to_have_class("notice error")
+    images = page.locator("[data-assembly-items] .product-name img")
+    assert images.count() > 0
+    for photo in geometry(page)["photos"]:
+        assert photo["ratio"] == pytest.approx(3 / 4, abs=0.002)
+    assert not geometry(page)["misaligned"]
+    assert not geometry(page)["misalignedText"]
+    page.screenshot(path=str(SCREENSHOTS / f"assembly-modal-{width}.png"), full_page=True)
+    page.get_by_role("button", name="Отменить сборку", exact=True).click()
+    expect(page.locator("[data-assembly-modal]")).to_be_hidden()
+    assert ready_pipeline[0].session(owner, UUID(view["id"]))["status"] == "cancelled"
+    page.goto("http://testserver/reports/stickers")
+    page.locator("[data-sticker-marking]").first.click()
+    expect(page.locator("[data-marking-dialog]")).to_be_visible()
+    assert not geometry(page)["overflow"]
+    assert not geometry(page)["misaligned"]
+    assert not geometry(page)["misalignedText"]
+    page.screenshot(path=str(SCREENSHOTS / f"marking-modal-{width}.png"), full_page=True)

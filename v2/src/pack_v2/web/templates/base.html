@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf }}">
+  <title>{{ title or 'Pack' }}</title>
+  <link rel="stylesheet" href="/static-v2/app.css?v={{ version }}">
+  <link rel="stylesheet" href="/static-v2/theme.css?v={{ version }}">
+  <link rel="stylesheet" href="/static-v2/controls.css?v={{ version }}">
+  {% if active_tab=='orders' %}<link rel="stylesheet" href="/static-v2/orders.css?v={{ version }}">{% endif %}
+  {% if active_tab=='returns' %}<link rel="stylesheet" href="/static-v2/returns.css?v={{ version }}">{% endif %}
+  {% if active_tab=='products' %}<link rel="stylesheet" href="/static-v2/products.css?v={{ version }}">{% endif %}
+  {% if active_tab=='economics' %}<link rel="stylesheet" href="/static-v2/economics.css?v={{ version }}"><script src="/static-v2/economics.js?v={{ version }}" defer></script>{% endif %}
+  {% if active_tab=='pack' %}<link rel="stylesheet" href="/static-v2/orders-sheet.css?v={{ version }}"><link rel="stylesheet" href="/static-v2/picking-sheet.css?v={{ version }}">{% endif %}
+  <script src="/static-v2/app.js?v={{ version }}" defer></script>
+  {% if user %}<script src="/static-v2/navigation.js?v={{ version }}" defer></script>{% endif %}
+  <script src="/static-v2/controls.js?v={{ version }}" defer></script>
+  <script src="/static-v2/filters.js?v={{ version }}" defer></script>
+  {% if selected|default('') == 'updates' %}<script src="/static-v2/updates.js?v={{ version }}" defer></script>{% endif %}
+  {% if user and (active_tab=='pack' or selected|default('') == 'printing') %}<script src="/static-v2/downloads.js?v={{ version }}" defer></script>{% endif %}
+  {% if user and (active_tab in ('pack','returns') or selected|default('') == 'printing') %}<script src="/static-v2/scan-feedback.js?v={{ version }}" defer></script>{% endif %}
+  {% if active_tab in ('returns','reports') %}<script src="/static-v2/returns.js?v={{ version }}" defer></script>{% endif %}
+  {% if active_tab=='returns' %}<script src="/static-v2/returns-workspace.js?v={{ version }}" defer></script>{% endif %}
+  {% if selected|default('') == 'staff' %}<script src="/static-v2/staff.js?v={{ version }}" defer></script>{% endif %}
+  {% if user and (active_tab in ('pack','stickers','returns','reports') or selected|default('') == 'printing') %}<script src="/static-v2/printing.js?v={{ version }}" defer></script>{% endif %}
+  {% if printing|default(false) == true or active_tab in ('pack','returns','reports') %}<script src="/static-v2/document-print.js?v={{ version }}" defer></script>{% endif %}
+  {% if selected|default('') == 'printing' %}<script src="/static-v2/report-settings.js?v={{ version }}" defer></script>{% endif %}
+  {% if selected|default('') == 'returns' %}<script src="/static-v2/return-settings.js?v={{ version }}" defer></script>{% endif %}
+  {% if selected|default('') == 'printing' %}<script src="/static-v2/printing-settings.js?v={{ version }}" defer></script>{% endif %}
+  {% if active_tab=='orders' %}<script src="/static-v2/order-refresh.js?v={{ version }}" defer></script><script src="/static-v2/order-operations.js?v={{ version }}" defer></script>{% endif %}
+  {% if active_tab=='stickers' %}<script src="/static-v2/stickers.js?v={{ version }}" defer></script>{% endif %}
+  {% if active_tab=='products' %}<script src="/static-v2/products.js?v={{ version }}" defer></script>{% endif %}
+  {% if active_tab=='products' %}<script src="/static-v2/matching-table.js?v={{ version }}" defer></script>{% endif %}
+  {% if active_tab=='pack' %}<script src="/static-v2/assembly-board.js?v={{ version }}" defer></script><script src="/static-v2/assembly.js?v={{ version }}" defer></script><script src="/static-v2/orders-sheet.js?v={{ version }}" defer></script>{% endif %}
+  {% if active_tab=='pack' and user and user.role in ('owner', 'admin') %}<script src="/static-v2/assembly-completed.js?v={{ version }}" defer></script>{% endif %}
+</head>
+<body{% if user %} data-download-user="{{ user.id }}"{% endif %}>
+{% from '_icons.html' import icon %}
+{% macro nav_count(key, style='') -%}
+<span class="nav-count{% if style %} {{ style }}{% endif %}" data-nav-count="{{ key }}" role="status" aria-live="polite" aria-atomic="true" hidden><span class="nav-count-value"></span></span>
+{%- endmacro %}
+{% include '_icon_sprite.html' %}
+{% if user %}
+<header class="topbar">
+  <button class="btn mobile-menu-toggle" type="button" aria-controls="topbar-links" aria-expanded="false">
+    {{ icon('menu') }}{{ icon('close') }}<span>Меню</span>
+  </button>
+  <div class="topbar-links" id="topbar-links">
+    <nav aria-label="Основные разделы">
+      {% for section,label,href in nav %}
+      <a href="{{ href }}" aria-label="{{ label }}" class="{{ 'active' if active_tab == section }}" {% if active_tab == section %}aria-current="page"{% endif %}>
+        <span>{{ label }}</span>
+        {% if section in ('pack','orders','returns') %}
+        <span class="nav-counts">
+          {% if section == 'orders' %}
+          {{ nav_count('orders_awaiting_assembly', 'shipment-awaiting-assembly') }}
+          {{ nav_count('orders_awaiting_dispatch', 'shipment-awaiting-dispatch') }}
+          {% else %}{{ nav_count(section) }}{% endif %}
+        </span>
+        {% endif %}
+      </a>
+      {% endfor %}
+      {% if reports_nav %}<details class="dropdown reports-menu">
+        <summary class="{{ 'active' if active_tab in ('reports','logs','stickers','economics') }}">Отчёты {{ icon('chevron') }}</summary>
+        <div class="menu-list">{% for section,label,href in reports_nav %}<a href="{{ href }}" {% if request.url.path == href %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</div>
+      </details>{% endif %}
+    </nav>
+    <details class="dropdown account-menu">
+      <summary aria-label="Аккаунт {{ user.login }}">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><circle cx="12" cy="12" r="9.4"/><circle cx="12" cy="9" r="3"/><path d="M5.8 19c.8-3 3-4.5 6.2-4.5s5.4 1.5 6.2 4.5"/></svg>
+        <span class="mobile-account-label">{{ user.login }} {{ icon('chevron') }}</span>
+      </summary>
+      <div class="menu-list"><div class="account-caption"><b>{{ user.login }}</b><span>{{ roles[user.role] }}</span></div>
+        <a href="{{ '/settings' if user.can('settings') else '/settings/printing' }}" {% if active_tab == 'settings' %}aria-current="page"{% endif %}>{{ icon('settings') }} Настройки</a>
+        <form action="/logout" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ icon('logout') }} Выйти</button></form>
+      </div>
+    </details>
+  </div>
+</header>
+{% endif %}
+<main class="wrap {% block wrap_class %}{% endblock %}">{% block content %}{% endblock %}</main>
+<footer class="wrap muted small">Pack {{ version }} · Новая версия · Разработка</footer>
+</body></html>

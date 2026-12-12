@@ -1,0 +1,4 @@
+<div class="picking-sheet"><header><h1>Лист заказов · {{ scope }}</h1><p>К сборке: {{ count }} отправлений · {{ generated_at }} МСК · {{ user.login }}</p></header>
+{% if rows %}<table><thead><tr><th>Фото</th><th>Товар / Отправления</th><th>Кабинет / Склад</th><th>Кол-во</th></tr></thead><tbody>
+{% for row in rows %}<tr><td>{% if row.image_url and row.image_url.startswith('https://') %}<img src="{{ row.image_url }}" width="57" height="76" alt="" referrerpolicy="no-referrer">{% else %}—{% endif %}</td><td><b>{{ row.name }}</b><div>Артикул {{ row.article or '—' }}</div><div class="postings">{{ row.postings|join(', ') }}</div></td><td>{{ market_title(row.marketplace) }} · {{ row.account_title }}<div>{{ row.warehouses|join(', ') or '—' }}</div></td><td class="quantity">{{ row.quantity }}</td></tr>{% endfor %}
+</tbody></table>{% else %}<p>Заказов к сборке нет. Обновите заказы в панели.</p>{% endif %}</div>

@@ -1,0 +1,24 @@
+/* Actual A4 metrics and bundled PDF fonts, shared by both HTML previews. */
+@font-face { font-family:PackSheet; src:url('/static-v2/vendor/DejaVuSans.ttf') format('truetype'); font-weight:400; font-display:swap; }
+@font-face { font-family:PackSheet; src:url('/static-v2/vendor/DejaVuSans-Bold.ttf') format('truetype'); font-weight:700; font-display:swap; }
+.picking-sheet { color:#000; font:9pt/1.5 PackSheet,Arial,sans-serif; }
+.picking-sheet h1 { margin:0 0 2.12mm; font:700 15pt/1.5 PackSheet,Arial,sans-serif; color:#000; }
+.picking-sheet header p { margin:0 0 6.35mm; font-size:9pt; color:#707070; }
+.picking-sheet table { width:100%; table-layout:fixed; border-collapse:collapse; font:9pt/1.5 PackSheet,Arial,sans-serif; }
+.picking-sheet th,.picking-sheet td { padding:3.45mm 2.65mm; border:0; border-bottom:.18mm solid #d3d3d3; vertical-align:middle; overflow-wrap:anywhere; text-align:left; }
+.picking-sheet th { height:10.85mm; background:#f7f5f4; color:#6a6a6a; font-size:7.5pt; font-weight:700; text-transform:uppercase; letter-spacing:0; }
+.picking-sheet th:first-child { width:22mm; }
+.picking-sheet th:nth-child(3) { width:45mm; }
+.picking-sheet th:last-child { width:18mm; text-align:center; }
+.picking-sheet tbody td:first-child { height:27.01mm; }
+.picking-sheet img { display:block; width:15.08mm; height:20.11mm; object-fit:contain; aspect-ratio:3/4; }
+.picking-sheet b { font-weight:700; }
+.picking-sheet .quantity { text-align:center; font-size:12pt; font-weight:700; }
+.picking-sheet .postings { margin-top:1.3mm; font-size:8.25pt; }
+.picking-sheet thead { display:table-header-group; }
+.picking-sheet tr { break-inside:avoid; }
+@media screen {
+ .picking-sheet th,.picking-sheet td { border-bottom-color:var(--line,#e2e5e9); }
+ .picking-sheet th { background:var(--surface,#f3f4f6); color:var(--muted,#536073); }
+ .picking-sheet header p { color:var(--muted,#536073); }
+}

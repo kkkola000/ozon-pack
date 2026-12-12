@@ -1,0 +1,5 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Лист заказов · {{ scope }}</title>
+<style>{{ css|safe }}
+@page { size: {{ paper[0] }}mm {{ paper[1] }}mm; margin: 12mm; }
+body { margin: 0; max-width: none; position: relative; left: {{ profile.x }}mm; top: {{ -profile.y }}mm; }
+</style></head><body>{% include 'assembly_sheet_content.html' %}</body></html>

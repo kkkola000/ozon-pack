@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+{% from '_shipment_ui.html' import products %}
+{% block content %}
+<section class="returns-page" data-returns-list data-account="{{ selected_account or '' }}" data-tab="{{ selected_tab }}" data-day="{{ selected_day }}">
+  <div class="section-heading returns-heading">
+    <div><p class="eyebrow">Приёмка и документы</p><h1>Возвраты</h1></div>
+    <div class="returns-heading-actions">
+      {% if selected_tab == 'pickup' %}<a class="btn" target="_blank" rel="noopener" href="/returns/trip/print{{ '?account_id=' ~ selected_account if selected_account else '' }}">{{ icon('file') }} Лист для поездки А4</a>{% endif %}
+      <button class="btn" type="button" data-returns-sync>{{ icon('refresh') }} Обновить возвраты</button>
+    </div>
+  </div>
+  <nav class="tabs returns-tabs" aria-label="Разделы возвратов">
+    {% for value,label in [('pickup','К выдаче'),('acceptance','Приемка возвратов')] %}
+    <a class="tab {{ 'active' if selected_tab == value }}" href="/returns?tab={{ value }}&day={{ selected_day }}{{ '&account_id=' ~ selected_account if selected_account else '' }}" {% if selected_tab == value %}aria-current="page"{% endif %}><span class="returns-label">{{ label }}</span><span class="returns-count" data-return-counter="{{ value }}">{{ counts[value].values()|sum }}</span></a>
+    {% endfor %}
+  </nav>
+  <nav class="returns-accounts" aria-label="Кабинеты возвратов">
+    <a class="btn {{ 'selected' if not selected_account }}" href="/returns?tab={{ selected_tab }}&day={{ selected_day }}" {% if not selected_account %}aria-current="true"{% endif %}><span class="returns-label">Все кабинеты</span><span class="returns-count" data-return-account-count="all">{{ counts[selected_tab].values()|sum }}</span></a>
+    {% for account in accounts %}<a class="btn {{ 'selected' if selected_account == account.id }}" href="/returns?tab={{ selected_tab }}&day={{ selected_day }}&account_id={{ account.id }}" {% if selected_account == account.id %}aria-current="true"{% endif %}><span class="returns-label">{{ markets.get(account.marketplace,account.marketplace) }} · {{ account.title }}</span><span class="returns-count" data-return-account-count="{{ account.id }}">{{ counts[selected_tab].get(account.id,0) }}</span></a>{% endfor %}
+  </nav>
+  <p class="notice" data-returns-message hidden role="status"></p>
+  {% if selected_tab == 'pickup' %}
+  <form class="panel catalog-filters returns-search" method="get" action="/returns" data-auto-filters>
+    <input type="hidden" name="tab" value="pickup"><input type="hidden" name="account_id" value="{{ selected_account or '' }}">
+    <label class="returns-day-filter">Дата возвратов · МСК<input type="date" name="day" data-return-day value="{{ selected_day }}" max="{{ today }}" aria-label="Дата возвратов" required></label>
+    <label>Поиск<input name="q" type="search" value="{{ q }}" maxlength="256" placeholder="Номер отправления, возврата или штрихкод"></label>
+    <button class="btn primary" type="submit">Найти</button>
+  </form>
+  {% for group in groups %}
+  <section class="returns-account-group" data-return-group="{{ group.account.id }}">
+    <div class="returns-group-heading"><div><h2>{{ markets.get(group.account.marketplace,group.account.marketplace) }} · {{ group.account.title }} <span class="returns-count">{{ counts.pickup.get(group.account.id,0) }}</span></h2></div>
+      {% if group.account.marketplace == 'ozon' and group.account.active %}<a class="btn small" target="_blank" rel="noopener" href="/returns/ozon/{{ group.account.id }}/giveout.pdf">{{ icon('scan') }} Штрихкод выдачи</a>{% endif %}
+    </div>
+    <div class="panel returns-table"><div class="table-scroll"><table>
+      <thead><tr><th>Номер отправления / Возврат</th><th>Фото / Товары</th><th>Кабинет / Пункт выдачи</th><th>Статус площадки</th><th>Забрать до</th></tr></thead>
+      <tbody>{% for row in group.rows %}<tr data-return-id="{{ row.id }}">
+        <td><b class="shipment-number">{{ row.posting_number }}</b><div class="muted small">{{ row.external_id }}</div>{% if row.act_id %}<a class="small" href="/returns/acts/{{ row.act_id }}">В акте</a>{% endif %}</td>
+        <td>{{ products(row['items']) }}</td>
+        <td><b>{{ row.account_title }}</b><div class="muted small">{{ row.place or '—' }}</div></td>
+        <td><span class="badge warn">{{ row.status_label }}</span></td><td>{{ msk(row.pickup_until) }}{{ ' МСК' if row.pickup_until else '' }}</td>
+      </tr>{% endfor %}</tbody>
+    </table></div></div>
+  </section>
+  {% else %}<section class="panel returns-empty"><p class="muted">{% if q %}Под выбранными условиями возвратов нет.{% else %}Возвратов к выдаче нет.{% endif %}</p></section>{% endfor %}
+  <div class="catalog-pagination"><span>Возвратов: {{ result.total }} · Страница {{ result.page }} из {{ result.pages }}</span><div>{% if result.page > 1 %}<a class="btn" href="{{ page_url(result.page-1) }}">Назад</a>{% endif %}{% if result.page < result.pages %}<a class="btn" href="{{ page_url(result.page+1) }}">Ещё</a>{% endif %}</div></div>
+  {% else %}
+  <section class="panel returns-scanner-panel">
+    <div class="returns-scanner-heading"><b>{{ icon('scan') }} Приемка возвратов</b><span class="scanner-ready"><i></i> Сканер готов</span></div>
+    <form class="returns-scanner-field" data-return-sticker autocomplete="off"><label class="sr-only" for="return-sticker">Стикер отправления или возврата</label><input id="return-sticker" name="code" placeholder="Сканируйте стикер отправления или возврата…" maxlength="4096" autofocus><kbd>Enter ↵</kbd></form>
+    <p class="muted small">Сначала стикер отправления или возврата, затем ШК товара — возврат будет автоматически отмечен «Принят».</p>
+  </section>
+  <section class="panel returns-create">
+    <div><h2>Составить акт</h2><p class="muted small">Полученные за выбранный день возвраты без акта. Для каждого кабинета составляется отдельный акт.</p></div>
+    <div class="returns-create-controls"><label>Дата получения · МСК<input type="date" data-return-day name="day" value="{{ selected_day }}" max="{{ today }}" aria-label="Дата получения" required></label><button class="btn primary" type="button" data-return-daily disabled>Составить акт</button><span class="muted small" data-return-preview role="status">Проверяем возвраты…</span></div>
+  </section>
+  <section class="returns-acts" id="return-acts"><div class="returns-group-heading"><h2>Ожидают подтверждения <span class="returns-count">{{ acts|length }}</span></h2></div>
+    {% for act in acts %}<article class="panel returns-act-card" data-act-card="{{ act.id }}">
+      <div><h3>Акт №{{ act.sequence }} · {{ act.day[8:10] }}.{{ act.day[5:7] }}.{{ act.day[:4] }}</h3><p class="muted small">{{ act.account_title }} · Создал: {{ act.created_by }}</p></div>
+      <div class="returns-act-progress"><span class="muted small" data-act-progress>Отмечено {{ act.marked }} из {{ act.total }}</span><progress max="{{ act.total }}" value="{{ act.marked }}" aria-label="Приёмка акта {{ act.sequence }}"></progress></div>
+      <a class="btn" href="/returns/acts/{{ act.id }}">Открыть акт {{ icon('arrow') }}</a>
+    </article>{% else %}<div class="panel returns-empty"><p class="muted">Неподтверждённых актов нет. Выберите дату получения и нажмите «Составить акт».</p></div>{% endfor %}
+  </section>
+  <dialog class="returns-receipt-dialog" data-return-dialog aria-label="Приёмка возврата"><button class="btn icon-only returns-dialog-close" type="button" data-return-dialog-close aria-label="Закрыть">{{ icon('close') }}</button><div data-return-dialog-body></div></dialog>
+  {% if review.total %}<details class="panel returns-policy"><summary>Требуют подтверждения получения · {{ review.total }}</summary><p class="muted small">Подтвердите только те возвраты, которые фактически получили. После подтверждения они попадут в акт за сегодняшний день.</p>
+    {% for row in review['items'] %}<div class="returns-review-row"><div><b class="shipment-number">{{ row.posting_number }}</b><div class="muted small">{{ row.account_title }} · {{ row.external_id }}</div></div><button class="btn small" type="button" data-return-receive="{{ row.id }}" data-observed="{{ row.observed_at }}">Подтвердить получение</button></div>{% endfor %}
+  </details>{% endif %}
+  {% endif %}
+</section>
+{% endblock %}

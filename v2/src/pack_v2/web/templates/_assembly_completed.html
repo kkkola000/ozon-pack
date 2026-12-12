@@ -1,0 +1,22 @@
+{% from '_shipment_ui.html' import products %}
+<section data-completed-list>
+  <p class="muted assembly-completed-summary">{{ scope }} · Отправлений {{ rows|length }} · МСК</p>
+  {% if rows %}
+  <div class="table-scroll"><table class="shipment-table">
+    <thead><tr><th scope="col">Номер отправления</th><th scope="col">Фото / Товары</th><th scope="col">Кабинет / Склад</th><th scope="col">Время сборки</th><th scope="col">Действие</th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td><b class="shipment-number">{{ row.posting_number }}</b>{% if row.secondary_number %}<div class="muted small code-value">{{ row.secondary_number }}</div>{% endif %}</td>
+        <td>{{ products(row['items']) }}</td>
+        <td><b>{{ row.account.title }}</b><div class="muted small">{{ market_title(row.account.marketplace) }} · {{ row.warehouse or '—' }}</div></td>
+        <td>{{ msk(row.finished_at) }}</td>
+        <td><button class="btn small" type="button" data-reset-completed="{{ row.id }}" data-posting-number="{{ row.posting_number }}">Снять отметку</button></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p>Сегодня собранных заказов нет.</p>
+  {% endif %}
+</section>

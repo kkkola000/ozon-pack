@@ -1,0 +1,18 @@
+<div class="products-spreadsheets">
+  <span class="muted small">Сопоставления · таблица с товарами выбранных площадок и кабинетов</span>
+  <div class="catalog-actions"><a class="btn small" href="{{ table_export_url }}" download data-matching-export>{{ icon('download') }} Выгрузить таблицу</a><button class="btn small" type="button" data-matching-open>{{ icon('file') }} Загрузить таблицу</button></div>
+</div>
+<p class="notice error" data-matching-export-message hidden role="status"></p>
+<dialog class="matching-table-dialog" data-matching-dialog aria-labelledby="matching-table-title">
+  <div class="section-heading matching-table-heading"><h2 id="matching-table-title">Загрузка сопоставлений</h2><button class="btn icon-only" type="button" data-matching-close aria-label="Закрыть загрузку таблицы">{{ icon('close') }}</button></div>
+  <div class="matching-table-body">
+    <p class="muted small">Выгрузите таблицу и измените только «Код группы» и «Основная». Одинаковый код объединяет карточки; в группе должна быть одна основная.</p>
+    <p class="muted small">Удаление строк не отвязывает карточки. Разделение существующих групп и выбор между разными составами доступны через ручное сопоставление.</p>
+    <form data-matching-upload class="matching-table-upload"><label>Файл XLSX<input type="file" accept=".xlsx" data-matching-file required></label><button class="btn" type="submit" data-matching-preview>Проверить файл</button></form>
+    <p class="muted small">До 4 МБ, 5000 строк и 100 изменяемых групп. Предпросмотр действует 30 минут.</p>
+    <p class="notice" data-matching-message role="status" hidden></p>
+    <div class="notice error" data-matching-errors hidden role="alert"><b>Исправьте ошибки в таблице</b><ul></ul></div>
+    <div data-matching-results hidden><p class="small" data-matching-summary></p><div class="table-scroll"><table><thead><tr><th>Группа</th><th>Карточек</th><th>Основная карточка</th><th>Изменение</th></tr></thead><tbody data-matching-changes></tbody></table></div></div>
+  </div>
+  <div class="matching-table-footer"><button class="btn" type="button" data-matching-close>Закрыть</button><button class="btn primary" type="button" data-matching-apply disabled>Применить сопоставления</button></div>
+</dialog>

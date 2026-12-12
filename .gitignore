@@ -9,3 +9,11 @@ data/
 *.db-shm
 .pytest_cache/
 .DS_Store
+mobile/android/.gradle/
+mobile/android/.kotlin/
+mobile/android/local.properties
+mobile/android/**/build/
+mobile/android/signing.properties
+*.jks
+*.keystore
+*.p12

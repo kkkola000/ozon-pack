@@ -1,0 +1,113 @@
+{% extends 'base.html' %}
+{% from '_icons.html' import icon %}
+{% macro display_entry(name, amount, kind) %}
+<div class="economics-read-row" data-entry-display><span data-display-name>{{ name }}</span><span data-display-amount>{{ rubles(-amount if kind == 'expense' else amount) }}</span></div>
+{% endmacro %}
+{% macro entry(name='', amount=0, kind='income', cell_id='', formula='', display_name=none) %}
+{% set linked = name.startswith('=') %}
+<div data-economics-row data-cell-id="{{ cell_id }}">
+  {{ display_entry(display_name or name, amount, kind) }}
+  <div class="economics-row">
+    <span class="economics-cell-id" data-entry-id>{{ cell_id }}</span>
+    <div class="economics-cell">
+      <input data-entry-name aria-label="Наименование" placeholder="Наименование" value="{{ name }}" maxlength="{{ max_name }}" required>
+      <output data-entry-name-result {{ 'hidden' if not linked }}>{{ (display_name or '') if linked }}</output>
+    </div>
+    <div class="economics-cell economics-amount">
+      <input data-entry-amount aria-label="Сумма, ₽" value="{{ formula or edit_amount(amount) }}" maxlength="{{ max_formula }}" autocomplete="off" spellcheck="false" {{ 'readonly' if linked }} required>
+      <output data-entry-result {{ 'hidden' if not formula }}>{{ rubles(amount) }}</output>
+    </div>
+    <button class="btn icon-only" type="button" data-remove-entry aria-label="Удалить строку">{{ icon('close') }}</button>
+  </div>
+</div>
+{% endmacro %}
+{% macro report_block(block, rows=()) %}
+<section class="panel economics-group" data-economics-group="{{ block.kind }}"{% if can_edit %} data-block-id="{{ block.id }}"{% endif %}>
+  <div class="economics-group-heading">
+    <h2 data-block-title-display>{{ block.title }}</h2>
+    {% if can_edit %}
+    <div class="economics-block-editor">
+      <input data-block-title aria-label="Заголовок блока" placeholder="Заголовок" value="{{ block.title }}" maxlength="120" required>
+      {% if block.kind == 'custom' %}<button class="btn icon-only" type="button" data-remove-block aria-label="Удалить блок">{{ icon('close') }}</button>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+  <div data-economics-entries>
+    {% for row in rows %}
+      {% if can_edit %}{{ entry(row.name, row.amount, block.kind, row.id, row.formula|default(''), row.display_name) }}
+      {% else %}{{ display_entry(row.display_name, row.amount, block.kind) }}{% endif %}
+    {% endfor %}
+  </div>
+  <p class="muted small" data-economics-empty {{ 'hidden' if rows }}>За этот месяц записей пока нет.</p>
+  {% if can_edit %}<button class="btn small" type="button" data-add-entry>{{ icon('plus') }} Добавить строку</button>{% endif %}
+  <div class="economics-group-footer">
+    <span>Итого</span><strong data-economics-total>{{ rubles(-block.amount if block.kind == 'expense' else block.amount) }}</strong>
+  </div>
+  {% if can_edit %}
+  <div class="economics-total-editor">
+    <span class="economics-cell-id" data-block-id-label>{{ block.id }}</span>
+    <div class="economics-cell">
+      <input data-block-formula aria-label="Формула итога" placeholder="Сумма строк" maxlength="{{ max_formula }}" value="{{ block.formula|default('') }}" autocomplete="off" spellcheck="false">
+      <output data-block-error hidden></output>
+    </div>
+  </div>
+  {% endif %}
+</section>
+{% endmacro %}
+{% block content %}
+<div data-economics data-year="{{ year }}" data-month="{{ month }}" data-revision="{{ report.revision }}" data-max-rows="{{ max_rows }}" data-max-amount="{{ max_amount }}" data-cell-letters="{{ cell_letters }}" data-cell-suffix="{{ cell_suffix }}">
+  <header class="section-heading economics-heading">
+    <div class="economics-title">
+      <h1>Экономика</h1>
+      {% if can_edit %}<button class="btn icon-only" type="button" data-economics-edit aria-label="Редактировать отчёт" title="Редактировать отчёт" aria-controls="economics-editor" aria-expanded="false">{{ icon('pencil') }}</button>{% endif %}
+    </div>
+    <form class="catalog-filters economics-period" action="/reports/economics" method="get" data-economics-period>
+      <label>Месяц<select name="month">{% for number,label in months %}<option value="{{ number }}" {{ 'selected' if number == month }}>{{ label }}</option>{% endfor %}</select></label>
+      <label>Год<select name="year">{% for number in years %}<option value="{{ number }}" {{ 'selected' if number == year }}>{{ number }}</option>{% endfor %}</select></label>
+      <noscript><button class="btn" type="submit">Показать</button></noscript>
+    </form>
+  </header>
+
+  <section class="panel economics-balance" aria-label="Итог за месяц">
+    <span>Итог за месяц</span>
+    <strong data-economics-net data-negative="{{ 'true' if report.net < 0 else 'false' }}">{{ rubles(report.net) }}</strong>
+  </section>
+
+  {% if can_edit %}<form data-economics-editor id="economics-editor"><fieldset class="economics-fieldset" disabled>
+    <p class="muted small" data-economics-formula-hint>Например, <code>=AA*6%</code> в сумме рассчитает 6% от поля AA. <code>=AA</code> в названии строки подставит название и сумму поля AA. Формулы работают между блоками выбранного месяца.</p>
+  {% endif %}
+  <div class="economics-columns" data-economics-blocks>
+    {% for block in report.blocks %}
+      {{ report_block(block, report.rows|selectattr('block_id', 'equalto', block.id)|list) }}
+    {% endfor %}
+  </div>
+  {% if can_edit %}
+    <div class="catalog-actions economics-actions">
+      <button class="btn" type="button" data-add-block>{{ icon('plus') }} Добавить блок</button>
+      <button class="btn" type="button" data-open-economics-import>Импорт XLSX / CSV</button>
+      <button class="btn" type="button" data-economics-reset>Отмена</button>
+      <button class="btn primary" type="submit" data-economics-save disabled>Сохранить отчёт</button>
+    </div>
+  </fieldset></form>
+  <p class="notice" role="status" data-economics-status hidden></p>
+  <template data-entry-template>{{ entry() }}</template>
+  <template data-block-template>{{ report_block({'id': '', 'kind': 'custom', 'title': '', 'amount': 0}) }}</template>
+  <dialog class="staff-dialog economics-dialog" data-economics-import aria-labelledby="economics-import-title">
+    <form data-economics-import-form>
+      <div class="section-heading"><h2 id="economics-import-title">Импорт таблицы</h2><button class="btn icon-only" type="button" data-close-economics-import aria-label="Закрыть">{{ icon('close') }}</button></div>
+      <label>Файл XLSX / CSV до 5 МБ<input name="file" type="file" accept=".xlsx,.csv" required></label>
+      <div class="economics-import-fields">
+        <label>Блок<select name="block_id"></select></label>
+        <label data-import-sheet hidden>Лист<select name="sheet" disabled><option value="1">Первый лист</option></select></label>
+        <label>Столбец наименований<input name="name" value="A" maxlength="2" required></label>
+        <label>Столбец сумм<input name="amount" value="B" maxlength="2" required></label>
+        <label>Начальная строка<input name="first_row" type="number" value="2" min="1" max="{{ max_source_rows }}" required></label>
+      </div>
+      <p class="notice" role="status" data-economics-import-status hidden></p>
+      <ul class="economics-import-list" aria-label="Предпросмотр импорта" data-economics-import-rows hidden></ul>
+      <div class="catalog-actions"><button class="btn" type="submit">Предпросмотр</button><button class="btn primary" type="button" data-apply-economics-import disabled>Добавить строки</button></div>
+    </form>
+  </dialog>
+  {% endif %}
+</div>
+{% endblock %}

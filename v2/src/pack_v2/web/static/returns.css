@@ -1,0 +1,68 @@
+.returns-heading { margin-bottom:24px; gap:20px; }
+.returns-heading .eyebrow, .returns-receipt-heading .eyebrow { margin:0 0 10px; font-size:10px; font-weight:600; letter-spacing:.18em; text-transform:uppercase; color:var(--muted); }
+.returns-heading-actions { display:flex; gap:10px; flex-wrap:wrap; justify-content:flex-end; }
+.returns-tabs { gap:28px; margin-bottom:22px; }
+.returns-tabs .tab { gap:10px; }
+.returns-label { line-height:1.4; }
+.returns-count { display:inline-flex; flex:0 0 auto; align-items:center; justify-content:center; min-width:24px; height:24px; padding:0 7px; border-radius:6px; background:var(--bg); color:var(--text); font-size:12px; line-height:1; font-weight:600; font-variant-numeric:tabular-nums; }
+.returns-accounts { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:24px; }
+.returns-accounts .btn { gap:12px; min-height:44px; white-space:nowrap; }
+.returns-accounts .selected { border-color:var(--text); background:var(--bg); }
+.returns-accounts .selected .returns-count { background:var(--text); color:var(--bg); }
+.returns-search { padding:22px; align-items:flex-end; margin-bottom:24px; }
+.returns-search label { flex:1; min-width:160px; }
+.returns-search .returns-day-filter { flex:0 0 190px; }
+.returns-search input { display:block; width:100%; margin-top:7px; }
+.returns-account-group { margin:0 0 24px; }
+.returns-group-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:0 0 14px; }
+.returns-group-heading h2 { margin:0; font-size:18px; display:flex; align-items:center; gap:10px; }
+.returns-table { margin:0; padding:0; overflow:hidden; }
+.returns-table table { min-width:900px; }
+.returns-table th:nth-child(1) { width:21%; }.returns-table th:nth-child(2) { width:35%; }
+.returns-table th:nth-child(3) { width:20%; }
+.returns-table .shipment-number { font-size:14px; }
+.returns-empty { padding:24px; }
+.returns-scanner-panel { margin:0 0 20px; padding:24px; }
+.returns-scanner-heading { display:flex; align-items:center; justify-content:space-between; gap:14px; margin-bottom:18px; }
+.returns-scanner-heading>b { display:flex; align-items:center; gap:10px; }
+.returns-scanner-heading .scanner-ready { display:flex; gap:8px; align-items:center; color:var(--ok); font-size:12px; }
+.returns-scanner-heading i { width:6px; height:6px; border-radius:50%; background:currentColor; }
+.returns-scanner-field { display:flex; align-items:center; gap:14px; min-width:0; border:2px solid var(--text); border-radius:13px; padding:12px 16px; }
+.returns-scanner-field:focus-within { box-shadow:0 0 0 3px #0000000a; }
+.returns-scanner-field input { flex:1; width:0; min-width:0; min-height:46px; border:0!important; padding:0!important; font-size:19px!important; outline:0; }
+.returns-scanner-field kbd { flex:0 0 auto; padding:5px 8px; border:1px solid var(--line); border-radius:5px; font:11px inherit; color:var(--muted); }
+.returns-create { padding:24px; margin:0 0 28px; }
+.returns-create h2 { margin:0 0 8px; font-size:18px; }
+.returns-create-controls { display:flex; align-items:flex-end; flex-wrap:wrap; gap:16px; margin-top:22px; }
+.returns-create-controls label { color:var(--muted); font-size:12px; }
+.returns-create-controls input { display:block; width:190px; margin-top:7px; }
+.returns-create-controls>span { display:flex; align-items:center; min-height:40px; }
+.returns-act-card { display:flex; align-items:center; justify-content:space-between; gap:22px; padding:22px; margin:0 0 14px; }
+.returns-act-card h3 { font-size:16px; margin:0 0 8px; }.returns-act-card p { margin:0; }
+.returns-act-progress { display:flex; flex-direction:column; gap:8px; min-width:160px; }
+.returns-act-progress progress { width:100%; height:5px; accent-color:var(--text); }
+.returns-policy { margin-top:28px; padding:20px; }.returns-policy form { margin-top:18px; }
+.returns-review-row { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; padding:14px 0; border-bottom:1px solid var(--line); }
+.returns-receipt-dialog { position:fixed; max-width:min(1050px,calc(100vw - 32px)); width:1050px; max-height:calc(100dvh - 32px); padding:30px; border:1px solid var(--line); border-radius:24px; background:var(--bg); color:var(--text); overflow:auto; }
+.returns-receipt-dialog::backdrop { background:#0006; backdrop-filter:blur(3px); }
+.returns-dialog-close { position:absolute; right:20px; top:20px; }
+.returns-receipt-heading { padding-right:48px; }.returns-receipt-heading h2 { margin:0 0 10px; font-size:25px; }
+.returns-receipt-products { margin-top:24px; }.returns-receipt-dialog .panel { padding:0; overflow:hidden; }
+.returns-receipt-dialog table { min-width:740px; }.returns-receipt-dialog .return-scanner { margin:24px 0 16px; }
+.return-receipt-comment { display:grid; gap:6px; margin:16px 0 0; }
+.return-receipt-comment textarea { width:100%; min-height:54px; resize:vertical; }
+.return-receipt-saved-note { white-space:pre-wrap; overflow-wrap:anywhere; }
+[data-return-reject] { display:block; margin-top:8px; color:var(--err); }
+@media(max-width:700px) {
+ .returns-heading { align-items:flex-start; }.returns-heading-actions { max-width:60%; }.returns-heading-actions .btn { font-size:11px; }
+ .returns-scanner-panel,.returns-create { padding:18px; }.returns-scanner-field { padding:10px 12px; }
+ .returns-scanner-field input { font-size:15px!important; }.returns-scanner-heading .scanner-ready { font-size:10px; }
+ .returns-act-card { flex-wrap:wrap; padding:18px; gap:16px; }.returns-act-progress { flex:1; min-width:120px; }
+ .returns-receipt-dialog { padding:20px; border-radius:18px; }.returns-receipt-heading h2 { font-size:20px; }
+ .returns-group-heading { align-items:flex-start; }.returns-group-heading h2 { font-size:15px; }
+ .returns-receipt-dialog table { min-width:0; }.returns-receipt-dialog thead { display:none; }
+ .returns-receipt-dialog tbody tr { display:grid; grid-template-columns:minmax(0,1fr); padding:12px; border-bottom:1px solid var(--line); }
+ .returns-receipt-dialog tbody td { display:block; padding:8px; border:0; }.returns-receipt-dialog tbody td:first-child { display:none; }
+ .returns-receipt-dialog [data-return-note] { min-width:0; }
+ .returns-receipt-dialog tbody td:nth-child(3)::before { content:'Принято: '; color:var(--muted); }
+}

@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="ru"><head><meta name="csrf-token" content="{{ csrf }}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Лист заказов · {{ scope }}</title><link rel="stylesheet" href="/static-v2/assembly-sheet.css?v={{ version }}"><link rel="stylesheet" href="/static-v2/orders-sheet.css?v={{ version }}"><link rel="stylesheet" href="/static-v2/picking-sheet.css?v={{ version }}"><script src="/static-v2/printing.js?v={{ version }}" defer></script><script src="/static-v2/document-print.js?v={{ version }}" defer></script></head>
+<body>
+{% from '_icons.html' import icon %}{% include '_icon_sprite.html' %}
+{% include '_assembly_sheet_preview.html' %}
+</body></html>

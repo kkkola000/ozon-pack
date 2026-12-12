@@ -1,0 +1,20 @@
+<section class="panel updates-panel" data-system-update data-version="{{ version }}">
+  <div class="section-heading"><div><h2>Обновление панели</h2><p class="muted small">Текущая версия: <b data-update-version>{{ version }}</b></p></div><span class="badge" data-update-badge>Проверяем состояние</span></div>
+  <div data-update-setup hidden><p class="notice">Для обновления из панели один раз установите отдельную службу на сервере.</p><p class="muted small">После получения этой версии из GitHub выполните:</p><pre class="updates-setup-command">sudo bash /opt/ozon-pack-v2/v2/deploy/install_updater.sh</pre></div>
+  <div data-update-configured hidden>
+    <p class="muted small">Новая версия: <b data-update-available>Проверка ещё не выполнялась</b></p>
+    <p class="muted small" data-update-assemblies></p>
+    <div class="catalog-actions"><button class="btn" type="button" data-update-check>{{ icon('refresh') }} Проверить обновления</button><button class="btn primary" type="button" data-update-install disabled>{{ icon('download') }} Обновить</button><button class="btn" type="button" data-update-retry hidden>Повторить запрос</button></div>
+    <p class="muted small">Обновление доступно владельцу после завершения активных сборок. Во время обновления рабочие действия временно приостанавливаются.</p>
+  </div>
+  <p class="notice" data-update-message role="status" hidden></p>
+  <ol class="updates-log" data-update-log aria-label="Ход обновления"></ol>
+</section>
+<section class="panel updates-panel">
+  <div class="section-heading"><h2>Журнал ошибок</h2></div>
+  <form action="/api/v2/system-update/errors.txt" method="get" class="catalog-filters">
+    <label>С даты<input type="date" name="since" value="{{ error_period[0] }}" max="{{ error_period[1] }}" required></label>
+    <label>По дату<input type="date" name="until" value="{{ error_period[1] }}" max="{{ error_period[1] }}" required></label>
+    <button class="btn" type="submit">{{ icon('download') }} Скачать журнал</button>
+  </form>
+</section>

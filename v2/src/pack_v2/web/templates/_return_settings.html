@@ -1,0 +1,11 @@
+<section class="panel">
+  <h2>Возвраты Ozon</h2>
+  <p class="muted">Кнопка «Обновить возвраты» загружает выбранный день. Эти настройки определяют статусы и глубину автоматического фонового обновления.</p>
+  <form data-return-policy data-revision="{{ return_policy.revision }}" class="catalog-filters">
+    <label>Фоновая загрузка полученных, дней<input type="number" name="received_days" value="{{ return_policy.received_days }}" min="1" max="365" required></label>
+    <label>Статусы к выдаче<input name="pickup_statuses" value="{{ return_policy.pickup_statuses|join(', ') }}" maxlength="1100" required></label>
+    <label>Статусы полученных<input name="received_statuses" value="{{ return_policy.received_statuses|join(', ') }}" maxlength="1100" required></label>
+    <button class="btn primary" type="submit">Сохранить</button>
+  </form>
+  <p class="notice" data-return-policy-message role="status" hidden></p>
+</section>

@@ -1,0 +1,32 @@
+{% set locked = readonly or act.confirmed_at or act.voided_at %}
+<section class="panel">
+  <div class="table-scroll"><table>
+    <thead><tr><th>Отправление</th><th>Товар</th><th>Количество / Принято</th><th>Отметка</th><th>Комментарий</th></tr></thead>
+    <tbody>
+      {% for line in act.lines %}
+      <tr data-return-line="{{ line.id }}">
+        <td class="shipment-number">{{ line.posting_number }}</td>
+        <td><b>{{ line.name }}</b><div class="muted small">{{ line.article or '—' }}</div></td>
+        <td>{{ line.quantity }} / <b>{{ line.scanned }}</b></td>
+        <td>
+          {% if locked %}{{ 'Принят' if line.decision == 'accepted' else 'Не принят' if line.decision == 'rejected' else '—' }}
+          {% else %}
+          <select data-return-decision aria-label="Отметка {{ line.name }}">
+            <option value="">Не отмечен</option>
+            <option value="accepted" {{ 'selected' if line.decision == 'accepted' }}>Принят</option>
+            <option value="rejected" {{ 'selected' if line.decision == 'rejected' }}>Не принят</option>
+          </select>
+          {% endif %}
+        </td>
+        <td>
+          {% if locked %}{{ line.note or '—' }}
+          {% else %}
+          <textarea data-return-note maxlength="2000" placeholder="Комментарий" aria-label="Комментарий {{ line.name }}">{{ line.note }}</textarea>
+          <button class="btn small" type="button" data-return-save>Сохранить</button>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
