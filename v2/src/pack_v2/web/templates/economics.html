@@ -22,7 +22,7 @@
 </div>
 {% endmacro %}
 {% macro report_block(block, rows=()) %}
-<section class="panel economics-group" data-economics-group="{{ block.kind }}"{% if can_edit %} data-block-id="{{ block.id }}"{% endif %}>
+<section class="{% if block.kind == 'custom' %}panel {% endif %}economics-group" data-economics-group="{{ block.kind }}"{% if can_edit %} data-block-id="{{ block.id }}"{% endif %}>
   <div class="economics-group-heading">
     <h2 data-block-title-display>{{ block.title }}</h2>
     {% if can_edit %}
@@ -68,16 +68,20 @@
     </form>
   </header>
 
-  <section class="panel economics-balance" aria-label="Итог за месяц">
-    <span>Итог за месяц</span>
-    <strong data-economics-net data-negative="{{ 'true' if report.net < 0 else 'false' }}">{{ rubles(report.net) }}</strong>
-  </section>
-
   {% if can_edit %}<form data-economics-editor id="economics-editor"><fieldset class="economics-fieldset" disabled>
     <p class="muted small" data-economics-formula-hint>Например, <code>=AA*6%</code> в сумме рассчитает 6% от поля AA. <code>=AA</code> в названии строки подставит название и сумму поля AA. Формулы работают между блоками выбранного месяца.</p>
   {% endif %}
   <div class="economics-columns" data-economics-blocks>
-    {% for block in report.blocks %}
+    <div class="panel economics-summary">
+      {% for block in report.blocks if block.kind != 'custom' %}
+        {{ report_block(block, report.rows|selectattr('block_id', 'equalto', block.id)|list) }}
+      {% endfor %}
+      <section class="economics-balance" aria-label="Итог за месяц">
+        <span>Итог за месяц</span>
+        <strong data-economics-net data-negative="{{ 'true' if report.net < 0 else 'false' }}">{{ rubles(report.net) }}</strong>
+      </section>
+    </div>
+    {% for block in report.blocks if block.kind == 'custom' %}
       {{ report_block(block, report.rows|selectattr('block_id', 'equalto', block.id)|list) }}
     {% endfor %}
   </div>

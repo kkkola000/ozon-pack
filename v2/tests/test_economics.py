@@ -250,9 +250,15 @@ def test_browser_edits_and_imports_a_monthly_report(client, owner):
         page.locator(".reports-menu>summary").hover()
         page.get_by_role("link", name="Экономика", exact=True).click()
         expect(page.get_by_role("heading", name="Экономика", exact=True)).to_be_visible()
-        income = page.locator('[data-economics-group="income"]')
-        expenses = page.locator('[data-economics-group="expense"]')
-        assert income.bounding_box()["y"] == pytest.approx(expenses.bounding_box()["y"], abs=1)
+        card = page.locator(".panel.economics-summary")
+        income = card.locator('[data-economics-group="income"]')
+        expenses = card.locator('[data-economics-group="expense"]')
+        balance = card.get_by_role("region", name="Итог за месяц")
+        expect(card.locator("[data-economics-group]")).to_have_count(2)
+        left, right, bottom = income.bounding_box(), expenses.bounding_box(), balance.bounding_box()
+        assert left["y"] == pytest.approx(right["y"], abs=1)
+        assert bottom["y"] >= max(left["y"] + left["height"], right["y"] + right["height"])
+        assert bottom["width"] == pytest.approx(left["width"] + right["width"], abs=1)
         pencil = page.get_by_role("button", name="Редактировать отчёт")
         add_income = income.get_by_role("button", name="Добавить строку")
         expect(add_income).to_be_hidden()
@@ -263,6 +269,9 @@ def test_browser_edits_and_imports_a_monthly_report(client, owner):
         income.get_by_label("Наименование", exact=True).fill("Выплата")
         income.get_by_label("Сумма, ₽").fill("150,50")
         expect(income.locator("[data-entry-id]")).to_have_text("AA")
+        assert income.locator("[data-economics-total]").bounding_box()["y"] == pytest.approx(
+            expenses.locator("[data-economics-total]").bounding_box()["y"], abs=1
+        )
         page.get_by_role("button", name="Импорт XLSX / CSV").click()
         dialog = page.get_by_role("dialog", name="Импорт таблицы")
         dialog.locator('[name="block_id"]').select_option("ZB")
@@ -310,6 +319,9 @@ def test_browser_edits_and_imports_a_monthly_report(client, owner):
         expect(summary.locator("[data-economics-total]")).to_contain_text("150,5")
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert income.bounding_box()["y"] < expenses.bounding_box()["y"] < balance.bounding_box()["y"]
+        assert balance.bounding_box()["y"] < summary.bounding_box()["y"]
+        expect(balance.locator("[data-economics-net]")).to_contain_text("120,25")
         previous = "11" if page.locator('[name="month"]').input_value() == "12" else "12"
         page.locator('[name="month"]').select_option(previous)
         page.wait_for_url(f"**/reports/economics?month={previous}&year=*")

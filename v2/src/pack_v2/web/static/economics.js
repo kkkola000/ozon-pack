@@ -28,7 +28,7 @@
   const reset = editor.querySelector('[data-economics-reset]');
   const template = root.querySelector('[data-entry-template]');
   const columns = editor.querySelector('[data-economics-blocks]');
-  const groups = () => [...columns.children];
+  const groups = () => [...columns.querySelectorAll('[data-economics-group]')];
   const addBlockButton = editor.querySelector('[data-add-block]');
   const blockTemplate = root.querySelector('[data-block-template]');
   const maxRows = Number(root.dataset.maxRows);
