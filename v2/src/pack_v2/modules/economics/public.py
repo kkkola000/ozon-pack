@@ -1,3 +1,4 @@
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from pack_v2.infrastructure.models import AuditEvent
@@ -46,6 +47,18 @@ def _view(report):
     }
 
 
+def _chart_month(report):
+    # Only resolved income labels and amounts belong in the annual view.
+    rows = [row for row in report["rows"] if row["type"] != "custom"]
+    if not rows and not any(b.get("formula") for b in report["blocks"] if b["kind"] != "custom"):
+        return None
+    return {
+        "rows": [(row["display_name"], row["amount"]) for row in rows if row["type"] == "income"],
+        "income": report["income"],
+        "expense": report["expense"],
+    }
+
+
 class Economics:
     def __init__(self, db):
         self.db = db
@@ -54,10 +67,17 @@ class Economics:
     def require_editor(actor):
         actor.require("economics_edit")
 
-    def report(self, actor, year, month):
+    def report_with_chart(self, actor, year, month):
         actor.require("economics")
+        chart = [None] * 12
+        selected = None
         with self.db.transaction() as tx:
-            return _view(tx.get(EconomicsReport, (year, month)))
+            for saved in tx.scalars(select(EconomicsReport).where(EconomicsReport.year == year)):
+                report = _view(saved)
+                chart[saved.month - 1] = _chart_month(report)
+                if saved.month == month:
+                    selected = report
+        return selected or _view(None), chart
 
     def save(self, actor, year, month, update: ReportUpdate):
         self.require_editor(actor)

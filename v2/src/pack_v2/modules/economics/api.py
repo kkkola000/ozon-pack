@@ -56,7 +56,7 @@ def build_router():
         saved = current(request)
         now = datetime.now(MSK)
         year, month = year or now.year, month or now.month
-        report = request.app.state.economics.report(saved.user, year, month)
+        report, chart = request.app.state.economics.report_with_chart(saved.user, year, month)
         return render(
             request,
             "economics.html",
@@ -64,9 +64,10 @@ def build_router():
             title="Экономика",
             active_tab="economics",
             report=report,
+            chart=chart,
             year=year,
             month=month,
-            months=enumerate(MONTHS, 1),
+            months=MONTHS,
             years=range(MAX_YEAR, MIN_YEAR - 1, -1),
             can_edit=saved.user.can("economics_edit"),
             rubles=_rubles,

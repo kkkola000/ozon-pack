@@ -62,11 +62,35 @@
       {% if can_edit %}<button class="btn icon-only" type="button" data-economics-edit aria-label="Редактировать отчёт" title="Редактировать отчёт" aria-controls="economics-editor" aria-expanded="false">{{ icon('pencil') }}</button>{% endif %}
     </div>
     <form class="catalog-filters economics-period" action="/reports/economics" method="get" data-economics-period>
-      <label>Месяц<select name="month">{% for number,label in months %}<option value="{{ number }}" {{ 'selected' if number == month }}>{{ label }}</option>{% endfor %}</select></label>
+      <label>Месяц<select name="month">{% for label in months %}<option value="{{ loop.index }}" {{ 'selected' if loop.index == month }}>{{ label }}</option>{% endfor %}</select></label>
       <label>Год<select name="year">{% for number in years %}<option value="{{ number }}" {{ 'selected' if number == year }}>{{ number }}</option>{% endfor %}</select></label>
       <noscript><button class="btn" type="submit">Показать</button></noscript>
     </form>
   </header>
+
+  <section class="panel economics-chart" aria-labelledby="chart-title" data-economics-chart='{{ chart|tojson }}' hidden>
+    <div class="economics-chart-heading">
+      <h2 id="chart-title">Доходы и расходы за {{ year }} год</h2>
+      <div class="economics-chart-key small muted" data-chart-key>
+        <span><i class="chart-bars"></i>Доходы</span>
+        <span><i class="chart-line"></i>Расходы</span>
+      </div>
+    </div>
+    <p class="muted" data-chart-empty hidden>За этот год пока нет данных о доходах и расходах.</p>
+    <div data-chart-body>
+      <div class="economics-plot">
+        <div class="economics-months" role="group" aria-label="Показать суммы за месяц">
+          {% for label in months %}
+          <button type="button" aria-label="{{ label }}" aria-pressed="false">
+            <span>{{ label[:3] }}</span><span>{{ '%02d'|format(loop.index) }}</span>
+          </button>
+          {% endfor %}
+        </div>
+        <svg aria-hidden="true" data-chart-plot></svg>
+      </div>
+      <div class="economics-breakdown" data-chart-details aria-live="polite" aria-atomic="true"></div>
+    </div>
+  </section>
 
   {% if can_edit %}<form data-economics-editor id="economics-editor"><fieldset class="economics-fieldset" disabled>
     <p class="muted small" data-economics-formula-hint>Например, <code>=AA*6%</code> в сумме рассчитает 6% от поля AA. <code>=AA</code> в названии строки подставит название и сумму поля AA. Формулы работают между блоками выбранного месяца.</p>

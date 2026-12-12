@@ -1,5 +1,6 @@
 import io
 import shutil
+from contextlib import contextmanager
 
 import pytest
 from conftest import PASSWORD, login
@@ -51,7 +52,11 @@ def test_monthly_reports_use_exact_amounts_and_revision_fencing(client, owner):
     assert save(client, 0, []).status_code == 409
     page = client.get("/reports/economics?year=2026&month=12")
     assert page.status_code == 200 and "74,99 ₽" in page.text
-    assert client.get("/reports/economics?year=2026&month=11").text.count("Продажи") == 0
+    november = client.get("/reports/economics?year=2026&month=11")
+    assert november.context["report"]["rows"] == []
+    assert november.context["chart"] == [None] * 11 + [
+        {"rows": [("Продажи", 10001)], "income": 10001, "expense": 2502}
+    ]
     assert save(client, 1, [{**rows[0], "amount": -1}]).status_code == 422
     assert client.put("/api/v2/economics/2026/12", json={"revision": 1, "rows": []}).status_code == 403
     assert save(client, 1, []).json()["revision"] == 2
@@ -229,9 +234,8 @@ def test_import_previews_selected_sheet_and_csv_mapping_without_saving(client, o
     assert "Выплата" not in client.get("/reports/economics").text
 
 
-@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
-def test_browser_edits_and_imports_a_monthly_report(client, owner):
-    login(client)
+@contextmanager
+def economics_browser(client):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
         page = browser.new_page(viewport={"width": 1280, "height": 900})
@@ -246,6 +250,69 @@ def test_browser_edits_and_imports_a_monthly_report(client, owner):
             route.fulfill(status=result.status_code, headers=dict(result.headers), body=result.content)
 
         page.route("http://testserver/**", route_request)
+        yield page
+        browser.close()
+        assert not errors
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+def test_annual_chart_for_viewers_uses_resolved_income_and_expense_totals(client, owner, identity):
+    identity.create_user(owner, "viewer", PASSWORD, "packer", frozenset({"economics"}))
+    login(client)
+    blocks = [
+        {"id": "ZA", "kind": "income", "title": "Доходы"},
+        {"id": "ZB", "kind": "expense", "title": "Расходы", "formula": "=ZA*10%"},
+        {"id": "AC", "kind": "custom", "title": "Расчёты"},
+    ]
+    rows = [
+        {"id": "AA", "type": "income", "name": "Ozon", "amount": 10000},
+        {"id": "AB", "type": "income", "name": "=AD", "amount": 0},
+        {"id": "AD", "type": "custom", "block_id": "AC", "name": "Маркет", "amount": 20000},
+        {"id": "AE", "type": "income", "name": "Ozon", "amount": 5000},
+    ]
+    assert save(client, 0, rows, month=1, blocks=blocks).status_code == 200
+    assert save(client, 0, [{"type": "income", "name": "Маркет", "amount": 7000}], month=2).is_success
+    assert save(client, 0, [{"type": "expense", "name": "Склад", "amount": 0}], month=4).is_success
+    blocks[1].pop("formula")
+    assert save(client, 0, [rows[2]], month=5, blocks=blocks).is_success
+
+    client.cookies.clear()
+    login(client, "viewer")
+    with economics_browser(client) as page:
+        page.goto("http://testserver/reports/economics?year=2026&month=1")
+        chart = page.locator("[data-economics-chart]")
+        details = chart.locator("[data-chart-details]")
+        expect(chart).to_be_visible()
+        assert chart.bounding_box()["y"] < page.locator(".economics-summary").bounding_box()["y"]
+        expect(chart.get_by_role("button")).to_have_count(12)
+        expect(chart.locator("rect")).to_have_count(3)
+        expect(chart.locator("circle")).to_have_count(3)
+        assert chart.locator("path").get_attribute("d").count("M") == 2
+        colors = chart.locator("rect").evaluate_all("bars => bars.map(bar => bar.getAttribute('fill'))")
+        assert colors[0] != colors[1] == colors[2]
+        expect(details.locator("b")).to_have_text(["150 ₽", "200 ₽", "350 ₽", "35 ₽"])
+        expect(details).to_contain_text("Маркет")
+        assert "=AD" not in chart.get_attribute("data-economics-chart")
+        assert "=ZA" not in chart.get_attribute("data-economics-chart")
+        chart.get_by_role("button", name="Февраль").hover()
+        expect(details.locator("b")).to_have_text(["70 ₽", "0 ₽"])
+        page.set_viewport_size({"width": 390, "height": 844})
+        chart.get_by_role("button", name="Март").click()
+        expect(details).to_contain_text("Нет данных")
+        page.keyboard.press("ArrowRight")
+        expect(details).to_contain_text("Апрель")
+        expect(details.locator("b")).to_have_text("0 ₽")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        expect(page.locator('[name="month"]')).to_have_value("1")
+        page.locator('[name="year"]').select_option("2025")
+        expect(page.locator("[data-chart-empty]")).to_be_visible()
+        expect(page.locator("[data-chart-body]")).to_be_hidden()
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+def test_browser_edits_and_imports_a_monthly_report(client, owner):
+    login(client)
+    with economics_browser(client) as page:
         page.goto("http://testserver/pack")
         page.locator(".reports-menu>summary").hover()
         page.get_by_role("link", name="Экономика", exact=True).click()
@@ -286,6 +353,7 @@ def test_browser_edits_and_imports_a_monthly_report(client, owner):
         expect(dialog.get_by_role("listitem")).to_contain_text("Supplies")
         dialog.get_by_role("button", name="Добавить строки").click()
         expect(page.locator("[data-economics-net]")).to_contain_text("120,25")
+        expect(page.locator("[data-chart-empty]")).to_be_visible()
         page.get_by_role("button", name="Добавить блок").click()
         summary = page.locator('[data-economics-group="custom"]')
         summary.get_by_label("Заголовок блока").fill("Сводка")
@@ -300,6 +368,8 @@ def test_browser_edits_and_imports_a_monthly_report(client, owner):
         expect(summary.locator("[data-economics-total]")).to_contain_text("150,5")
         page.get_by_role("button", name="Сохранить отчёт").click()
         expect(page.locator("[data-economics-status]")).to_have_text("Отчёт сохранён")
+        expect(page.locator("[data-chart-details] b")).to_have_text(["150,5 ₽", "30,25 ₽"])
+        expect(page.locator("[data-chart-plot] circle")).to_have_count(1)
         expect(income.get_by_text("Выплата", exact=True)).to_be_visible()
         expect(income.get_by_label("Наименование", exact=True)).to_be_hidden()
         expect(summary.get_by_role("heading", name="Сводка")).to_be_visible()
@@ -335,5 +405,3 @@ def test_browser_edits_and_imports_a_monthly_report(client, owner):
         expect(finance_view).to_be_checked()
         finance_view.uncheck()
         expect(finance_edit).not_to_be_checked()
-        assert not errors
-        browser.close()

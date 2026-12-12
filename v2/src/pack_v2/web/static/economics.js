@@ -303,6 +303,7 @@
       save.disabled = true;
       setEditing(false);
       message(notice, 'Отчёт сохранён');
+      root.dispatchEvent(new CustomEvent('economics:saved', {detail: result}));
     } catch (error) {
       totals();
       message(notice, error.message || 'Отчёт не сохранён', true);

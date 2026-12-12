@@ -248,6 +248,7 @@ def test_all_sections_fit_and_icons_stay_centered(theme_page, width):
         ("returns-pickup", "/returns"),
         ("products", "/products"),
         ("reports", "/reports/shipped"),
+        ("economics", "/reports/economics"),
         ("return-acts", "/reports/returns"),
         ("stickers", "/reports/stickers"),
         ("logs", "/logs"),
