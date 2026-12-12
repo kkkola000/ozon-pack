@@ -9,7 +9,6 @@
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="account_id" value="{{ selected_account or '' }}">
     <input type="hidden" name="state" value="{{ state }}"><input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="since" value="{{ since or '' }}"><input type="hidden" name="until" value="{{ until or '' }}">
     <button class="btn" type="submit">{{ icon('refresh') }} Обновить заказы</button>
-    <p class="small" data-orders-refresh-notice role="status" hidden></p>
   </form></div>
 </div>
 <nav class="tabs orders-tabs" aria-label="Статусы заказов">
@@ -17,7 +16,6 @@
   <a class="tab {{ 'active' if state == value }}" href="{{ url(state=value,page=1) }}" {% if state == value %}aria-current="page"{% endif %}>{{ label }}{% if value in state_counts %}<span class="orders-tab-count {{ states[value][1] }}" data-order-state-count="{{ value }}">{{ state_counts[value] }}</span>{% endif %}</a>
 {% endfor %}
 </nav>
-{% if queued %}<p class="notice success" role="status">{% if queued == '0' %}Новых заданий нет. Проверьте кабинеты и состояние загрузки.{% else %}Загрузка запрошена. Состояние показано ниже.{% endif %}</p>{% endif %}
 <section class="panel orders-filter-panel">
 <form action="/orders" method="get" class="catalog-filters orders-filters" data-auto-filters>
   <input type="hidden" name="state" value="{{ state }}">
@@ -27,7 +25,7 @@
   <button class="btn primary" type="submit">Найти</button>{% if q or selected_account or since or until %}<a class="btn" href="{{ url(q='',account_id=None,since=None,until=None,page=1) }}">Сбросить</a>{% endif %}
 </form>
 </section>
-{% if accounts %}<details class="orders-sync-details" {% if sync_attention or queued %}open{% endif %}><summary>Состояние синхронизации{% if sync_attention %} · требует внимания{% endif %}</summary>{% include '_sync_status.html' %}</details>{% endif %}
+{% if accounts %}<details class="orders-sync-details" {% if sync_attention %}open{% endif %}><summary>Состояние синхронизации{% if sync_attention %} · требует внимания{% endif %}</summary>{% include '_sync_status.html' %}</details>{% endif %}
 <section class="panel orders-results">
   <div class="orders-bulk" data-order-operations hidden>
     <span class="muted small" data-operation-count></span>

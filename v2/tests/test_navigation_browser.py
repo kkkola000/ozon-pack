@@ -97,11 +97,15 @@ def test_badges_are_centered_and_navigation_stays_inside_viewport(nav_page, widt
     expect(page.locator('[data-order-state-count="awaiting_assembly"]')).to_have_css("background-color", RED)
     expect(page.locator('[data-order-state-count="awaiting_dispatch"]')).to_have_css("background-color", BLUE)
     geometry = page.locator("[data-nav-count]").evaluate_all("""badges => badges.map(e => {
-      const b=e.getBoundingClientRect(), link=e.closest('a').getBoundingClientRect();
-      return {aligned:Math.abs((b.top+b.bottom-link.top-link.bottom)/2)<2,
-        height:b.height, flex:getComputedStyle(e).alignItems};
+      const b=e.getBoundingClientRect(), link=e.closest('a');
+      const rect=link.getBoundingClientRect(), font=getComputedStyle(link);
+      const metrics=document.createElement('canvas').getContext('2d');
+      metrics.font=`${font.fontWeight} ${font.fontSize} ${font.fontFamily}`;
+      const capitalHeight=metrics.measureText('H').actualBoundingBoxAscent;
+      return {aligned:Math.abs((b.top+b.bottom-rect.top-rect.bottom)/2)<2,
+        capitalSized:Math.abs(b.height-capitalHeight)<1.5, flex:getComputedStyle(e).alignItems};
     })""")
-    assert all(v["aligned"] and v["height"] >= 20 and v["flex"] == "center" for v in geometry)
+    assert all(v["aligned"] and v["capitalSized"] and v["flex"] == "center" for v in geometry)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     Path("/tmp/pack-nav-review").mkdir(exist_ok=True)
     page.screenshot(path=f"/tmp/pack-nav-review/navigation-{width}.png", full_page=True)

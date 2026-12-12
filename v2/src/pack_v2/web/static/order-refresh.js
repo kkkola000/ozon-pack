@@ -3,24 +3,13 @@
   const filters = document.querySelector('.orders-filters');
   if (!form || !filters) return;
   const button = form.querySelector('button[type="submit"]');
-  const notice = form.querySelector('[data-orders-refresh-notice]');
   const key = 'pack-v2:order-refresh:' + document.body.dataset.downloadUser;
   const read = name => { try { return JSON.parse(sessionStorage.getItem(name)); } catch (_) { return null; } };
   const save = (name, value) => { try { value ? sessionStorage.setItem(name, JSON.stringify(value)) : sessionStorage.removeItem(name); } catch (_) {} };
-  const message = (text, error = false) => {
-    notice.textContent = text;
-    notice.className = 'small ' + (error ? 'access-error' : 'muted');
-    notice.hidden = !text;
+  const refreshButton = (state, detail) => {
+    form.setAttribute('aria-busy', String(state === 'loading'));
+    window.PackUI.orderRefresh(button, state, detail);
   };
-  const busy = value => {
-    button.disabled = value;
-    button.classList.toggle('is-pending', value);
-    form.setAttribute('aria-busy', String(value));
-    window.PackUI.button(button, value ? 'Обновляем заказы…' : 'Обновить заказы', 'refresh');
-  };
-  const day = value => value.split('-').reverse().join('.');
-  const period = values => values.since && values.until ? day(values.since) + ' — ' + day(values.until)
-    : values.since ? 'с ' + day(values.since) : values.until ? 'по ' + day(values.until) : 'последние 7 суток';
   const clock = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
@@ -51,14 +40,13 @@
     if (data === null) throw new Error('Сервер вернул нечитаемый ответ');
     return data;
   }
-  let pending = read(key), timer = null, paused = false;
-  const finish = (text, error, reload) => {
+  let pending = read(key), timer = null, successTimer = null, paused = false;
+  const finish = (error, reload = false) => {
     pending = null;
     save(key, null);
-    busy(false);
-    message(text, error);
+    refreshButton(error ? 'failed' : 'done', error);
     if (reload) {
-      save(key + ':result', { text, error });
+      save(key + ':result', {text:error, error:Boolean(error)});
       window.location.reload();
     }
   };
@@ -71,37 +59,29 @@
       if (paused) return;
       if (!Array.isArray(rows) || rows.length !== pending.ids.length
           || rows.some(row => !pending.ids.includes(row.id))) {
-        finish('Не удалось найти все задания загрузки. Проверьте состояние синхронизации.', true, false);
+        finish('Не удалось найти все задания загрузки. Проверьте состояние синхронизации.');
         return;
       }
       if (rows.some(row => !matchesPeriod(row))) {
-        finish('Период задания не совпадает с выбранными датами. Обновите и перезапустите web и worker v2.', true, false);
+        finish('Период задания не совпадает с выбранными датами. Обновите и перезапустите web и worker v2.');
         return;
       }
       const done = rows.filter(row => row.status === 'succeeded');
       const failed = rows.filter(row => ['failed', 'stale'].includes(row.status));
-      const active = rows.filter(row => ['queued', 'running', 'retrying'].includes(row.status));
-      if (active.length) {
-        const state = active.some(row => row.status === 'retrying') ? 'ожидаем повторной попытки'
-          : active.some(row => row.status === 'running') ? 'получаем данные с площадки' : 'ожидает фонового исполнителя';
-        message(pending.period + ': ' + state + '. Готово: ' + done.length + ' из ' + rows.length + '.');
-      } else if (failed.length) {
-        finish(pending.period + ': ' + failed.map(row => row.error || 'Загрузка не завершена').join('. '), true, done.length > 0);
-        return;
-      } else if (done.length === rows.length) {
-        finish('Загрузка завершена: ' + pending.period + '.', false, true);
-        return;
-      } else {
-        finish('Сервер вернул неизвестное состояние загрузки.', true, false);
+      if (!rows.some(row => ['queued', 'running', 'retrying'].includes(row.status))) {
+        if (failed.length) finish(failed.map(row => row.error || 'Загрузка не завершена').join('. '), done.length > 0);
+        else if (done.length === rows.length) finish('', true);
+        else finish('Сервер вернул неизвестное состояние загрузки.');
         return;
       }
+      if (button.title) refreshButton('loading');
     } catch (error) {
       if (paused) return;
       if ([401, 403].includes(error.status)) {
-        finish('Не удалось проверить загрузку: ' + error.message, true, false);
+        finish('Не удалось проверить загрузку: ' + error.message);
         return;
       }
-      message('Не удалось проверить загрузку: ' + error.message + '. Проверяем повторно.', true);
+      refreshButton('loading', 'Не удалось проверить загрузку. Проверяем повторно.');
     }
     timer = setTimeout(poll, document.hidden ? 5000 : 1000);
   }
@@ -112,8 +92,8 @@
     filters.elements.until.setCustomValidity(values.since && values.until && values.since > values.until
       ? 'Дата окончания периода не может быть раньше даты начала.' : '');
     if (!filters.reportValidity()) return;
-    busy(true);
-    message('Запрашиваем загрузку: ' + period(values) + '…');
+    clearTimeout(successTimer);
+    refreshButton('loading');
     try {
       const data = await request('/api/v2/orders/sync', {
         method: 'POST',
@@ -121,22 +101,21 @@
         body: JSON.stringify({ account_id: values.account_id || null, since: values.since || null, until: values.until || null })
       });
       if (!Array.isArray(data.run_ids) || !data.run_ids.length) {
-        finish('Нет доступных кабинетов для загрузки заказов.', true, false);
+        finish('Нет доступных кабинетов для загрузки заказов.');
         return;
       }
       if (data.run_ids.length > 100) throw new Error('Слишком много кабинетов. Выберите один кабинет');
       pending = {
-        ids: [...new Set(data.run_ids)], period: period(values),
+        ids: [...new Set(data.run_ids)],
         requested: { since: values.since || null, until: values.until || null }
       };
       save(key, pending);
       const url = new URL(window.location.href);
       url.search = new URLSearchParams(values).toString();
       history.replaceState(null, '', url);
-      message('Загрузка запрошена: ' + pending.period + '.');
       poll();
     } catch (error) {
-      finish('Не удалось подтвердить запуск загрузки: ' + error.message, true, false);
+      finish('Не удалось подтвердить запуск загрузки: ' + error.message);
     }
   });
   window.addEventListener('pagehide', () => { paused = true; clearTimeout(timer); });
@@ -144,15 +123,14 @@
   const result = read(key + ':result');
   if (result) {
     save(key + ':result', null);
-    message(result.text, result.error);
-    if (!result.error) {
-      window.PackUI.button(button, 'Обновлено', 'refresh');
-      setTimeout(() => { busy(false); message(''); }, 2000);
+    if (result.error) refreshButton('failed', result.text);
+    else {
+      refreshButton('done');
+      successTimer = setTimeout(() => refreshButton('idle'), 2000);
     }
   }
   if (pending && Array.isArray(pending.ids) && pending.ids.length && pending.ids.length <= 100) {
-    busy(true);
-    message('Проверяем загрузку: ' + pending.period + '…');
+    refreshButton('loading');
     poll();
   }
 })();

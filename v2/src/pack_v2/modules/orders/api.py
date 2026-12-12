@@ -84,7 +84,6 @@ def build_router():
             states=STATES,
             page_url=lambda number: url(page=number),
             msk=msk,
-            queued=request.query_params.get("queued"),
             syncs=syncs,
             sync_statuses=SYNC_STATUSES,
             sync_endpoint="/api/v2/orders/sync",
@@ -173,8 +172,8 @@ def build_router():
         check_csrf(saved, csrf)
         if state not in STATES or since and until and since > until:
             raise DomainError("Проверьте фильтры заказов")
-        ids = request.app.state.orders.request_refresh(saved.user, account_id, since=since, until=until)
-        params = {"queued": str(len(ids)), "state": state, "q": q}
+        request.app.state.orders.request_refresh(saved.user, account_id, since=since, until=until)
+        params = {"state": state, "q": q}
         if account_id:
             params["account_id"] = str(account_id)
         if since:

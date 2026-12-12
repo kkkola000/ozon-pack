@@ -338,27 +338,21 @@ def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client)
         expect(page.locator(".assembly-accounts [aria-current=page]")).to_contain_text("Все заказы")
         expect(page.get_by_role("heading", name="Сборка", exact=True)).to_have_count(0)
         refresh = page.locator("[data-orders-refresh]")
-        expect(page.locator("[data-refresh-message]")).to_be_hidden()
         refresh.click()
         expect(page.get_by_role("button", name="Обновляем заказы…", exact=True)).to_be_disabled()
-        message = page.locator("[data-refresh-message]")
-        expect(message).to_be_visible()
-        button_box, message_box = refresh.bounding_box(), message.bounding_box()
-        assert message_box["y"] >= button_box["y"] + button_box["height"]
-        assert abs(message_box["x"] - button_box["x"]) < 2
+        expect(page.locator(".assembly-refresh > p")).to_have_count(0)
         page.screenshot(path="/tmp/ozon-pack-v2-refresh-progress.png", full_page=True)
         remote = assembly.connections.reader_factory.__self__
         remote.fbs_mode = "denied"
         work(assembly)
-        expect(refresh).to_have_text("Обновить заказы", timeout=15000)
-        expect(message).to_be_visible()
-        expect(message).to_have_class(re.compile("access-error"))
+        expect(refresh).to_have_text("Повторить обновление", timeout=15000)
+        expect(refresh).to_have_attribute("title", re.compile(r"\S"))
         remote.fbs_mode = "ok"
         refresh.click()
         work(assembly)
         expect(refresh).to_be_enabled(timeout=15000)
         expect(refresh).to_have_text("Обновлено")
-        expect(message).to_be_hidden()
+        expect(refresh).not_to_have_attribute("title", re.compile(r"\S"))
         with page.expect_response(lambda response: "/api/v2/assembly/board" in response.url):
             page.locator("[data-assembly]").evaluate(
                 "node => node.dispatchEvent(new Event('assembly-board-change'))"

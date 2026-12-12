@@ -42,7 +42,8 @@
         badge.hidden = !Object.hasOwn(counts, section);
         if (badge.hidden) continue;
         const value = String(counts[section]);
-        if (badge.textContent !== value) badge.textContent = value;
+        const number = badge.querySelector('.nav-count-value');
+        if (number.textContent !== value) number.textContent = value;
         badge.title = descriptions[section] + ': ' + value;
         badge.setAttribute('aria-label', badge.title);
       }

@@ -37,7 +37,7 @@
 <body{% if user %} data-download-user="{{ user.id }}"{% endif %}>
 {% from '_icons.html' import icon %}
 {% macro nav_count(key, style='') -%}
-<span class="nav-count{% if style %} {{ style }}{% endif %}" data-nav-count="{{ key }}" role="status" aria-live="polite" aria-atomic="true" hidden></span>
+<span class="nav-count{% if style %} {{ style }}{% endif %}" data-nav-count="{{ key }}" role="status" aria-live="polite" aria-atomic="true" hidden><span class="nav-count-value"></span></span>
 {%- endmacro %}
 {% include '_icon_sprite.html' %}
 {% if user %}

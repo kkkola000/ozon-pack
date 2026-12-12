@@ -19,7 +19,7 @@
     <span class="assembly-counter"><b data-assembled-count>{{ board.assembled }}</b><span>Собрано сегодня</span></span>
     {% endif %}
   </div>
-  <div class="assembly-summary-actions"><div class="assembly-refresh"><button class="btn" type="button" data-orders-refresh aria-describedby="assembly-refresh-message">{{ icon('refresh') }} Обновить заказы</button><p id="assembly-refresh-message" class="assembly-refresh-message small muted" data-refresh-message hidden role="status"></p></div><a class="btn" href="/pack/orders-sheet{{ '?account_id=' ~ selected_account if selected_account else '' }}" aria-haspopup="dialog" aria-controls="orders-sheet-dialog" data-orders-sheet>{{ icon('file') }} Лист заказов</a></div>
+  <div class="assembly-summary-actions"><div class="assembly-refresh"><button class="btn" type="button" data-orders-refresh>{{ icon('refresh') }} Обновить заказы</button></div><a class="btn" href="/pack/orders-sheet{{ '?account_id=' ~ selected_account if selected_account else '' }}" aria-haspopup="dialog" aria-controls="orders-sheet-dialog" data-orders-sheet>{{ icon('file') }} Лист заказов</a></div>
 </div>
 </section>
 <div class="assembly-queue-heading"><h2>К сборке</h2></div>

@@ -11,6 +11,23 @@ window.PackUI = Object.freeze({
     button.replaceChildren();
     if (name) button.append(window.PackUI.icon(name));
     button.append(document.createTextNode(label));
+  },
+  orderRefresh(button, state, detail = '') {
+    const waiting = state === 'loading';
+    button.disabled = waiting;
+    button.classList.toggle('is-pending', waiting);
+    if (detail) {
+      button.title = detail;
+      button.setAttribute('aria-description', detail);
+    } else {
+      button.removeAttribute('title');
+      button.removeAttribute('aria-description');
+    }
+    const labels = {
+      idle: 'Обновить заказы', loading: 'Обновляем заказы…',
+      done: 'Обновлено', failed: 'Повторить обновление'
+    };
+    window.PackUI.button(button, labels[state], waiting ? null : state === 'done' ? 'check' : 'refresh');
   }
 });
 document.querySelectorAll('button[aria-label="Закрыть"]').forEach(button => {

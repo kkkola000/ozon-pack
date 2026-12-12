@@ -4,9 +4,9 @@
   if (!root) return;
   const csrf = document.querySelector('meta[name=csrf-token]').content;
   const refresh = root.querySelector('[data-orders-refresh]');
-  const message = root.querySelector('[data-refresh-message]');
   let loading = false, posting = false, tracked = new Set(), pendingReload = false, submissionErrors = [], lastRows = null;
   let pollTimer = null, successTimer = null, successUntil = 0, generation = 0;
+  let refreshError = '';
   const dates = new Intl.DateTimeFormat('ru-RU', {timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const deadline = value => {
     if (!value) return '—';
@@ -20,26 +20,19 @@
     if (cls) node.className = cls;
     return node;
   };
-  function note(text, error = false) {
-    message.textContent = text; message.hidden = !text;
-    message.className = 'assembly-refresh-message small ' + (error ? 'access-error' : 'muted');
-  }
   function refreshButton() {
     const waiting = posting || tracked.size > 0;
-    refresh.disabled = waiting;
-    refresh.classList.toggle('is-pending', waiting);
-    const label = waiting ? 'Обновляем заказы…' : successUntil > Date.now() ? 'Обновлено' : 'Обновить заказы';
-    window.PackUI.button(refresh, label, waiting ? null : successUntil > Date.now() ? 'check' : 'refresh');
+    const state = waiting ? 'loading' : refreshError ? 'failed' : successUntil > Date.now() ? 'done' : 'idle';
+    window.PackUI.orderRefresh(refresh, state, refreshError);
   }
   function finishRefresh(errors) {
     tracked.clear(); submissionErrors = [];
-    note(errors.join('. '), errors.length > 0);
-    if (!errors.length) {
+    refreshError = errors.join('. ');
+    if (!refreshError) {
       successUntil = Date.now() + 2000;
       clearTimeout(successTimer);
       successTimer = setTimeout(() => { successUntil = 0; refreshButton(); }, 2000);
     }
-    refreshButton();
     window.PackNavigation?.refresh();
   }
   function render(board) {
@@ -103,13 +96,6 @@
         finishRefresh([...submissionErrors, 'Не удалось подтвердить обновление. Проверьте доступность кабинетов и повторите запрос']);
       } else if (jobs.every(run => ['succeeded', 'failed', 'stale'].includes(run.status))) {
         finishRefresh([...submissionErrors, ...jobs.filter(run => run.status !== 'succeeded').map(run => run.error || 'Не удалось обновить заказы кабинета')]);
-      } else {
-        const progress = jobs.map(run => {
-          const account = board.accounts.find(a => a.id === run.account_id)?.title || 'Кабинет';
-          const state = run.status === 'queued' ? 'ожидает очереди' : run.status === 'retrying' ? 'повтор после ошибки площадки' : run.status === 'running' ? `загружено ${run.items || 0}, страниц ${run.pages || 0}` : run.status === 'succeeded' ? 'обновлён' : run.error || 'не обновлён';
-          return `${account}: ${state}`;
-        });
-        note([...submissionErrors, ...progress].join('. '), submissionErrors.length > 0 || jobs.some(run => ['failed', 'stale'].includes(run.status)));
       }
     }
     refreshButton();
@@ -126,8 +112,8 @@
       if (!response.ok) throw new Error('Не удалось обновить список заказов');
       const board = await response.json();
       if (requestedGeneration === generation) render(board);
-    } catch (error) {
-      if (tracked.size) note('Не удалось получить результат обновления. Проверим повторно.', true);
+    } catch (_) {
+      if (tracked.size) window.PackUI.orderRefresh(refresh, 'loading', 'Не удалось получить результат. Проверяем повторно.');
     } finally {
       loading = false;
       if (pendingReload) { pendingReload = false; reload(); }
@@ -137,9 +123,8 @@
   refresh.addEventListener('click', async () => {
     if (posting || refresh.disabled) return;
     generation++;
-    clearTimeout(successTimer); successUntil = 0;
+    clearTimeout(successTimer); successUntil = 0; refreshError = '';
     posting = true; refreshButton();
-    note('Запрашиваем свежие заказы у площадок…');
     try {
       const response = await fetch('/api/v2/assembly/refresh', {
         method:'POST', signal:AbortSignal.timeout(15000),
@@ -149,8 +134,8 @@
       const result = await response.json();
       if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Не удалось запросить заказы');
       tracked = new Set(result.run_ids); submissionErrors = result.errors;
-      note(result.errors.length ? result.errors.join('. ') : tracked.size ? 'Заказы загружаются…' : 'Нет активных кабинетов для обновления', result.errors.length > 0 || !tracked.size);
-    } catch (error) { note(error.message || 'Не удалось запросить заказы', true); }
+      if (!tracked.size) refreshError = submissionErrors.join('. ') || 'Нет активных кабинетов для обновления';
+    } catch (error) { refreshError = error.message || 'Не удалось запросить заказы'; }
     finally { generation++; posting = false; refreshButton(); reload(); }
   });
   root.addEventListener('assembly-board-change', reload);

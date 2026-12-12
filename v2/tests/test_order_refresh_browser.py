@@ -49,9 +49,7 @@ def test_browser_button_enqueues_selected_period_and_worker_calls_provider(
         "since": "2026-11-01",
         "until": "2026-11-01",
     }
-    notice = page.locator("[data-orders-refresh-notice]")
-    expect(notice).to_contain_text("01.11.2026 — 01.11.2026")
-    expect(notice).to_contain_text("ожидает фонового исполнителя")
+    expect(page.locator("[data-orders-refresh] > p")).to_have_count(0)
     expect(page.get_by_role("button", name="Обновляем заказы…", exact=True)).to_be_disabled()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     with db.transaction() as tx:
@@ -80,8 +78,10 @@ def test_refresh_request_error_is_visible_and_button_can_be_retried(order_page, 
         lambda route: route.fulfill(status=status, json={"detail": "Тестовая причина отказа"}),
     )
     page.get_by_role("button", name="Обновить заказы", exact=True).click()
-    expect(page.locator("[data-orders-refresh-notice]")).to_contain_text("Тестовая причина отказа")
-    expect(page.get_by_role("button", name="Обновить заказы", exact=True)).to_be_enabled()
+    retry = page.get_by_role("button", name="Повторить обновление", exact=True)
+    expect(retry).to_have_attribute("title", re.compile("Тестовая причина отказа"))
+    expect(retry).to_be_enabled()
+    expect(page.locator("[data-orders-refresh] > p")).to_have_count(0)
     with db.transaction() as tx:
         assert tx.scalar(select(OrderSync).where(OrderSync.mode.in_(("recent", "period")))) is None
 
@@ -91,16 +91,17 @@ def test_refresh_resumes_after_reload_and_shows_provider_failure(order_page, wor
     orders, account, _, remote = workspace
     page.goto(f"http://testserver/orders?account_id={account}&since=2026-11-01&until=2026-11-01")
     page.get_by_role("button", name="Обновить заказы", exact=True).click()
-    notice = page.locator("[data-orders-refresh-notice]")
-    expect(notice).to_contain_text("ожидает фонового исполнителя")
+    waiting = page.get_by_role("button", name="Обновляем заказы…", exact=True)
+    expect(waiting).to_be_disabled()
     page.reload()
-    expect(notice).to_contain_text("ожидает фонового исполнителя")
+    expect(waiting).to_be_disabled()
     with db.transaction() as tx:
         assert len(list(tx.scalars(select(OrderSync).where(OrderSync.mode == "period")))) == 1
     remote.fbs_mode = "denied"
     worker(db, identity, once=True, orders=orders, orders_minutes=0)
-    expect(notice).to_have_class(re.compile("access-error"))
-    expect(page.get_by_role("button", name="Обновить заказы", exact=True)).to_be_enabled()
+    retry = page.get_by_role("button", name="Повторить обновление", exact=True)
+    expect(retry).to_have_attribute("title", re.compile(r"\S"))
+    expect(retry).to_be_enabled()
     expect(page.get_by_role("button", name="Обновлено", exact=True)).to_have_count(0)
 
 
@@ -125,8 +126,7 @@ def test_old_worker_changing_the_period_is_reported_instead_of_false_success(
     orders, account, _, remote = workspace
     page.goto(f"http://testserver/orders?account_id={account}&since=2026-11-01&until=2026-11-01")
     page.get_by_role("button", name="Обновить заказы", exact=True).click()
-    notice = page.locator("[data-orders-refresh-notice]")
-    expect(notice).to_contain_text("ожидает фонового исполнителя")
+    expect(page.get_by_role("button", name="Обновляем заказы…", exact=True)).to_be_disabled()
 
     def legacy_begin(tx, run):
         # a37 workers unconditionally overwrote the dates when starting a run.
@@ -138,6 +138,7 @@ def test_old_worker_changing_the_period_is_reported_instead_of_false_success(
     worker(db, identity, once=True, orders=orders, orders_minutes=0)
     calls = [body for path, body, _ in remote.calls if path.endswith("/fbs/list")]
     assert calls and calls[0]["filter"]["since"] != "2026-10-31T21:00:00.000Z"
-    expect(notice).to_contain_text("Период задания не совпадает с выбранными датами")
-    expect(page.get_by_role("button", name="Обновить заказы", exact=True)).to_be_enabled()
+    retry = page.get_by_role("button", name="Повторить обновление", exact=True)
+    expect(retry).to_have_attribute("title", re.compile("Период задания не совпадает с выбранными датами"))
+    expect(retry).to_be_enabled()
     expect(page.get_by_role("button", name="Обновлено", exact=True)).to_have_count(0)

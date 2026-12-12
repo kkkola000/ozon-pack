@@ -618,7 +618,6 @@ body.assembly-is-open { overflow: hidden; }
 .assembly-summary-actions { align-items: flex-start; }
 .assembly-refresh { width: 220px; max-width: 100%; }
 .assembly-refresh > .btn { width: 100%; }
-.assembly-refresh-message { margin: 8px 0 0; overflow-wrap: anywhere; }
 .assembly-counter { display: inline-flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--surface-2); border-radius: 12px; color: var(--muted); }
 .assembly-counter b { font-size: 24px; color: var(--text); }
 .assembly-counter b.access-ok { color: var(--ok); }
