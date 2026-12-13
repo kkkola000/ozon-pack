@@ -175,7 +175,7 @@ def main(argv=None):
         raise SystemExit("Завершите или отмените активные сборки и повторите настройку службы обновления")
     if not (PRIVATE / "migration.url").is_file() or "://ozon_pack_v2_app:" not in env.read_text():
         raise SystemExit(
-            "Сначала подготовьте и включите рабочую роль PostgreSQL по инструкции security-transition.md"
+            "Проверьте настройку рабочей роли PostgreSQL и файла migration.url. Их создаёт установщик v2."
         )
     try:
         pwd.getpwnam(RUNTIME)
