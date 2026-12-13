@@ -79,7 +79,7 @@ class MatchingTable:
             for a in accounts
             if (not account_ids or a.id in account_ids) and (market == "all" or a.marketplace == market)
         )
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             lock(tx, shared=True)
             ids = (
                 list(
@@ -319,7 +319,7 @@ class MatchingTable:
     def preview(self, actor, data):
         self._authorize(actor)
         rows, errors = xlsx.read(data)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             lock(tx)
             Identity.require_manager(tx, actor)
             plan, result = self._plan(tx, rows, errors)
@@ -351,7 +351,7 @@ class MatchingTable:
 
     def result(self, actor, command_id):
         self._authorize(actor)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             lock(tx, shared=True)
             Identity.require_manager(tx, actor)
             row = tx.get(CatalogCommand, command_id)

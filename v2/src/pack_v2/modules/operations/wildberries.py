@@ -67,7 +67,7 @@ def run(service, job, action, started, source, manifest):
                     )
                 )
                 return (
-                    service.connections.box.open(row.encrypted_confirmation).decode("ascii")
+                    service.connections.order_box.open(row.encrypted_confirmation).decode("ascii")
                     if row.encrypted_confirmation
                     else None
                 )

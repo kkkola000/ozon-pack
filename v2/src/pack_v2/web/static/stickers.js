@@ -29,14 +29,14 @@
       const row = make('tr'); row.dataset.markId = mark.id;
       const product = make('td'); product.append(make('b','',mark.product.name || 'Товар'), make('div','muted small',mark.product.article || ''));
       const identity = make('td'); identity.append(make('div','code-value',mark.gtin), make('div','code-value',mark.serial));
-      const full = make('details','stickers-full-code'); full.append(make('summary','small','Полный код'),make('code','',mark.code)); identity.append(full);
+      if (mark.code) { const full = make('details','stickers-full-code'); full.append(make('summary','small','Полный код'),make('code','',mark.code)); identity.append(full); }
       const binding = make('td');
       const title = mark.binding === 'unbound' ? mark.release_reason === 'shipment_split' ? 'Перенесён' : mark.release_reason === 'replacement_confirmed' ? 'Заменён' : 'Отвязан' : mark.binding === 'retired' ? 'Ожидает сверки' : 'Привязан';
       binding.append(make('span',`badge ${mark.binding === 'bound' ? 'accent' : ''}`,title));
       const check = make('td'), status = checks[mark.check] || checks.unknown;
       check.append(make('span',`badge ${status[1]}`,status[0]));
       const actions = make('td','stickers-actions');
-      if (mark.code) {
+      if (data.can_reprint) {
         const print = make('button','btn small','Печать'); print.type = 'button'; print.disabled = busy;
         print.addEventListener('click', () => printMarks([mark])); actions.append(print);
       }
@@ -48,7 +48,7 @@
     }
     if (!data.marks.length) { const row = make('tr'), cell = make('td','muted','Коды не найдены'); cell.colSpan = 5; row.append(cell); rows.append(row); }
     const all = dialog.querySelector('[data-marking-print-all]'); all.replaceChildren();
-    const printable = data.marks.filter(m => m.code);
+    const printable = data.can_reprint ? data.marks : [];
     if (printable.length > 1) { const print = make('button','btn small','Печать всех кодов «Честный знак»'); print.type = 'button'; print.addEventListener('click',() => printMarks(printable)); all.append(print); }
     const archiveRow = archive.querySelector(`[data-sticker-row="${labelId}"]`);
     const note = archiveRow?.querySelector('[data-marking-bound]');

@@ -5,9 +5,21 @@ from uuid import UUID
 
 from pack_v2.shared.errors import DomainError, Forbidden
 
-SECTIONS = frozenset(
-    {"pack", "orders", "returns", "products", "reports", "logs", "stickers", "economics", "economics_edit"}
-)
+SECTION_LABELS = {
+    "pack": "Сборка",
+    "orders": "Заказы",
+    "returns": "Возвраты",
+    "products": "Товары",
+    "reports": "Отчёты",
+    "economics": "Просмотр экономики",
+    "economics_edit": "Редактирование экономики (включает просмотр)",
+    "logs": "Журнал",
+    "stickers": "Стикеры",
+    "mark_reveal": "Просмотр полных ЧЗ",
+    "mark_reprint": "Повторная печать ЧЗ",
+}
+SECTIONS = frozenset(SECTION_LABELS)
+MARK_RIGHTS = frozenset({"mark_reveal", "mark_reprint"})
 ROLES = {"owner": "Владелец", "admin": "Администратор", "packer": "Сборщик"}
 
 
@@ -25,11 +37,17 @@ class Principal:
     role: str
     sections: frozenset[str]
 
+    account_ids: frozenset[UUID] | None = None
+
+    def require_account(self, account_id: UUID) -> None:
+        if self.account_ids is not None and account_id not in self.account_ids:
+            raise Forbidden("Нет доступа к этому кабинету")
+
     def can(self, section: str) -> bool:
         if self.role == "owner":
             return True
         if section == "settings":
-            return self.role == "admin"
+            return self.role == "admin" and self.account_ids is None
         if section == "printing":
             return True
         if section == "economics" and "economics_edit" in self.sections:

@@ -652,7 +652,7 @@ body.assembly-is-open { overflow: hidden; }
 .staff-dialog form > label { display: block; margin: 12px 0; }
 .staff-dialog label > input:not([type=checkbox]), .staff-dialog select { display: block; width: 100%; margin-top: 6px; }
 .staff-access { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.staff-access input, .staff-dialog [name=active] { width: auto; }
+.staff-dialog input[type=checkbox] { width: auto; }
 .download-settings { margin-top: 20px; }
 .download-settings input { max-width: 420px; }
 .return-create, .return-acts { margin-top: 20px; }

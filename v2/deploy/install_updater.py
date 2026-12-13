@@ -12,7 +12,11 @@ import tempfile
 from pathlib import Path
 
 REPO = Path("/opt/ozon-pack-v2")
-STATE = Path("/var/lib/ozon-pack-v2/update")
+BASE = Path("/var/lib/ozon-pack-v2")
+STATE = BASE / "update/requests"
+RELEASES = BASE / "update/releases"
+PRIVATE = BASE / "private"
+RUNTIME = "ozon-v2-app"
 LIB = Path("/usr/local/lib/ozon-pack-v2")
 CONFIG = Path("/etc/ozon-pack-v2/update.json")
 USER = "ozon-v2"
@@ -44,19 +48,26 @@ User={USER}
 Group={USER}
 ExecStart=/usr/bin/python3 -I {library}/launch.py --config {config} {action}
 WorkingDirectory={repo}
-TimeoutStartSec=30min
-UMask=0077
+TimeoutStartSec=60min
+UMask=0027
 Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin GIT_TERMINAL_PROMPT=0 PYTHONUNBUFFERED=1
 NoNewPrivileges=false
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths={repo} {state}
+ReadWritePaths={repo} {state} {RELEASES} {PRIVATE}
 """
     for part in ("web", "worker"):
-        result[f"/etc/systemd/system/ozon-pack-v2-{part}.service.d/30-updates.conf"] = (
-            f"[Service]\nReadWritePaths={state}\n"
-        )
+        result[f"/etc/systemd/system/ozon-pack-v2-{part}.service.d/30-updates.conf"] = f"""[Service]
+User={RUNTIME}
+Group={USER}
+UMask=0007
+ProtectSystem=strict
+NoNewPrivileges=true
+ReadWritePaths=
+ReadWritePaths={state}
+InaccessiblePaths={PRIVATE} {repo}/.git
+"""
     result["/etc/sudoers.d/ozon-pack-v2-updater"] = (
         f"{USER} ALL=(root) NOPASSWD: /usr/bin/systemctl stop ozon-pack-v2-web.service ozon-pack-v2-worker.service, "
         "/usr/bin/systemctl start ozon-pack-v2-web.service, /usr/bin/systemctl start ozon-pack-v2-worker.service\n"
@@ -162,7 +173,29 @@ def main(argv=None):
         raise SystemExit("Не удалось проверить активные сборки. Настройка службы остановлена") from error
     if active:
         raise SystemExit("Завершите или отмените активные сборки и повторите настройку службы обновления")
-    if STATE.is_symlink() or any(
+    if not (PRIVATE / "migration.url").is_file() or "://ozon_pack_v2_app:" not in env.read_text():
+        raise SystemExit(
+            "Сначала подготовьте и включите рабочую роль PostgreSQL по инструкции security-transition.md"
+        )
+    try:
+        pwd.getpwnam(RUNTIME)
+    except KeyError:
+        execute(
+            [
+                "useradd",
+                "--system",
+                "--no-create-home",
+                "--gid",
+                USER,
+                "--home-dir",
+                "/nonexistent",
+                "--shell",
+                "/usr/sbin/nologin",
+                RUNTIME,
+            ],
+            "Не удалось создать пользователя рабочих служб",
+        )
+    if any(p.is_symlink() for p in (BASE, STATE.parent, STATE, RELEASES, PRIVATE)) or any(
         (STATE / name).is_symlink()
         for name in (
             "runner.lock",
@@ -175,16 +208,36 @@ def main(argv=None):
         )
     ):
         raise SystemExit("Каталог состояния обновления содержит неподдерживаемые ссылки")
-    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for parent in (BASE, STATE.parent):
+        parent.mkdir(exist_ok=True)
+        os.chown(parent, 0, group.gr_gid)
+        os.chmod(parent, 0o750)
+    STATE.mkdir(exist_ok=True, mode=0o770)
     os.chown(STATE, account.pw_uid, group.gr_gid)
-    os.chmod(STATE, 0o700)
+    os.chmod(STATE, 0o2770)
     with (STATE / "runner.lock").open("a+") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit("Дождитесь завершения текущего обновления") from None
-        (STATE / "releases").mkdir(exist_ok=True, mode=0o700)
-        os.chown(STATE / "releases", account.pw_uid, group.gr_gid)
+        RELEASES.mkdir(exist_ok=True, mode=0o750)
+        os.chown(RELEASES, account.pw_uid, group.gr_gid)
+        # Only runtime files are group-readable. Never expose .git or the migration URL.
+        venv = (app / ".venv").resolve()
+        if venv != app / ".venv" and not venv.is_relative_to(RELEASES):
+            raise SystemExit("Проверьте путь .venv перед настройкой")
+        execute(
+            ["runuser", "-u", USER, "--", "chmod", "g+rx", str(REPO), str(app), str(RELEASES)],
+            "Не удалось разрешить запуск среды",
+        )
+        if venv.is_relative_to(RELEASES):
+            execute(
+                ["runuser", "-u", USER, "--", "chmod", "g+rx", str(venv.parent)], "Проверьте каталог выпуска"
+            )
+        execute(
+            ["runuser", "-u", USER, "--", "chmod", "-R", "g+rX", str(venv), str(app / "src")],
+            "Не удалось назначить права чтения среды",
+        )
         for name in (
             "runner.lock",
             "request.lock",
@@ -196,7 +249,7 @@ def main(argv=None):
             if not path.exists():
                 write(path, "{}\n", 0o600, (account.pw_uid, group.gr_gid))
             os.chown(path, account.pw_uid, group.gr_gid)
-            os.chmod(path, 0o600)
+            os.chmod(path, 0o660)
         if not (STATE / "status.json").exists():
             write(
                 STATE / "status.json",
@@ -213,7 +266,11 @@ def main(argv=None):
                 0o600,
                 (account.pw_uid, group.gr_gid),
             )
+        os.chmod(STATE / "status.json", 0o660)
         package = LIB / "pack_updater"
+        for directory in (LIB, package, CONFIG.parent):
+            directory.mkdir(parents=True, exist_ok=True)
+            directory.chmod(0o755)
         for name in ("__init__.py", "protocol.py", "runner.py"):
             write(package / name, (source / name).read_text())
         write(
@@ -222,7 +279,15 @@ def main(argv=None):
         )
         write(
             CONFIG,
-            json.dumps({"repo": str(REPO), "state_dir": str(STATE), "branch": BRANCH, "remote": REMOTE}),
+            json.dumps(
+                {
+                    "repo": str(REPO),
+                    "state_dir": str(STATE),
+                    "releases": str(RELEASES),
+                    "branch": BRANCH,
+                    "remote": REMOTE,
+                }
+            ),
             0o640,
             (0, group.gr_gid),
         )
@@ -241,12 +306,31 @@ def main(argv=None):
         for name, content in rendered.items():
             if name != str(sudoers):
                 write(Path(name), content)
-        write(env, environment(env.read_text()), 0o600, (account.pw_uid, group.gr_gid))
+        write(env, environment(env.read_text()), 0o640, (account.pw_uid, group.gr_gid))
+        execute(
+            [
+                "runuser",
+                "-u",
+                RUNTIME,
+                "--",
+                str(app / ".venv/bin/python"),
+                "-m",
+                "pack_v2",
+                "--env-file",
+                str(env),
+                "check",
+            ],
+            "Рабочая служба не может прочитать конфигурацию или базу. Проверьте доступ",
+        )
         execute(["systemctl", "daemon-reload"], "Не удалось перечитать службы systemd")
         execute(
-            ["systemctl", "enable", "--now", "ozon-pack-v2-update.path", "ozon-pack-v2-update-check.path"],
+            ["systemctl", "enable", "ozon-pack-v2-update.path", "ozon-pack-v2-update-check.path"],
             "Не удалось включить обработку запросов обновления",
         )
+    execute(
+        ["systemctl", "restart", "ozon-pack-v2-update.path", "ozon-pack-v2-update-check.path"],
+        "Не удалось запустить обработчики запросов",
+    )
     if not args.no_restart:
         execute(
             ["systemctl", "restart", "ozon-pack-v2-web.service", "ozon-pack-v2-worker.service"],

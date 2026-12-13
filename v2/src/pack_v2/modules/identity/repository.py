@@ -5,15 +5,41 @@ from sqlalchemy import delete, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from pack_v2.infrastructure.database import Base
 from pack_v2.infrastructure.models import AuditEvent
+from pack_v2.shared.errors import DomainError
 
-from .domain import Authenticated, Principal
-from .models import LoginBudget, LoginSession, User, UserSection
+from .domain import SECTIONS, Authenticated, Principal
+from .models import LoginBudget, LoginSession, User, UserAccount, UserSection
 
 
 def principal(session: Session, user: User) -> Principal:
     sections = session.scalars(select(UserSection.section).where(UserSection.user_id == user.id))
-    return Principal(user.id, user.login, user.role, frozenset(sections))
+    accounts = (
+        None
+        if user.all_accounts or user.role == "owner"
+        else frozenset(session.scalars(select(UserAccount.account_id).where(UserAccount.user_id == user.id)))
+    )
+    return Principal(
+        user.id, user.login, user.role, SECTIONS if user.role == "owner" else frozenset(sections), accounts
+    )
+
+
+def set_accounts(session, user, account_ids):
+    if user.role == "owner":
+        account_ids = None
+    if account_ids is not None:
+        accounts = Base.metadata.tables["pack_v2.marketplace_accounts"]
+        existing = set(
+            session.scalars(
+                select(accounts.c.id).where(accounts.c.id.in_(account_ids)).with_for_update(read=True)
+            )
+        )
+        if existing != set(account_ids) or len(existing) != len(account_ids):
+            raise DomainError("Проверьте выбранные кабинеты")
+    user.all_accounts = account_ids is None
+    session.execute(delete(UserAccount).where(UserAccount.user_id == user.id))
+    session.add_all(UserAccount(user_id=user.id, account_id=a) for a in account_ids or ())
 
 
 def find_user(session: Session, normalized: str) -> User | None:
@@ -26,11 +52,18 @@ def lock_bootstrap(session: Session) -> bool:
 
 
 def add_user(
-    session: Session, login: str, normalized: str, password_hash: str, role: str, sections: frozenset[str]
+    session: Session,
+    login: str,
+    normalized: str,
+    password_hash: str,
+    role: str,
+    sections: frozenset[str],
+    account_ids=None,
 ) -> Principal:
     user = User(login=login, normalized_login=normalized, password_hash=password_hash, role=role)
     session.add(user)
     session.flush()
+    set_accounts(session, user, account_ids)
     session.add_all(UserSection(user_id=user.id, section=s) for s in sorted(sections))
     session.flush()
     return principal(session, user)

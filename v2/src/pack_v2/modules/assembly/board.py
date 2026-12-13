@@ -25,7 +25,7 @@ def accounts(service, actor, account_id=None):
 
 def queue_count(service, actor):
     labels = accounts(service, actor)
-    with service.db.transaction() as tx:
+    with service.db.transaction(actor) as tx:
         candidates = service.orders.packing_queue_state(tx, labels)
         if not candidates:
             return 0
@@ -54,7 +54,7 @@ def board(service, actor, account_id=None, *, run_ids=None):
     labels = accounts(service, actor, account_id)
     now = datetime.now(UTC)
     start, end = day_window(now)
-    with service.db.transaction() as tx:
+    with service.db.transaction(actor) as tx:
         rows = service.orders.packing_board(tx, labels)
         revisions = service.orders.packing_revisions(tx, [r.id for r in rows])
         sessions = list(

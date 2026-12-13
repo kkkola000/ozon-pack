@@ -59,7 +59,7 @@ class StickerArchive:
     def search(self, saved, account_id=None, since="", until="", query=""):
         self._authorize(saved.user)
         value = filters(account_id, since, until, query)
-        with self.db.transaction() as tx:
+        with self.db.transaction(saved.user) as tx:
             if value["account_id"]:
                 self.connections.account_label(tx, UUID(value["account_id"]))
             # Limit retained searches per session; contents include full cryptographic codes.
@@ -119,7 +119,7 @@ class StickerArchive:
 
     def listing(self, saved, *, search_id=None, cursor=None):
         self._authorize(saved.user)
-        with self.db.transaction() as tx:
+        with self.db.transaction(saved.user) as tx:
             chosen = self._filters(tx, saved, search_id)
             activity = func.coalesce(ShipmentLabel.received_at, ShipmentLabel.created_at)
             conditions = [
@@ -222,16 +222,19 @@ class StickerArchive:
 
     def marking(self, actor, label_id):
         self._authorize(actor)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = self._label(tx, label_id)
             info = row.archive_snapshot or self.orders.archive_info(tx, [row.shipment_id])[row.shipment_id]
-            marks = self.marks.archive_history(tx, [row.shipment_id], reveal=True).get(row.shipment_id, [])
+            marks = self.marks.archive_history(tx, [row.shipment_id], reveal=actor.can("mark_reveal")).get(
+                row.shipment_id, []
+            )
             for value in marks:
                 value["product"] = info.get("units", {}).get(value["unit_id"], {})
                 value["can_release"] = actor.role in ("owner", "admin") and value["binding"] != "unbound"
             return {
                 "posting_number": info.get("posting_number", ""),
                 "marks": marks,
+                "can_reprint": actor.can("mark_reprint"),
                 "can_manage": actor.role in ("owner", "admin"),
             }
 
@@ -242,7 +245,7 @@ class StickerArchive:
 
     def file(self, actor, label_id, generation=None):
         self._authorize(actor)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = self._label(tx, label_id)
             if generation is not None and generation != row.generation:
                 raise Conflict("Стикер обновлён. Обновите список перед скачиванием")
@@ -271,7 +274,7 @@ class StickerArchive:
 
     def retry(self, actor, label_id, generation):
         self._authorize(actor)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = self._label(tx, label_id)
             label = self.connections.account_label(tx, row.account_id)
             source = self.connections.source_at_revision(tx, row.account_id, label.credential_revision)
@@ -288,7 +291,7 @@ class StickerArchive:
         self._authorize(actor)
         if actor.role not in ("owner", "admin"):
             raise Forbidden("Отвязка доступна только администратору")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = self._label(tx, label_id)
             self.connections.archive_account_lock(tx, row.account_id)
             self.orders.packing_lock(tx, row.shipment_id)

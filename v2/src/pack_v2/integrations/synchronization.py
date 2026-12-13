@@ -79,7 +79,7 @@ class AccountSync:
             actor.require("settings")
         accounts = {a.id: a for a in self.connections.account_labels(actor, section=self.section)}
         now = datetime.now(UTC)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             query = select(self.model).where(self.scope(self.model), self.model.account_id.in_(accounts))
             if run_ids is not None:
                 query = query.where(self.model.id.in_(run_ids)).order_by(self.model.created_at, self.model.id)
@@ -136,7 +136,15 @@ class AccountSync:
             actor.require(self.section)
         elif actor.role not in {"owner", "admin"}:
             raise Forbidden("Обновление данных доступно администратору и владельцу")
-        sources = [account_id] if account_id else [s.account_id for s in self.connections.sync_accounts()]
+        if account_id is not None:
+            actor.require_account(account_id)
+            sources = [account_id]
+        else:
+            sources = [
+                s.account_id
+                for s in self.connections.sync_accounts()
+                if actor.account_ids is None or s.account_id in actor.account_ids
+            ]
         result = []
         for current in sources:
             try:

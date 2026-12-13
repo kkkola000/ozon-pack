@@ -77,7 +77,7 @@ class Returns:
 
     def settings(self, actor):
         actor.require("settings")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             return self._policy(tx)
 
     def save_settings(self, actor, revision, received_days, pickup_statuses, received_statuses):
@@ -97,7 +97,7 @@ class Returns:
                 raise DomainError("Укажите от одного до десяти разных кодов статусов Ozon")
         if set(pickup_statuses) & set(received_statuses):
             raise DomainError("Статусы выдачи и получения не должны пересекаться")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             Identity.require_manager(tx, actor)
             tx.execute(text("SELECT pg_advisory_xact_lock(721047231)"))
             row = tx.get(ReturnSettings, 1, with_for_update=True)
@@ -124,7 +124,7 @@ class Returns:
 
     def command_result(self, actor, command_id):
         actor.require("returns")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             command = tx.get(ReturnCommand, (actor.id, command_id))
             if not command:
                 raise NotFound("Запрос ещё не сохранён")
@@ -365,7 +365,7 @@ class Returns:
             or not 1 <= page <= 10000
         ):
             raise DomainError("Проверьте фильтры возвратов")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             conditions = [ReturnRecord.account_id.in_([account_id] if account_id else accounts)]
             if state != "all":
                 conditions.append(ReturnRecord.state == state)
@@ -422,13 +422,13 @@ class Returns:
 
     def pickup_count(self, actor):
         accounts = self.accounts(actor)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             return sum(self._pickup_counts(tx, accounts).values())
 
     def workspace_counts(self, actor, day=None):
         day = day or datetime.now(ZoneInfo("Europe/Moscow")).date()
         accounts = self.accounts(actor)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             pickup = self._pickup_counts(tx, accounts)
             pending = dict(
                 tx.execute(
@@ -565,7 +565,7 @@ class Returns:
 
     def receive(self, actor, record_id, observed_at):
         accounts = self.accounts(actor)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = tx.get(ReturnRecord, record_id, with_for_update=True)
             if row is None or row.account_id not in accounts:
                 raise NotFound("Возврат не найден")
@@ -610,7 +610,7 @@ class Returns:
         if not code or len(code) > 4096 or "\x00" in code:
             raise DomainError("Проверьте сканируемый стикер возврата")
         accounts = self.accounts(actor, account_id)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             targets = self.orders.return_scan_targets(tx, code, [account_id] if account_id else accounts)
             linked = [
                 (ReturnRecord.account_id == aid)
@@ -674,7 +674,7 @@ class Returns:
         if not lines:
             raise NotFound("Возврат не найден в акте")
         accounts = self.accounts(actor)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = tx.get(ReturnRecord, return_id)
             if row is None or row.act_id != act_id or row.account_id not in accounts:
                 raise NotFound("Возврат не найден в акте")
@@ -704,7 +704,7 @@ class Returns:
 
     def acts(self, actor, *, confirmed=False, account_id=None, section="returns"):
         accounts = self.accounts(actor, account_id, section=section)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             rows = tx.scalars(
                 select(ReturnAct)
                 .where(
@@ -721,7 +721,7 @@ class Returns:
         accounts = self.accounts(actor, account_id, section="reports")
         if not 1 <= page <= 10000:
             raise DomainError("Проверьте страницу актов")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             conditions = [
                 ReturnAct.account_id.in_([account_id] if account_id else accounts),
                 ReturnAct.confirmed_at.is_not(None),
@@ -830,7 +830,7 @@ class Returns:
 
     def detail(self, actor, act_id, *, section="returns"):
         accounts = self.accounts(actor, section=section)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = tx.get(ReturnAct, act_id)
             if not row or row.account_id not in accounts or section == "reports" and not row.confirmed_at:
                 raise NotFound("Акт не найден")
@@ -1004,7 +1004,7 @@ class Returns:
 
     def _execute_command(self, actor, command_id, action, payload, callback):
         fingerprint = hashlib.sha256(json.dumps([action, payload], sort_keys=True).encode()).hexdigest()
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             # Serialize the same operator's idempotency keys without storing scanned codes in plaintext.
             from sqlalchemy import text
 
@@ -1182,7 +1182,7 @@ class Returns:
 
     def retry_release(self, actor, act_id):
         actor.require("returns")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             act = tx.get(ReturnAct, act_id, with_for_update=True)
             if not act:
                 raise NotFound("Акт не найден")

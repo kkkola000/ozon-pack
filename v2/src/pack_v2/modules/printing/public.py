@@ -90,7 +90,7 @@ class Printing:
 
     def settings(self, actor):
         actor.require("printing")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             return {**self._setup(self._settings(tx)), **self.documents.configuration(tx)}
 
     def save(
@@ -107,7 +107,7 @@ class Printing:
     ):
         actor.require("printing")
         rows = profiles.validate(rows)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = self._settings(tx, lock=True)
             if revision != row.revision:
                 raise Conflict("Настройки изменены другим сотрудником. Обновите страницу")
@@ -272,7 +272,7 @@ class Printing:
 
     def plan(self, actor, session_id):
         actor.require("pack")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             context = self.assembly.printing_context(tx, actor, session_id)
             setup = self._settings(tx)
             jobs = []
@@ -329,7 +329,7 @@ class Printing:
     def label(self, actor, request_id, label_id, generation, *, session_id=None):
         section = "pack" if session_id else "stickers"
         actor.require(section)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             old = self._existing(
                 tx, actor, request_id, self._fingerprint(["label", label_id, generation, section, session_id])
             )
@@ -348,9 +348,10 @@ class Printing:
 
     def marks(self, actor, request_id, label_id, assignments):
         actor.require("stickers")
+        actor.require("mark_reprint")
         if len({item["id"] for item in assignments}) != len(assignments):
             raise Conflict("Выберите каждый код один раз")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             context = self.archive.printing_context(tx, actor, label_id)
             fingerprint = self._fingerprint(["marking_archive", label_id, assignments])
             old = self._existing(tx, actor, request_id, fingerprint)
@@ -378,7 +379,7 @@ class Printing:
         actor.require("printing")
         row = profiles.profile(**row)
         fingerprint = self._fingerprint(["test", row])
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             old = self._existing(tx, actor, request_id, fingerprint)
             return (
                 self._view(old)
@@ -391,6 +392,8 @@ class Printing:
         row = tx.get(PrintJob, job_id)
         if row is None or row.user_id != actor.id:
             raise NotFound("Задание печати не найдено")
+        if row.section == "stickers" and row.kind == "marking:duplicate":
+            actor.require("mark_reprint")
         actor.require("printing" if row.section == "test" else row.section)
         return row
 
@@ -436,7 +439,7 @@ class Printing:
         return source, codes
 
     def file(self, actor, job_id):
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = self._job(tx, actor, job_id)
             source, codes = self._guard(tx, actor, row, content=True)
             if row.document_format == "html":
@@ -463,7 +466,7 @@ class Printing:
         return pdf.fit(data, profile)
 
     def html_file(self, actor, job_id):
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = self._job(tx, actor, job_id)
             self._guard(tx, actor, row)
             if row.document_format != "html" or row.encrypted_document is None:
@@ -471,7 +474,7 @@ class Printing:
             return self.box.open(row.encrypted_document)
 
     def start(self, actor, job_id, token):
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = self._job(tx, actor, job_id)
             self._guard(tx, actor, row)
             tx.refresh(row, with_for_update=True)
@@ -492,11 +495,11 @@ class Printing:
             return {"dispatch": True, "state": row.state, "delivery_token": str(row.delivery_token)}
 
     def status(self, actor, job_id):
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             return {"state": self._job(tx, actor, job_id).state}
 
     def finish(self, actor, job_id, token, state):
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = self._job(tx, actor, job_id)
             tx.refresh(row, with_for_update=True)
             expected = row.delivery_token or row.dispatch_token
@@ -519,7 +522,7 @@ class Printing:
 
     def certificate(self, actor):
         actor.require("printing")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = self._settings(tx, lock=True)
             if not row.certificate:
                 key, row.certificate = signing.create()
@@ -529,7 +532,7 @@ class Printing:
 
     def sign(self, actor, value):
         self.certificate(actor)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = self._settings(tx)
             key = self.box.open(row.encrypted_key)
         return signing.sign(key, value)

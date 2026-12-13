@@ -10,7 +10,7 @@ from pathlib import Path
 
 BRANCH = "refactor/modular-architecture"
 REMOTE = "https://github.com/kkkola000/ozon-pack.git"
-DEFAULT_STATE = Path("/var/lib/ozon-pack-v2/update")
+DEFAULT_STATE = Path("/var/lib/ozon-pack-v2/update/requests")
 BUSY = {"queued", "running"}
 
 
@@ -39,6 +39,7 @@ def write(path, value):
     descriptor, temporary = tempfile.mkstemp(prefix=".update-", dir=path.parent)
     try:
         with os.fdopen(descriptor, "wb") as target:
+            os.fchmod(descriptor, 0o660)
             target.write(raw)
             target.flush()
             os.fsync(target.fileno())
@@ -55,7 +56,7 @@ def write(path, value):
 
 @contextmanager
 def locked(path, *, exclusive=True, blocking=False):
-    with Path(path).open("a+") as descriptor:
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o660), "a+") as descriptor:
         try:
             fcntl.flock(
                 descriptor,

@@ -2,9 +2,11 @@ from pathlib import Path
 from typing import Literal, Self
 
 from cryptography.fernet import Fernet
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, PrivateAttr, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
+
+from .crypto import load_keyring
 
 
 class Settings(BaseSettings):
@@ -14,6 +16,13 @@ class Settings(BaseSettings):
     database_url: SecretStr
     secret_key: SecretStr
     encryption_key: SecretStr
+    keyring_file: Path | None = None
+    _keyring: dict[str, list[SecretStr]] = PrivateAttr(default_factory=dict)
+
+    @property
+    def keyring(self):
+        return self._keyring
+
     environment: Literal["development", "test", "production"] = "development"
     allowed_hosts: list[str] = ["localhost", "127.0.0.1", "testserver"]
     secure_cookies: bool = False
@@ -27,7 +36,7 @@ class Settings(BaseSettings):
     split_orders_on_pack: bool = True
     ozon_label_size: Literal["small", "big"] = "small"
     updates_enabled: bool = False
-    updates_state_dir: Path = Path("/var/lib/ozon-pack-v2/update")
+    updates_state_dir: Path = Path("/var/lib/ozon-pack-v2/update/requests")
 
     @model_validator(mode="after")
     def validate_separation(self) -> Self:
@@ -39,6 +48,8 @@ class Settings(BaseSettings):
         if len(self.secret_key.get_secret_value()) < 32:
             raise ValueError("PACK_V2_SECRET_KEY должен содержать не менее 32 символов")
         Fernet(self.encryption_key.get_secret_value().encode("ascii"))
+        if self.keyring_file is not None:
+            self._keyring = load_keyring(self.keyring_file, self.encryption_key.get_secret_value())
         if not self.allowed_hosts or "*" in self.allowed_hosts:
             raise ValueError("Укажите конкретные PACK_V2_ALLOWED_HOSTS")
         if self.environment == "production" and not self.secure_cookies:

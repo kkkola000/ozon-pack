@@ -5,13 +5,16 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from pack_v2.web.deps import check_csrf, current
 
+from .public import SectionList
+
 
 class EditUser(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     revision: int = Field(ge=0, strict=True)
     login: str = Field(min_length=1, max_length=64)
     role: str
-    sections: list[str] = Field(max_length=7)
+    sections: SectionList
+    account_ids: list[UUID] | None = Field(default=None, max_length=300)
     active: bool = Field(strict=True)
     password: SecretStr | None = None
 
@@ -35,6 +38,7 @@ def build_router():
             role=payload.role,
             sections=frozenset(payload.sections),
             active=payload.active,
+            account_ids=payload.account_ids if "account_ids" in payload.model_fields_set else ...,
             password=payload.password.get_secret_value() if payload.password else None,
         )
 

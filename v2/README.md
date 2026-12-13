@@ -1,6 +1,15 @@
 # Панель v2 для Ozon, Яндекс Маркета, Авито и Wildberries eDBS
 
-Текущая версия — **2.0.0a81**, схема — **0034_wildberries_edbs**.
+Текущая версия — **2.0.0a82**, схема — **0035_staff_accounts**.
+
+**Перед обновлением установленной v2** выполните [переход на новые службы и права](docs/security-transition.md).
+Первое обновление с a81 требует терминала. Рабочие ключи сохраняются. Для последующих
+выпусков нужен одобренный SHA или доверенная SSH-подпись.
+
+В **a82** разделены права на просмотр и повторную печать ЧЗ в архиве. В карточке
+сотрудника можно разрешить все кабинеты или выбрать отдельные. При изменении доступа
+сессии прекращаются. Текущие сотрудники сохраняют все кабинеты. Новые права ЧЗ
+сотрудникам выдаёт владелец или администратор с соответствующим доступом.
 
 В **a81** в строках доходов и расходов можно раскрыть детализацию. Укажите
 название основной строки, добавьте позиции с описанием и суммой. Панель
@@ -435,11 +444,16 @@ Client-Id / Business ID закрепляется за кабинетом при 
 пакеты, Python с venv и PostgreSQL через `apt`. Нужны репозитории с Python 3.12+
 и PostgreSQL 16+ (например, Ubuntu 24.04 и новее или Debian 13). Docker не используется.
 
+Получите проверенный полный SHA последнего одобренного выпуска независимо от
+обновляемой ветки. Используйте проверенный файл `v2/deploy/install.sh` из этого же
+коммита. Команда выполняется из каталога с проверенной копией репозитория.
+
 ```bash
-sudo bash -c 'set -e; v2_setup=$(mktemp); curl -fLsS --retry 3 https://raw.githubusercontent.com/kkkola000/ozon-pack/refactor/modular-architecture/v2/deploy/install.sh -o "$v2_setup"; bash "$v2_setup"; rm -f "$v2_setup"'
+sudo bash v2/deploy/install.sh --commit ВСТАВЬТЕ_ПРОВЕРЕННЫЙ_SHA
 ```
 
-Установщик создаёт `/opt/ozon-pack-v2`, отдельные базу и роль `ozon_pack_v2` в
+Установщик создаёт `/opt/ozon-pack-v2`, рабочую базу `ozon_pack_v2`, базу проверки
+восстановления `ozon_pack_v2_verify` и роли `ozon_pack_v2` и `ozon_pack_v2_app` в
 системной PostgreSQL и службы
 `ozon-pack-v2-web` / `ozon-pack-v2-worker`. Пароль владельца `admin` вводится
 интерактивно; ключи генерируются на сервере. Каталог `/opt/ozon-pack` не используется.
@@ -459,7 +473,7 @@ Python выбирается автоматически: сначала подх�
 Чтобы открыть по IP **уже установленную v2**, сохранив базу, ключи и пароль:
 
 ```bash
-sudo bash -c 'set -e; v2_setup=$(mktemp); curl -fLsS --retry 3 https://raw.githubusercontent.com/kkkola000/ozon-pack/refactor/modular-architecture/v2/deploy/install.sh -o "$v2_setup"; bash "$v2_setup" --configure-access; rm -f "$v2_setup"'
+sudo bash /opt/ozon-pack-v2/v2/deploy/install.sh --configure-access
 ```
 
 Этот режим изменяет список разрешённых адресов и создаёт drop-in веб-службы,
@@ -474,8 +488,8 @@ sudo bash -c 'set -e; v2_setup=$(mktemp); curl -fLsS --retry 3 https://raw.githu
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.lock
-.venv/bin/pip install --no-deps -e .
+.venv/bin/pip install --require-hashes --only-binary=:all: -r requirements-build.lock -r requirements.lock
+.venv/bin/pip install --no-deps --no-build-isolation -e .
 .venv/bin/python -m pack_v2 generate-env --native-postgres
 .venv/bin/python deploy/native_database.py --env-file .env.v2 | sudo -u postgres psql -X --set=ON_ERROR_STOP=1 --set=VERBOSITY=terse --host=/var/run/postgresql --port=5432 --dbname=postgres
 .venv/bin/python -m pack_v2 --env-file .env.v2 migrate
@@ -504,20 +518,9 @@ python3 -m venv .venv
 Используйте собственный reverse proxy/service для v2; старые deploy-скрипты
 относятся к прежней панели. Эта поставка не переключает работающий сервер.
 
-Для обновления уже установленной **v2**, из её каталога:
-
-Перед миграцией остановите веб-процесс и worker **v2**, после успешной миграции
-запустите их с обновлённым кодом. При установке через systemd это службы
-`ozon-pack-v2-web` и `ozon-pack-v2-worker`. Служба старой панели не затрагивается.
-
-```bash
-.venv/bin/pip install -r requirements.lock
-.venv/bin/pip install --no-deps -e .
-.venv/bin/python -m pack_v2 --env-file .env.v2 migrate
-```
-
-Затем перезапустите отдельный процесс v2. Существующий `.env.v2` и его ключ
-шифрования сохраняются; повторный `generate-env` при обновлении не нужен.
+Для действующей установки v2 сначала выполните [переход на a82](docs/security-transition.md).
+Дальнейшие выпуски устанавливает владелец через [Настройки → Обновление](docs/panel-updates.md).
+Сохраните текущий `.env.v2` и все ключи. Повторный `generate-env` при обновлении не нужен.
 
 ## Фоновый процесс
 
@@ -604,7 +607,7 @@ Argon2id; в БД лежит только отпечаток случайног�
 ## Проверка
 
 ```bash
-.venv/bin/pip install -r requirements-dev.lock
+.venv/bin/pip install --require-hashes --only-binary=:all: -r requirements-build.lock -r requirements-dev.lock
 export PACK_V2_TEST_DATABASE_URL='postgresql+psycopg://USER:PASSWORD@127.0.0.1:55432/pack_v2_test'
 .venv/bin/pytest
 .venv/bin/ruff check src tests

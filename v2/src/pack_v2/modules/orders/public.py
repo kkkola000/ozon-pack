@@ -256,6 +256,7 @@ class Orders:
         ids, errors = [], []
         for account_id in account_ids:
             try:
+                actor.require_account(account_id)
                 ids.append(str(self.packing_sync._enqueue(account_id, actor.id)))
             except DomainError as error:
                 errors.append(str(error))
@@ -673,13 +674,13 @@ class Orders:
                 delivery = self._open_delivery(row)
                 updated = {**delivery, **snapshot.delivery_details}
                 if updated != delivery:
-                    row.encrypted_delivery = self.connections.box.seal(json.dumps(updated).encode())
+                    row.encrypted_delivery = self.connections.order_box.seal(json.dumps(updated).encode())
 
     def _open_delivery(self, row):
         if row.encrypted_delivery is None:
             return {}
         try:
-            return json.loads(self.connections.box.open(row.encrypted_delivery))
+            return json.loads(self.connections.order_box.open(row.encrypted_delivery))
         except (InvalidToken, ValueError):
             return {}
 
@@ -687,7 +688,7 @@ class Orders:
         from .models import Shipment
 
         actor.require("orders")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = tx.get(Shipment, shipment_id)
             return self._open_delivery(row) if row else {}
 
@@ -765,7 +766,7 @@ class Orders:
             raise DomainError("Проверьте фильтры заказов")
         if since and until and since > until:
             raise DomainError("Начало периода не может быть позже окончания")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             return queries.listing(
                 tx,
                 self.catalog,
@@ -781,14 +782,14 @@ class Orders:
         actor.require("orders")
         if len(query) > 512 or since and until and since > until:
             raise DomainError("Проверьте фильтры заказов")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             return queries.counts(
                 tx, self.catalog, account_id=account_id, query=query.strip(), since=since, until=until
             )
 
     def shipment(self, actor: Principal, shipment_id: UUID):
         actor.require("orders")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             return queries.detail(tx, self.catalog, shipment_id)
 
     def sync_status(self, actor):
@@ -796,7 +797,7 @@ class Orders:
 
     def refresh_status(self, actor, run_ids):
         views = self.sync.sync_status(actor, run_ids=run_ids)
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             windows = {
                 run.id: {"since": run.since, "until": run.until, "mode": run.mode}
                 for run in tx.scalars(select(OrderSync).where(OrderSync.id.in_([view.id for view in views])))

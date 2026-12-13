@@ -29,7 +29,7 @@ def _finished(window):
 def list_today(service, actor, account_id):
     labels = _accounts(service, actor, account_id)
     window = day_window(datetime.now(UTC))
-    with service.db.transaction() as tx:
+    with service.db.transaction(actor) as tx:
         sessions = tx.scalars(
             _finished(window)
             .where(AssemblySession.account_id.in_(labels))
@@ -78,7 +78,7 @@ def list_today(service, actor, account_id):
 
 def remove_today(service, actor, session_id, account_id):
     labels = _accounts(service, actor, account_id)
-    with service.db.transaction() as tx:
+    with service.db.transaction(actor) as tx:
         saved = tx.get(AssemblySession, session_id)
         if saved is None or saved.account_id not in labels:
             raise NotFound("Отметка сборки не найдена")

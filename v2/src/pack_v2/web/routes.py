@@ -1,6 +1,7 @@
 import hmac
 import secrets
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -8,6 +9,7 @@ from itsdangerous import BadSignature, SignatureExpired
 from pydantic import BaseModel, Field, SecretStr
 
 from pack_v2.bootstrap.registry import MODULES
+from pack_v2.modules.identity.public import SectionList
 from pack_v2.web.deps import COOKIE, LOGIN_CSRF, check_csrf, current
 from pack_v2.web.views import NAV, REPORTS, render, settings_page
 
@@ -177,14 +179,16 @@ def build_router() -> APIRouter:
             payload.password.get_secret_value(),
             payload.role,
             frozenset(payload.sections),
+            account_ids=payload.account_ids,
         )
         return {"id": str(user.id), "login": user.login, "role": user.role, "sections": sorted(user.sections)}
 
     return router
 
 
-class CreateUser(BaseModel):
+class CreateUser(BaseModel, extra="forbid"):
     login: str = Field(min_length=1, max_length=64)
     password: SecretStr
     role: str = "packer"
-    sections: list[str] = Field(default_factory=lambda: ["pack", "orders", "returns"], max_length=7)
+    sections: SectionList = Field(default_factory=lambda: ["pack", "orders", "returns"])
+    account_ids: list[UUID] | None = Field(default=None, max_length=300)

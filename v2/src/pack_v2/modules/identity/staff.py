@@ -9,19 +9,22 @@ from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.shared.errors import Conflict, DomainError, Forbidden, NotFound
 
 from . import repository as store
-from .domain import ROLES, SECTIONS, normalize_login
+from .domain import MARK_RIGHTS, ROLES, SECTIONS, normalize_login
 from .models import LoginSession, User, UserSection
 
 
 def view(tx, actor, row):
+    target = store.principal(tx, row)
     return {
         "id": str(row.id),
         "login": row.login,
         "role": row.role,
-        "sections": sorted(store.principal(tx, row).sections),
+        "sections": sorted(target.sections),
+        "account_ids": None if target.account_ids is None else sorted(map(str, target.account_ids)),
         "active": row.active,
         "revision": row.auth_revision,
-        "editable": actor.role == "owner" or row.role != "owner",
+        "editable": actor.role == "owner"
+        or (row.role != "owner" and (target.sections & MARK_RIGHTS) <= actor.sections),
     }
 
 
@@ -31,7 +34,7 @@ def listing(identity, actor):
         return [view(tx, actor, row) for row in tx.scalars(select(User).order_by(User.created_at, User.id))]
 
 
-def edit(identity, actor, user_id, revision, *, login, role, sections, active, password):
+def edit(identity, actor, user_id, revision, *, login, role, sections, active, password, account_ids=...):
     actor.require("settings")
     if role not in ROLES or not sections <= SECTIONS:
         raise DomainError("Проверьте роль и доступные разделы")
@@ -51,6 +54,14 @@ def edit(identity, actor, user_id, revision, *, login, role, sections, active, p
                 raise NotFound("Сотрудник не найден")
             if current.role != "owner" and (row.role == "owner" or role == "owner"):
                 raise Forbidden("Управление владельцем доступно только владельцу")
+            if current.role != "owner":
+                own = store.principal(tx, current)
+                own.require("settings")
+                before = store.principal(tx, row)
+                if not ((before.sections | sections) & MARK_RIGHTS) <= own.sections:
+                    raise Forbidden(
+                        "Управление этими правами ЧЗ доступно владельцу или сотруднику с такими правами"
+                    )
             if row.auth_revision != revision:
                 raise Conflict("Данные сотрудника изменились. Обновите страницу")
             if row.id == actor.id and (not active or role != row.role):
@@ -63,6 +74,11 @@ def edit(identity, actor, user_id, revision, *, login, role, sections, active, p
                     raise Conflict("В панели должен оставаться активный владелец")
             normalized = normalize_login(login)
             row.login, row.normalized_login, row.role, row.active = login.strip(), normalized, role, active
+            if role == "owner":
+                sections = SECTIONS
+                account_ids = None
+            if account_ids is not ...:
+                store.set_accounts(tx, row, account_ids)
             if hashed:
                 row.password_hash = hashed
             row.auth_revision += 1

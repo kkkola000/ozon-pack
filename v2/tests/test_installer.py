@@ -10,6 +10,8 @@ import pytest
 INSTALLER = Path(__file__).resolve().parents[1] / "deploy" / "install.sh"
 BOOTSTRAP = r"""
 source "$1"
+v2_commit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+v2_access_helper="$TEST_ROOT/ozon-pack-v2-access.mock.py"
 v2_checkout="$TEST_ROOT/checkout"
 v2_app="$v2_checkout/v2"
 v2_units_dir="$TEST_ROOT/units"
@@ -17,7 +19,7 @@ v2_runtime_dir="$TEST_ROOT/runtime"
 record() { printf '%s\n' "$*" >> "$TEST_ROOT/trace"; }
 v2_install_updater() { record setup-updater; }
 v2_require_root() { :; }
-git() { record git "$@"; mkdir -p "$v2_app"; }
+git() { record git "$@"; mkdir -p "$v2_app"; if [[ $* == *rev-parse* && $CASE != bad_sha ]]; then echo "$v2_commit"; fi; }
 command() {
     if [[ $CASE == missing_python && $1 == -v && $2 == python3* ]]; then return 1; fi
     builtin command "$@"
@@ -229,7 +231,6 @@ def test_root_is_required_for_installation():
         "connection_error",
         "db_exists",
         "db_read_error",
-        "ip_error",
     ],
 )
 def test_existing_data_or_unreadable_preflight_stops_before_installation(tmp_path, case):
@@ -241,10 +242,20 @@ def test_existing_data_or_unreadable_preflight_stops_before_installation(tmp_pat
     assert not list((tmp_path / "units").iterdir())
 
 
+@pytest.mark.parametrize("case", ["bad_sha", "ip_error"])
+def test_preflight_after_fetch_stops_before_execution(tmp_path, case):
+    result, trace = run_installer(tmp_path, case)
+    assert result.returncode != 0
+    assert "pip install" not in trace and "generate-env" not in trace
+    if case == "bad_sha":
+        assert "ozon-pack-v2-access" not in trace
+
+
 def test_installation_creates_separate_web_and_worker_services(tmp_path):
     result, trace = run_installer(tmp_path)
     assert result.returncode == 0, result.stderr
     assert "--branch refactor/modular-architecture" in trace
+    assert "--require-hashes --only-binary=:all:" in trace and "--no-build-isolation" in trace
     assert "apt-get install -y --no-install-recommends python3 python3-venv" in trace
     assert "postgresql postgresql-client" in trace
     assert "generate-env --native-postgres --database-port 5432" in trace
@@ -282,8 +293,8 @@ def test_installation_creates_separate_web_and_worker_services(tmp_path):
     assert "v2 установлена" in result.stdout
     assert "http://203.0.113.10:8001" in result.stdout
     assert "--env-file .env.v2 --ip 203.0.113.10" in trace
-    assert "python3 -I /tmp/ozon-pack-v2-access." in trace
-    assert "python -I /tmp/ozon-pack-v2-access." in trace
+    assert f"python3 -I {tmp_path}/ozon-pack-v2-access." in trace
+    assert f"python -I {tmp_path}/ozon-pack-v2-access." in trace
     assert "--header Host: 203.0.113.10:8001 http://127.0.0.1:8001/login" in trace
 
 

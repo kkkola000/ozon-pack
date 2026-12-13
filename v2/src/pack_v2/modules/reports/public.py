@@ -72,7 +72,7 @@ class Reports:
 
     def settings(self, actor):
         actor.require("settings")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = tx.get(ReportSettings, 1)
             return {"cutoff": row.cutoff if row else "18:00", "revision": row.revision if row else 0}
 
@@ -80,7 +80,7 @@ class Reports:
         actor.require("settings")
         if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", cutoff):
             raise DomainError("Время закрытия дня: ЧЧ:ММ, по Москве")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             tx.execute(text("SELECT pg_advisory_xact_lock(721047229)"))
             row = tx.get(ReportSettings, 1, with_for_update=True)
             if row is None:
@@ -154,7 +154,7 @@ class Reports:
         actor.require("reports")
         if not 1 <= page <= 10000:
             raise DomainError("Проверьте номер страницы")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             cfg = tx.get(ReportSettings, 1)
             cutoff = cfg.cutoff if cfg else "18:00"
             current = day_of(datetime.now(UTC), cutoff)
@@ -259,9 +259,14 @@ class Reports:
         actor.require("logs")
         if len(query) > 256 or len(kind) > 80 or not 1 <= page <= 10000:
             raise DomainError("Проверьте фильтры журнала")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             business_events = AuditEvent.kind.not_in(TECHNICAL_EVENTS)
             conditions = [business_events]
+            if actor.account_ids is not None:
+                # Events without trustworthy account provenance stay with unrestricted users.
+                conditions.append(
+                    AuditEvent.details["account_id"].astext.in_([str(a) for a in actor.account_ids])
+                )
             if account_id:
                 conditions.append(
                     or_(

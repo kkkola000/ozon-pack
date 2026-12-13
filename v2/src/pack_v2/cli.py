@@ -212,7 +212,8 @@ def main(argv: list[str] | None = None) -> int:
     env.add_argument("--output", type=Path, default=Path(".env.v2"))
     env.add_argument("--native-postgres", action="store_true", help="Отдельная база в системной PostgreSQL")
     env.add_argument("--database-port", type=int, help="Порт PostgreSQL")
-    commands.add_parser("migrate")
+    commands.add_parser("backup")
+    commands.add_parser("migrate").add_argument("--verified-copy", type=UUID, help=argparse.SUPPRESS)
     commands.add_parser("check")
     commands.add_parser("update-preflight", help="Проверка активных сборок для отдельной службы обновления")
     owner = commands.add_parser("create-owner")
@@ -243,7 +244,31 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         settings = load_settings(args.env_file)
         load_models()
-        if args.command == "migrate":
+        if args.command in ("backup", "migrate"):
+            from sqlalchemy import create_engine
+            from sqlalchemy.engine import make_url
+
+            from pack_v2.infrastructure.recovery import (
+                NATIVE,
+                consume_receipt,
+                migration_settings,
+                verified_backup,
+            )
+
+            settings = migration_settings(settings)
+            if args.command == "backup":
+                print(verified_backup(settings).stem)
+                return 0
+            url = make_url(settings.database_url.get_secret_value())
+            if url.database == NATIVE:
+                with create_engine(url, hide_parameters=True).connect() as connection:
+                    if connection.scalar(text("SELECT to_regnamespace('pack_v2') IS NOT NULL")):
+                        previous = connection.scalar(text("SELECT version_num FROM pack_v2.alembic_version"))
+                        if previous != SCHEMA_REVISION:
+                            if args.verified_copy:
+                                consume_receipt(args.verified_copy, previous)
+                            else:
+                                print(verified_backup(settings))
             command.upgrade(migration_config(settings), "head")
             print("Миграции новой панели применены")
             return 0
@@ -272,23 +297,36 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command == "legacy-import":
                 identity = Identity(db, settings)
                 actor = identity.import_owner(args.owner)
-                box = SecretBox(settings.encryption_key.get_secret_value())
-                connections = Connections(db, box, None)
+                connections = Connections(
+                    db,
+                    SecretBox.for_purpose(settings, "credentials"),
+                    None,
+                    order_box=SecretBox.for_purpose(settings, "orders"),
+                )
                 catalog = Catalog(db, connections)
                 orders = Orders(db, connections, catalog)
-                marks = Marking(box, settings.secret_key.get_secret_value())
-                documents = Documents(db, connections, orders, box)
+                marks = Marking(
+                    SecretBox.for_purpose(settings, "marking"), settings.secret_key.get_secret_value()
+                )
+                documents = Documents(db, connections, orders, SecretBox.for_purpose(settings, "documents"))
                 source = Source(
                     args.source, args.secret_file.read_text().strip() if args.secret_file else None
                 )
                 result = LegacyMigration(
-                    db, identity, connections, catalog, orders, marks, documents, box
+                    db,
+                    identity,
+                    connections,
+                    catalog,
+                    orders,
+                    marks,
+                    documents,
+                    SecretBox.for_purpose(settings, "legacy"),
                 ).run(actor, source, source_name=args.source_name, apply=args.apply)
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             elif args.command in ("worker", "diagnose"):
                 connections = Connections(
                     db,
-                    SecretBox(settings.encryption_key.get_secret_value()),
+                    SecretBox.for_purpose(settings, "credentials"),
                     OzonAccessChecker(),
                     OzonReadAdapter,
                     OzonInstanceAdapter,
@@ -304,17 +342,29 @@ def main(argv: list[str] | None = None) -> int:
                     avito_instance_factory=AvitoInstanceAdapter,
                     avito_shipping_factory=AvitoShippingAdapter,
                     avito_label_factory=AvitoLabelAdapter,
+                    order_box=SecretBox.for_purpose(settings, "orders"),
                     wildberries_checker=WildberriesAccessChecker(),
                     wildberries_reader_factory=WildberriesReadAdapter,
                     wildberries_instance_factory=WildberriesInstanceAdapter,
                 )
                 catalog = Catalog(db, connections)
                 orders = Orders(db, connections, catalog, lookback_days=settings.orders_lookback_days)
-                box = SecretBox(settings.encryption_key.get_secret_value())
                 instance_data = InstanceData(
-                    db, connections, orders, Marking(box, settings.secret_key.get_secret_value()), box
+                    db,
+                    connections,
+                    orders,
+                    Marking(
+                        SecretBox.for_purpose(settings, "marking"), settings.secret_key.get_secret_value()
+                    ),
+                    SecretBox.for_purpose(settings, "instances"),
                 )
-                documents = Documents(db, connections, orders, box, label_size=settings.ozon_label_size)
+                documents = Documents(
+                    db,
+                    connections,
+                    orders,
+                    SecretBox.for_purpose(settings, "documents"),
+                    label_size=settings.ozon_label_size,
+                )
                 instance_data.documents = documents
                 documents.instances = instance_data
                 readiness = Readiness(
@@ -340,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
                     db,
                     connections,
                     orders,
-                    box,
+                    SecretBox.for_purpose(settings, "assembly"),
                     settings.secret_key.get_secret_value(),
                     instance_data=instance_data,
                     readiness=readiness,

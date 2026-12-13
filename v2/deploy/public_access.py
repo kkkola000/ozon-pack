@@ -96,7 +96,7 @@ def configure(path: Path, address: str) -> None:
             target.flush()
             os.fsync(target.fileno())
         os.chown(temporary, original.st_uid, original.st_gid)
-        temporary.chmod(0o600)
+        temporary.chmod(0o640 if original.st_mode & 0o040 else 0o600)
         os.replace(temporary, path)
     finally:
         if temporary is not None:

@@ -79,7 +79,7 @@ class Operations:
             json.dumps([action, sorted(map(str, shipment_ids))]).encode()
         ).hexdigest()
         try:
-            with self.db.transaction() as tx:
+            with self.db.transaction(actor) as tx:
                 tx.execute(
                     text("SELECT pg_advisory_xact_lock(:key)"),
                     {"key": int.from_bytes(actor.id.bytes[:8], "big", signed=True)},
@@ -90,7 +90,7 @@ class Operations:
                         raise Conflict("ID команды уже использован для другого действия")
                     if confirmation_code:
                         row = tx.get(Operation, UUID(old.operations[0]))
-                        if not row.encrypted_confirmation or self.connections.box.open(
+                        if not row.encrypted_confirmation or self.connections.order_box.open(
                             row.encrypted_confirmation
                         ) != confirmation_code.encode("ascii"):
                             raise Conflict("ID команды уже использован для другого кода")
@@ -121,7 +121,9 @@ class Operations:
                         account_id=manifest.account_id,
                         shipment_id=shipment_id,
                         action=action,
-                        encrypted_confirmation=self.connections.box.seal(confirmation_code.encode("ascii"))
+                        encrypted_confirmation=self.connections.order_box.seal(
+                            confirmation_code.encode("ascii")
+                        )
                         if confirmation_code
                         else None,
                         credential_revision=label.credential_revision,
@@ -148,7 +150,7 @@ class Operations:
 
     def status(self, actor, ids):
         actor.require("orders")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             rows = list(
                 tx.scalars(select(Operation).where(Operation.id.in_(ids), Operation.actor_id == actor.id))
             )
@@ -173,7 +175,7 @@ class Operations:
 
     def recheck(self, actor, ids):
         actor.require("orders")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             rows = list(
                 tx.scalars(
                     select(Operation)
@@ -204,6 +206,7 @@ class Operations:
         if row is None or row.job_id != job.id:
             raise LeaseLost("Операция устарела")
         actor = Identity.job_actor(tx, row.actor_id, "orders")
+        actor.require_account(row.account_id)
         if row.action == "reset" and actor.role not in ("owner", "admin"):
             raise Forbidden("Недостаточно прав для сброса сборки")
         source = self.connections.source_at_revision(tx, row.account_id, row.credential_revision)

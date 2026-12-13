@@ -273,7 +273,7 @@ class Documents:
 
     def file(self, actor, label_id, generation):
         actor.require("pack")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = tx.get(ShipmentLabel, label_id)
             if row is None:
                 raise NotFound("Стикер не найден")
@@ -304,7 +304,7 @@ class Documents:
         if not 1 <= len(shipment_ids) <= 100 or len(set(shipment_ids)) != len(shipment_ids):
             raise DomainError("Выберите от одного до ста отправлений")
         writer, size = PdfWriter(), 0
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             for shipment_id in shipment_ids:
                 self.orders.packing_lock(tx, shipment_id)
                 rows = self.view(tx, [shipment_id])
@@ -323,7 +323,7 @@ class Documents:
 
     def giveout_pdf(self, actor, account_id):
         actor.require("returns")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             account = self.connections.account_label(tx, account_id)
             if account.marketplace != "ozon":
                 raise DomainError("Документ выдачи доступен только для Ozon")

@@ -29,7 +29,7 @@ def prepare(service, actor, request_id, kind, basis, *, account_id=None, act_id=
     if (kind == "returns:act") != (act_id is not None) or act_id is not None and account_id is not None:
         raise DomainError("Проверьте кабинет и акт для печати")
     fingerprint = service._fingerprint(["a4", kind, basis, account_id, act_id, section])
-    with service.db.transaction() as tx:
+    with service.db.transaction(actor) as tx:
         old = service._existing(tx, actor, request_id, fingerprint)
         if old:
             return service._view(old)
@@ -67,9 +67,11 @@ def prepare(service, actor, request_id, kind, basis, *, account_id=None, act_id=
             data = service.returns.act_pdf_data(act)
             source = {"act_id": str(act_id), "revision": act["revision"]}
         file_format = "pdf"
+    if actor.account_ids is not None:
+        source["accounts"] = sorted(map(str, actor.account_ids))
     if not 1 <= len(data) <= MAX_DOCUMENT:
         raise DomainError("Документ превышает 16 МиБ. Уточните кабинет")
-    with service.db.transaction() as tx:
+    with service.db.transaction(actor) as tx:
         return service._create(
             tx,
             actor,
@@ -85,6 +87,9 @@ def prepare(service, actor, request_id, kind, basis, *, account_id=None, act_id=
 
 
 def guard(service, tx, actor, row):
+    accounts = None if actor.account_ids is None else sorted(map(str, actor.account_ids))
+    if row.document_source.get("accounts") != accounts:
+        raise Conflict("Доступ к кабинетам изменился. Сформируйте документ заново")
     if row.document_source.get("act_id"):
         if (
             service.returns is None

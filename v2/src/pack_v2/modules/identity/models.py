@@ -15,14 +15,25 @@ class User(Record, Base):
     password_hash: Mapped[str] = mapped_column(String(512))
     role: Mapped[str] = mapped_column(String(16))
     active: Mapped[bool] = mapped_column(default=True, server_default="true")
+    all_accounts: Mapped[bool] = mapped_column(default=True, server_default="true")
     auth_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class UserAccount(Base):
+    __tablename__ = "user_accounts"
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("pack_v2.users.id", ondelete="CASCADE"), primary_key=True
+    )
+    account_id: Mapped[UUID] = mapped_column(
+        ForeignKey("pack_v2.marketplace_accounts.id", ondelete="CASCADE"), primary_key=True
+    )
 
 
 class UserSection(Base):
     __tablename__ = "user_sections"
     __table_args__ = (
         CheckConstraint(
-            "section IN ('pack','orders','returns','products','reports','logs','stickers','economics','economics_edit')",
+            "section IN ('pack','orders','returns','products','reports','logs','stickers','economics','economics_edit','mark_reveal','mark_reprint')",
             name="section",
         ),
     )

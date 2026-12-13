@@ -1,9 +1,11 @@
 import hashlib
 import hmac
 import secrets
+from typing import Annotated
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+from pydantic import AfterValidator, Field
 from sqlalchemy.exc import IntegrityError
 
 from pack_v2.infrastructure.config import Settings
@@ -12,7 +14,17 @@ from pack_v2.shared.errors import Conflict, DomainError, Forbidden, RateLimited
 
 from . import legacy
 from . import repository as store
-from .domain import ROLES, SECTIONS, Authenticated, Principal, normalize_login
+from .domain import MARK_RIGHTS, ROLES, SECTION_LABELS, SECTIONS, Authenticated, Principal, normalize_login
+
+
+def _unique_sections(items: list[str]) -> list[str]:
+    if len(set(items)) != len(items):
+        raise ValueError("Разделы не должны повторяться")
+    return items
+
+
+SectionList = Annotated[list[str], Field(max_length=len(SECTIONS)), AfterValidator(_unique_sections)]
+
 
 _hasher = PasswordHasher()
 _dummy_hash = _hasher.hash(secrets.token_urlsafe(32))
@@ -54,7 +66,7 @@ class Identity:
             defaults = (
                 {"pack", "orders", "returns"}
                 if row["role"] == "packer"
-                else SECTIONS - {"economics", "economics_edit"}
+                else SECTIONS - {"economics", "economics_edit"} - MARK_RIGHTS
             )
             sections = frozenset(defaults if row.get("sections") is None else row["sections"])
             sections = sections & SECTIONS
@@ -122,8 +134,17 @@ class Identity:
             raise Conflict("Этот логин уже занят") from exc
 
     def create_user(
-        self, actor: Principal, login: str, password: str, role: str, sections: frozenset[str]
+        self,
+        actor: Principal,
+        login: str,
+        password: str,
+        role: str,
+        sections: frozenset[str],
+        account_ids=None,
     ) -> Principal:
+        actor.require("settings")
+        if actor.role != "owner" and not sections & MARK_RIGHTS <= actor.sections:
+            raise Forbidden("Назначить эти права ЧЗ может только владелец или сотрудник с такими правами")
         if actor.role not in {"owner", "admin"} or role == "owner" and actor.role != "owner":
             raise Forbidden("Недостаточно прав для создания сотрудника")
         if role not in ROLES or not sections <= SECTIONS:
@@ -131,7 +152,15 @@ class Identity:
         normalized, hashed = normalize_login(login), _password(password)
         try:
             with self.db.transaction() as tx:
-                result = store.add_user(tx, login.strip(), normalized, hashed, role, sections)
+                result = store.add_user(
+                    tx,
+                    login.strip(),
+                    normalized,
+                    hashed,
+                    role,
+                    SECTIONS if role == "owner" else sections,
+                    account_ids,
+                )
                 store.audit(tx, "user_created", actor.id, result.id)
                 return result
         except IntegrityError as exc:
@@ -199,4 +228,4 @@ class Identity:
             store.prune(tx)
 
 
-__all__ = ["Identity", "Principal", "Authenticated", "ROLES", "SECTIONS"]
+__all__ = ["Identity", "Principal", "Authenticated", "ROLES", "SECTIONS", "SECTION_LABELS", "SectionList"]

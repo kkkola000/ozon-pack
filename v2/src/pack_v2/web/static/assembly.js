@@ -98,6 +98,9 @@
     rendering = true;
     try {
       const container = find('assembly-items');
+      // A refresh can arrive between typing the weight and pressing Enter.
+      const weight = !busy && document.activeElement?.dataset.weightFor ? document.activeElement : null;
+      let restoreWeight;
       const editing = document.activeElement?.dataset.gtdUnit || document.activeElement?.dataset.gtdAbsent;
       const editingAbsent = Boolean(document.activeElement?.dataset.gtdAbsent);
       const selection = editing && !editingAbsent ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
@@ -198,7 +201,11 @@
           const form=make('form','assembly-gtd'), field=make('input');
           const title={rnpt:'Указать РНПТ',weight:'Вес, г',imei:'Указать IMEI',origin_country:'Код страны происхождения'}[entry.field];
           field.type=entry.field==='weight'?'number':'text';field.value=entry.value;field.placeholder=title;field.setAttribute('aria-label',title);field.autocomplete='off';field.maxLength=100;
-          if(entry.field==='weight')field.step=session.marketplace==='ozon'?'any':'1';
+          if (entry.field === 'weight') {
+            field.step = session.marketplace === 'ozon' ? 'any' : '1';
+            field.dataset.weightFor = session.id + '/' + unit.id;
+            if (weight?.dataset.weightFor === field.dataset.weightFor) restoreWeight = field;
+          }
           field.disabled=!unit.scanned||paused||session.status!=='scanning'||['prepared','checking','uncertain'].includes(session.data?.status);
           const save=make('button','btn small','Сохранить');save.type='submit';save.disabled=field.disabled;
           form.append(field,save,make('span','small muted',entry.status==='accepted'?'Принято площадкой':entry.status==='rejected'?'Площадка отклонила значение':''));
@@ -235,6 +242,10 @@
         link.href = `/pack?shipment_id=${encodeURIComponent(child.shipment_id)}`; container.append(link);
         const label = (session.labels || []).find(l => l.shipment_id === child.shipment_id && l.status === 'ready');
         if (label) { const pdf = make('a', 'btn small', 'Открыть PDF'); pdf.href = label.url; pdf.target = '_blank'; pdf.rel = 'noopener'; container.append(pdf); }
+      }
+      if (restoreWeight && !restoreWeight.disabled) {
+        restoreWeight.value = weight.value;
+        restoreWeight.focus({preventScroll:true});
       }
       if (editing) {
         const field = root.querySelector(`[data-gtd-${editingAbsent ? 'absent' : 'unit'}="${editing}"]`);

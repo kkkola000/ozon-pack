@@ -389,3 +389,27 @@ def test_enabled_barcode_prepend_skips_products_without_any_code(printing, ready
         tx.execute(delete(ProductCode))
     job = printing.plan(owner, UUID(view["id"]))["jobs"][0]
     assert len(PdfReader(io.BytesIO(printing.file(owner, UUID(job["id"])))).pages) == 1
+
+
+def test_mark_reveal_and_archive_reprint_are_independent(
+    printing, archive, ready_pipeline, owner, db, client, identity
+):
+    from dataclasses import replace
+
+    saved_mark(ready_pipeline, owner, db)
+    entry = archive.listing(saved(client))["items"][0]
+    label = UUID(entry["id"])
+    reader = identity.create_user(owner, "archive-access", PASSWORD, "packer", frozenset({"stickers"}))
+    reveal = replace(reader, sections=reader.sections | {"mark_reveal"})
+    reprint = replace(reader, sections=reader.sections | {"mark_reprint"})
+    assert "code" not in archive.marking(reader, label)["marks"][0]
+    code = archive.marking(reveal, label)["marks"][0]
+    assert code["code"] and not archive.marking(reveal, label)["can_reprint"]
+    assignments = [{"id": code["id"], "revision": code["revision"]}]
+    with pytest.raises(Forbidden):
+        printing.marks(reveal, uuid4(), label, assignments)
+    assert "code" not in archive.marking(reprint, label)["marks"][0]
+    job = printing.marks(reprint, uuid4(), label, assignments)
+    assert printing.file(reprint, UUID(job["id"])).startswith(b"%PDF-")
+    with pytest.raises(Forbidden):
+        printing.file(reader, UUID(job["id"]))

@@ -13,6 +13,7 @@ class AuthBodyLimit:
         protected = path in {"/login", "/logout", "/api/v2/users"} or economics
         protected |= path.startswith(
             (
+                "/api/v2/users/",
                 "/api/v2/stickers",
                 "/api/v2/printing",
                 "/reports/stickers/search",

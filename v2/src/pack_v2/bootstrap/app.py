@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -73,6 +73,7 @@ from pack_v2.modules.system_update.api import build_router as updates_router
 from pack_v2.modules.system_update.public import Updates
 from pack_v2.shared.errors import Conflict, DomainError, Forbidden, NotFound, RateLimited
 from pack_v2.web.body_limit import AuthBodyLimit
+from pack_v2.web.deps import account_scope
 from pack_v2.web.maintenance import UpdateMaintenance
 from pack_v2.web.navigation import Navigation
 from pack_v2.web.routes import build_router
@@ -80,7 +81,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0034_wildberries_edbs"
+SCHEMA_REVISION = "0035_staff_accounts"
 
 
 def create_app(
@@ -103,6 +104,7 @@ def create_app(
     app = FastAPI(
         title="Pack — новая архитектура",
         version=__version__,
+        dependencies=[Depends(account_scope)],
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
@@ -115,7 +117,7 @@ def create_app(
     app.include_router(updates_router())
     app.state.connections = Connections(
         db,
-        SecretBox(settings.encryption_key.get_secret_value()),
+        SecretBox.for_purpose(settings, "credentials"),
         checker if checker is not None else OzonAccessChecker(),
         reader_factory if reader_factory is not None else OzonReadAdapter,
         instance_factory if instance_factory is not None else OzonInstanceAdapter,
@@ -131,6 +133,7 @@ def create_app(
         avito_instance_factory=AvitoInstanceAdapter,
         avito_shipping_factory=AvitoShippingAdapter,
         avito_label_factory=AvitoLabelAdapter,
+        order_box=SecretBox.for_purpose(settings, "orders"),
         wildberries_checker=WildberriesAccessChecker(),
         wildberries_reader_factory=WildberriesReadAdapter,
         wildberries_instance_factory=WildberriesInstanceAdapter,
@@ -139,13 +142,19 @@ def create_app(
     app.state.orders = Orders(
         db, app.state.connections, app.state.catalog, lookback_days=settings.orders_lookback_days
     )
-    box = SecretBox(settings.encryption_key.get_secret_value())
-    app.state.marking = Marking(box, settings.secret_key.get_secret_value())
+    box = SecretBox.for_purpose(settings, "instances")
+    app.state.marking = Marking(
+        SecretBox.for_purpose(settings, "marking"), settings.secret_key.get_secret_value()
+    )
     app.state.instance_data = InstanceData(
         db, app.state.connections, app.state.orders, app.state.marking, box
     )
     app.state.documents = Documents(
-        db, app.state.connections, app.state.orders, box, label_size=settings.ozon_label_size
+        db,
+        app.state.connections,
+        app.state.orders,
+        SecretBox.for_purpose(settings, "documents"),
+        label_size=settings.ozon_label_size,
     )
     app.state.instance_data.documents = app.state.documents
     app.state.documents.instances = app.state.instance_data
@@ -171,7 +180,7 @@ def create_app(
         db,
         app.state.connections,
         app.state.orders,
-        SecretBox(settings.encryption_key.get_secret_value()),
+        SecretBox.for_purpose(settings, "assembly"),
         settings.secret_key.get_secret_value(),
         instance_data=app.state.instance_data,
         readiness=app.state.readiness,
@@ -195,7 +204,7 @@ def create_app(
         app.state.orders,
         app.state.marking,
         app.state.documents,
-        SecretBox(settings.encryption_key.get_secret_value()),
+        SecretBox.for_purpose(settings, "legacy"),
     )
     app.include_router(legacy_router())
     app.state.login_signer = URLSafeTimedSerializer(
@@ -208,7 +217,7 @@ def create_app(
         app.state.sticker_archive,
         app.state.marking,
         app.state.orders,
-        box,
+        SecretBox.for_purpose(settings, "printing"),
     )
     app.state.reports = Reports(
         db, app.state.connections, app.state.assembly, app.state.orders, app.state.identity

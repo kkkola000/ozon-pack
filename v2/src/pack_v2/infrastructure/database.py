@@ -1,14 +1,19 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, MetaData, create_engine, func
+from sqlalchemy import DateTime, MetaData, create_engine, func, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+
+from pack_v2.shared.errors import Forbidden
 
 from .config import Settings
 
 SCHEMA = "pack_v2"
+# The request dependency establishes this before sync endpoints enter a worker thread.
+employee_scope: ContextVar[UUID | None] = ContextVar("employee_scope", default=None)
 
 
 class Base(DeclarativeBase):
@@ -45,8 +50,24 @@ class Database:
         self.sessions = sessionmaker(self.engine, expire_on_commit=False)
 
     @contextmanager
-    def transaction(self) -> Iterator[Session]:
+    def transaction(self, actor=None) -> Iterator[Session]:
         with self.sessions.begin() as session:
+            employee = employee_scope.get()
+            if employee is None and actor is not None and actor.account_ids is not None:
+                employee = actor.id
+            if employee is not None:
+                # SET LOCAL cannot survive commit, rollback or a pooled connection checkout.
+                active = session.execute(
+                    text(
+                        "SELECT set_config('pack_v2.employee', :employee, true), "
+                        "row_security_active('pack_v2.marketplace_accounts'::regclass)"
+                    ),
+                    {"employee": str(employee)},
+                ).one()[1]
+                if not active:
+                    raise Forbidden(
+                        "Для ограничения кабинетов нужна роль PostgreSQL с активными политиками доступа"
+                    )
             yield session
 
     def close(self) -> None:

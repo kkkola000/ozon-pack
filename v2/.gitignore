@@ -1,4 +1,5 @@
 .venv/
+.venv-before-a82
 .env.v2
 .env.v2.*
 *.egg-info/

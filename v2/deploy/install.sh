@@ -12,6 +12,7 @@ v2_python=
 v2_db_port=
 v2_pg_version=
 v2_public_ip=
+v2_commit=
 v2_access_helper=
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
@@ -40,6 +41,7 @@ v2_require_clean_environment() {
 v2_preflight() {
     v2_require_root
     v2_require_clean_environment
+    [[ $v2_commit =~ ^[0-9a-f]{40}$ ]] || fail 'Укажите утверждённый SHA выпуска через --commit.'
     for v2_program in apt-get systemctl; do
         command -v "$v2_program" >/dev/null || fail "Не установлено: $v2_program. Установка остановлена до изменений."
     done
@@ -73,9 +75,8 @@ v2_check_port() {
 v2_access_address() {
     local v2_arguments=()
     if [[ -z $v2_access_helper ]]; then
-        v2_access_helper=$(mktemp /tmp/ozon-pack-v2-access.XXXXXX.py)
-        trap 'rm -f -- "$v2_access_helper"' EXIT
-        curl -fLsS --retry 3 "https://raw.githubusercontent.com/kkkola000/ozon-pack/$v2_branch/v2/deploy/public_access.py" -o "$v2_access_helper"
+        v2_access_helper="$v2_app/deploy/public_access.py"
+        [[ -f $v2_access_helper ]] || fail 'Не найден проверенный модуль настройки доступа.'
     fi
     if [[ -n $v2_public_ip ]]; then v2_arguments+=(--ip "$v2_public_ip"); fi
     v2_public_ip=$("$v2_python" -I "$v2_access_helper" "${v2_arguments[@]}")
@@ -166,16 +167,17 @@ v2_install() {
     printf '%s\n' 'Установка отдельной v2. Каталог старой панели /opt/ozon-pack не используется.'
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        python3 python3-venv git curl ca-certificates iproute2 postgresql postgresql-client util-linux sudo
+        python3 python3-venv git openssh-client curl ca-certificates iproute2 postgresql postgresql-client util-linux sudo
     v2_find_python
     v2_check_port
-    v2_access_address
     v2_database_preflight
     git clone --single-branch --branch "$v2_branch" https://github.com/kkkola000/ozon-pack.git "$v2_checkout"
+    [[ $(git -C "$v2_checkout" rev-parse HEAD) == "$v2_commit" ]] || fail 'Полученный выпуск не совпал с утверждённым SHA. Код не запускался.'
+    v2_access_address
     cd "$v2_app"
     "$v2_python" -m venv .venv
-    .venv/bin/python -m pip install -r requirements.lock
-    .venv/bin/python -m pip install --no-deps -e .
+    .venv/bin/python -m pip install --require-hashes --only-binary=:all: -r requirements-build.lock -r requirements.lock
+    .venv/bin/python -m pip install --no-build-isolation --no-deps .
     .venv/bin/python -m pip check
     .venv/bin/python -m pack_v2 generate-env --native-postgres --database-port "$v2_db_port"
     .venv/bin/python -I "$v2_access_helper" --env-file .env.v2 --ip "$v2_public_ip" >/dev/null
@@ -220,6 +222,8 @@ WantedBy=multi-user.target
 UNIT
         chmod 644 "$v2_units_dir/ozon-pack-v2-$v2_part.service"
     done
+    "$v2_python" -I "$v2_app/deploy/provision_access.py"
+    "$v2_python" -I "$v2_app/deploy/provision_access.py" --activate
     v2_install_updater
     v2_open_firewall
     systemctl daemon-reload
@@ -235,6 +239,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     v2_configure_only=0
     while (( $# )); do
         case "$1" in
+            --commit) (( $# >= 2 )) || fail 'После --commit нужен SHA.'; v2_commit=$2; shift 2 ;;
             --configure-access) v2_configure_only=1; shift ;;
             --public-ip) (( $# >= 2 )) || fail 'После --public-ip нужен адрес'; v2_public_ip=$2; shift 2 ;;
             *) fail "Неизвестный параметр: $1" ;;

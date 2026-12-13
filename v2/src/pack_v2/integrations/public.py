@@ -48,6 +48,7 @@ from .wildberries.access import seller_id
 
 
 def _manager(actor: Principal) -> None:
+    actor.require("settings")
     if actor.role not in {"owner", "admin"}:
         raise Forbidden("Управление кабинетами доступно администратору и владельцу")
 
@@ -118,11 +119,13 @@ class Connections:
         avito_instance_factory=None,
         avito_shipping_factory=None,
         avito_label_factory=None,
+        order_box=None,
         wildberries_checker=None,
         wildberries_reader_factory=None,
         wildberries_instance_factory=None,
     ):
         self.db, self.box, self.checker = db, box, checker
+        self.order_box = order_box or box
         self.reader_factory = reader_factory
         self.instance_factory = instance_factory
         self.shipping_factory = shipping_factory
@@ -157,7 +160,7 @@ class Connections:
     def account_labels(self, actor: Principal, section: str = "products") -> list[AccountLabel]:
         if not actor.can(section):
             actor.require("settings")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             return [
                 AccountLabel(a.id, a.title, a.marketplace, a.active, a.credential_revision)
                 for a in tx.scalars(

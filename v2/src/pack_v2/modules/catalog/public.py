@@ -58,7 +58,7 @@ class Catalog:
             or len(query) > 512
         ):
             raise DomainError("Проверьте фильтры каталога")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             return store.listing(tx, account_id=account_id, query=query.strip(), state=state, page=page)
 
     @staticmethod

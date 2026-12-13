@@ -52,6 +52,14 @@ def test_decimal_ozon_weight_can_be_submitted_through_the_assembly_form(pipeline
         page.goto("http://testserver/pack")
         weight = page.get_by_role("spinbutton", name="Вес, г", exact=True)
         weight.fill("1500.25")
+        # Force the same background refresh that can arrive during manual entry.
+        weight.evaluate("""node => {
+            node.dataset.beforeRefresh = "yes";
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        page.locator("[data-before-refresh]").wait_for(state="detached")
+        expect(weight).to_have_value("1500.25")
+        expect(weight).to_be_focused()
         assert weight.evaluate("node => node.validity.valid")
         weight.press("Enter")
         expect(page.locator("[data-assembly-message]")).to_have_text(

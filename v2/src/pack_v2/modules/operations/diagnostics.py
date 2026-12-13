@@ -12,7 +12,7 @@ def diagnose(operations, actor, market, order, account_id=None):
         for a in operations.connections.account_labels(actor, section="orders")
         if a.marketplace == market and (account_id is None or a.id == account_id)
     }
-    with operations.db.transaction() as tx:
+    with operations.db.transaction(actor) as tx:
         shipment_id = operations.orders.diagnostic_target(tx, order, accounts)
         manifest = operations.orders.packing_manifest(tx, shipment_id)
         account = accounts[manifest.account_id]

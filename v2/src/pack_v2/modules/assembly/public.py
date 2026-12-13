@@ -428,7 +428,7 @@ class Assembly:
 
     def current(self, actor):
         actor.require("pack")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row = tx.scalar(
                 select(AssemblySession)
                 .where(AssemblySession.user_id == actor.id, AssemblySession.status.in_(ACTIVE))
@@ -463,13 +463,13 @@ class Assembly:
 
     def session(self, actor, session_id):
         actor.require("pack")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             return self._view(tx, actor, self._owned(tx, actor, session_id))
 
     def labels_zip(self, actor, session_id):
         from pack_v2.shared.archives import zip_files
 
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             context = self.printing_context(tx, actor, session_id)
         labels = context["labels"]
         if not labels or any(label["status"] != "ready" for label in labels):
@@ -489,7 +489,7 @@ class Assembly:
             for a in self.connections.account_labels(actor, section="pack")
             if a.active and a.marketplace in ("ozon", "yandex", "avito", "wildberries")
         }
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             _, rows = self.orders.packing_candidates(tx, account_id=account_id, account_ids=labels, limit=50)
             ids = [r.id for r in rows if r.account_id in labels]
             active = {
@@ -547,7 +547,7 @@ class Assembly:
 
     def command(self, actor, command_id):
         actor.require("pack")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             saved = tx.get(AssemblyCommand, (actor.id, command_id))
             if saved is None:
                 raise NotFound("Запрос ещё не завершён")
@@ -568,7 +568,7 @@ class Assembly:
             raise DomainError("Проверьте формат переданных данных") from None
         fingerprint = hmac.new(self.secret, encoded, hashlib.sha256).hexdigest()
         try:
-            with self.db.transaction() as tx:
+            with self.db.transaction(actor) as tx:
                 previous = tx.get(AssemblyCommand, (actor.id, command_id))
                 if previous:
                     if previous.fingerprint != fingerprint:
@@ -593,7 +593,7 @@ class Assembly:
             self._record_command_error(actor.id, command_id, action, payload, str(error))
             raise
         except IntegrityError:
-            with self.db.transaction() as tx:
+            with self.db.transaction(actor) as tx:
                 previous = tx.get(AssemblyCommand, (actor.id, command_id))
                 if previous and previous.fingerprint == fingerprint:
                     return self._reply(tx, actor, previous)
@@ -1482,7 +1482,7 @@ class Assembly:
 
     def heartbeat(self, actor, session_id, token):
         actor.require("pack")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             row, _, error = self._locked(tx, actor, session_id, token)
             if error:
                 return {**error, "session": self._view(tx, actor, row)}

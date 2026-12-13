@@ -11,13 +11,21 @@
     form.elements.active.disabled = !employee;
     form.elements.password.required = !employee;
     form.querySelectorAll('[name=sections]').forEach(input => { input.checked = (employee?.sections || ['pack','orders','returns']).includes(input.value); });
+    form.elements.all_accounts.checked = employee?.account_ids == null;
+    form.querySelectorAll('[name=account_ids]').forEach(input => { input.checked = employee?.account_ids?.includes(input.value) ?? false; });
     sectionsPolicy();dialog.showModal(); form.elements.login.focus();
   }
   function sectionsPolicy() {
     const owner = form.elements.role.value === 'owner';
-    form.querySelectorAll('[name=sections]').forEach(input => { input.disabled = owner; if (owner) input.checked = true; });
+    form.querySelectorAll('[name=sections]').forEach(input => { input.disabled = owner || input.hasAttribute('data-unavailable'); if (owner) input.checked = true; });
+    const all = form.elements.all_accounts;
+    all.disabled = owner;
+    if (owner) all.checked = true;
+    form.querySelector('[data-account-list]').hidden = all.checked;
+    form.querySelector('[data-account-notice]').hidden = all.checked;
     if (economicsEdit.checked) economicsView.checked = true;
   }
+  form.elements.all_accounts.addEventListener('change',sectionsPolicy);
   const economicsView = form.querySelector('[name=sections][value=economics]');
   const economicsEdit = form.querySelector('[name=sections][value=economics_edit]');
   economicsView.addEventListener('change', () => { if (!economicsView.checked) economicsEdit.checked = false; });
@@ -30,6 +38,7 @@
     event.preventDefault(); const button = form.querySelector('[type=submit]'); if (button.disabled) return;
     button.disabled = true; error.hidden = true;
     const payload = {login:form.elements.login.value,role:form.elements.role.value,sections:[...form.querySelectorAll('[name=sections]:checked')].map(input => input.value)};
+    payload.account_ids = form.elements.all_accounts.checked ? null : [...form.querySelectorAll('[name=account_ids]:checked')].map(input => input.value);
     if (selected) Object.assign(payload,{revision:selected.revision,active:form.elements.active.checked});
     if (form.elements.password.value) payload.password = form.elements.password.value;
     try {

@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -330,6 +331,10 @@ class SimulatedRunner(Runner):
         assert "--hard" not in args
         return super().git(*args, **kwargs)
 
+    def approved(self, commit):
+        if self.failure == "approval" or commit != self.remote_target:
+            raise UpdateError("Выпуск не утверждён")
+
     def prepare(self, target):
         self.prepared = True
         if self.failure == "prepare":
@@ -339,6 +344,8 @@ class SimulatedRunner(Runner):
         return candidate
 
     def cli(self, python, command, **kwargs):
+        if command == "backup" and self.failure == "backup":
+            raise UpdateError("Ошибка копии")
         if command == "update-preflight":
             return json.dumps({"active_assemblies": self.active, "schema": "0030_return_act_lines"})
         if command == "migrate" and self.failure == "migration":
@@ -521,9 +528,81 @@ def test_installer_has_fixed_non_root_units_and_preserves_environment():
     for name, content in rendered.items():
         if name.endswith(".service"):
             assert "User=ozon-v2" in content and "-I /usr/local/lib/ozon-pack-v2/launch.py" in content
+        if name.endswith("30-updates.conf"):
+            assert "User=ozon-v2-app" in content and "NoNewPrivileges=true" in content
+            assert "ReadWritePaths=/var/lib/ozon-pack-v2/update/requests" in content
+            assert "InaccessiblePaths=/var/lib/ozon-pack-v2/private /opt/ozon-pack-v2/.git" in content
         assert "/opt/ozon-pack/" not in content
     assert "PathChanged=" in rendered["/etc/systemd/system/ozon-pack-v2-update.path"]
     original = 'PACK_V2_SECRET_KEY="synthetic-secret"\nPACK_V2_UPDATES_ENABLED=false\n'
     updated = installer.environment(original)
     assert 'PACK_V2_SECRET_KEY="synthetic-secret"' in updated
     assert updated.count("PACK_V2_UPDATES_ENABLED=") == 1 and "PACK_V2_UPDATES_ENABLED=true" in updated
+
+
+def test_deny_unapproved_commit_before_any_build(history):
+    runner = queued(history, failure="approval")
+    runner.run("update")
+    repo, directory, old, _, git = history
+    assert not runner.prepared and not runner.services
+    assert protocol.read(directory)["status"] == "failed"
+    assert git("rev-parse", "HEAD") == old
+
+
+def test_failed_restore_aborts_before_switch(history):
+    repo, directory, old, commit, git = history
+    git("reset", "--keep", commit)
+    (repo / "v2/src/pack_v2/bootstrap/app.py").write_text('SCHEMA_REVISION = "0031_future_schema"\n')
+    git("commit", "-am", "future schema")
+    target = git("rev-parse", "HEAD")
+    git("reset", "--keep", old)
+    runner = queued((repo, directory, old, target, git), failure="backup")
+    runner.run("update")
+    state = protocol.read(directory)
+    assert state["status"] == "failed" and not state["maintenance"]
+    assert git("rev-parse", "HEAD") == old
+    assert (repo / "v2/.venv").is_dir() and not (repo / "v2/.venv").is_symlink()
+    assert runner.services[-1] == ("start", (WORKER,))
+
+
+def test_release_requires_independent_pin_or_trusted_ssh_signature(history, tmp_path, monkeypatch):
+    import shutil
+
+    from pack_v2.modules.system_update import runner as runner_module
+
+    repo, directory, old, target, git = history
+    instance = Runner(repo, directory)
+    trust = tmp_path / "trust"
+    trust.mkdir()
+    monkeypatch.setattr(runner_module, "TRUST", trust)
+    with pytest.raises(UpdateError):
+        instance.approved(old)
+    pin = trust / "approved-commit"
+    pin.write_text(target + "\n")
+    if os.getuid() != 0:
+        with pytest.raises(UpdateError):
+            instance.approved(target)
+    # Temporary trust files are owned by the test user. Keep all signature checks real.
+    monkeypatch.setattr(instance, "trusted_file", lambda path: path.stat())
+    instance.approved(target)
+    with pytest.raises(UpdateError):
+        instance.approved(old)
+    if not shutil.which("ssh-keygen"):
+        pytest.skip("SSH signing tools required")
+    key = tmp_path / "signer"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+    (trust / "allowed_signers").write_text("releases " + key.with_suffix(".pub").read_text())
+    with pytest.raises(UpdateError):
+        instance.approved(target)
+    git(
+        "-c",
+        "gpg.format=ssh",
+        "-c",
+        f"user.signingkey={key}",
+        "commit",
+        "-S",
+        "--allow-empty",
+        "-m",
+        "signed",
+    )
+    instance.approved(git("rev-parse", "HEAD"))

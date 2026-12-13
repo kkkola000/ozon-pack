@@ -21,6 +21,7 @@ from . import protocol
 
 WEB = "ozon-pack-v2-web.service"
 WORKER = "ozon-pack-v2-worker.service"
+TRUST = Path("/etc/ozon-pack-v2")
 
 
 class UpdateError(Exception):
@@ -28,10 +29,12 @@ class UpdateError(Exception):
 
 
 class Runner:
-    def __init__(self, repo, state_dir):
+    def __init__(self, repo, state_dir, *, releases=None):
         self.repo, self.directory = Path(repo), Path(state_dir)
         self.app = self.repo / "v2"
         self.state = {}
+        self.backup_id = None
+        self.releases = Path(releases) if releases else self.directory / "releases"
 
     def command(self, args, message, *, timeout=120, output=False):
         try:
@@ -119,22 +122,73 @@ class Runner:
         )
         return current, available
 
+    @staticmethod
+    def trusted_file(path):
+        for item in (path.parent, path):
+            metadata = item.lstat()
+            if item.is_symlink() or metadata.st_uid != 0 or metadata.st_mode & 0o022:
+                raise ValueError
+        if not path.is_file():
+            raise ValueError
+
+    def approved(self, commit):
+        if not re.fullmatch("[0-9a-f]{40}", commit):
+            raise UpdateError("Неверный SHA выпуска")
+        try:
+            signers = TRUST / "allowed_signers"
+            if signers.exists() or signers.is_symlink():
+                self.trusted_file(signers)
+                # Disallow falling back to the user's GPG keychain or an old SHA.
+                header = self.git("cat-file", "commit", commit).split("\n\n", 1)[0]
+                if "\ngpgsig -----BEGIN SSH SIGNATURE-----" not in header:
+                    raise ValueError
+                self.git(
+                    "-c",
+                    "gpg.format=ssh",
+                    "-c",
+                    "gpg.ssh.program=/usr/bin/ssh-keygen",
+                    "-c",
+                    f"gpg.ssh.allowedSignersFile={signers}",
+                    "verify-commit",
+                    commit,
+                    message="Не удалось подтвердить подпись доверенного издателя",
+                    output=False,
+                )
+                return
+            approval = TRUST / "approved-commit"
+            self.trusted_file(approval)
+            if approval.read_text().strip() != commit:
+                raise ValueError
+        except (OSError, ValueError) as exc:
+            raise UpdateError(
+                "Выпуск не утверждён. Проверьте подпись или разрешённый SHA в /etc/ozon-pack-v2"
+            ) from exc
+
     def cli(self, python, command, *, output=False):
         return self.command(
-            [str(python), "-m", "pack_v2", "--env-file", str(self.app / ".env.v2"), command],
+            [
+                str(python),
+                "-m",
+                "pack_v2",
+                "--env-file",
+                str(self.app / ".env.v2"),
+                command,
+                *(["--verified-copy", self.backup_id] if command == "migrate" and self.backup_id else []),
+            ],
             {
+                "backup": "Копия не прошла проверку восстановления и ключей. Миграция отменена",
                 "migrate": "Не удалось применить миграции v2",
                 "check": "Проверка базы v2 не пройдена",
                 "update-preflight": "Не удалось проверить активные сборки и схему базы",
             }[command],
-            timeout=300,
+            timeout=1300 if command == "backup" else 300,
             output=output,
         )
 
     def prepare(self, target):
         self.save("Устанавливаем новую версию и зависимости в отдельное окружение…", phase="preparing")
-        release = self.directory / "releases" / self.state["id"]
-        release.mkdir(mode=0o700)
+        release = self.releases / self.state["id"]
+        release.mkdir(mode=0o750)
         source, archive = release / "source", release / "source.tar"
         self.git("archive", "--format=tar", f"--output={archive}", target["commit"], "v2", output=False)
         with tarfile.open(archive) as contents:
@@ -172,6 +226,10 @@ class Runner:
                 "install",
                 "--disable-pip-version-check",
                 "--no-input",
+                "--require-hashes",
+                "--only-binary=:all:",
+                "-r",
+                str(source / "v2/requirements-build.lock"),
                 "-r",
                 str(source / "v2/requirements.lock"),
             ],
@@ -187,6 +245,7 @@ class Runner:
                 "--disable-pip-version-check",
                 "--no-input",
                 "--no-deps",
+                "--no-build-isolation",
                 str(source / "v2"),
             ],
             "Не удалось установить пакет новой панели",
@@ -253,6 +312,7 @@ class Runner:
         old = self.inspect(current)
         if target["commit"] != selected or (target["commit"] == current and not original_maintenance):
             raise UpdateError("Версия на GitHub изменилась. Проверьте обновления заново")
+        self.approved(selected)
         candidate = self.prepare(target)
         with ExitStack() as stack:
             self.save("Дожидаемся завершения текущих запросов и фоновых операций…", phase="draining")
@@ -271,12 +331,19 @@ class Runner:
             if preflight["active_assemblies"]:
                 raise UpdateError("Обнаружена активная сборка. Завершите или отмените её перед обновлением")
             self.clean()
+            self.approved(selected)
+            self.backup_id = None
             try:
                 self.save(
                     "Переключаем службы на подготовленную версию…", phase="switching", safe_to_resume=False
                 )
                 stopped = True
                 self.service("stop", WEB, WORKER)
+                if target["schema"] != preflight["schema"]:
+                    self.save(
+                        "Восстанавливаем копию в проверочную базу и сверяем данные и ключи…", phase="backup"
+                    )
+                    self.backup_id = self.cli(candidate / "bin/python", "backup", output=True)
                 self.git(
                     "merge",
                     "--ff-only",
@@ -357,7 +424,7 @@ class Runner:
         keep = {(self.app / ".venv").resolve()}
         if self.state.get("previous_venv"):
             keep.add(Path(self.state["previous_venv"]).resolve())
-        releases = self.directory / "releases"
+        releases = self.releases
         for release in releases.iterdir():
             try:
                 UUID(release.name)
@@ -429,7 +496,7 @@ def main(argv=None):
     repo, directory = Path(config["repo"]), Path(config["state_dir"])
     if not repo.is_absolute() or not directory.is_absolute() or repo.resolve() == Path("/opt/ozon-pack"):
         raise SystemExit("Separate v2 paths are required")
-    Runner(repo.resolve(), directory.resolve()).run(args.action)
+    Runner(repo.resolve(), directory.resolve(), releases=config["releases"]).run(args.action)
 
 
 if __name__ == "__main__":

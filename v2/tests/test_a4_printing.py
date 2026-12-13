@@ -132,8 +132,17 @@ def test_a4_profiles_are_single_and_reject_label_paper():
         with pytest.raises(DomainError):
             profiles.profile(kind, size="58x40")
     rows = profiles.default_profiles()
-    assert len(rows) == 7
-    assert len(profiles.validate([r for r in rows if r["kind"] not in profiles.A4_KINDS])) == 7
+    expected = {
+        "ozon:label",
+        "yandex:label",
+        "avito:label",
+        "wildberries:label",
+        "marking:duplicate",
+        *profiles.A4_KINDS,
+    }
+    assert len(rows) == len(expected) and {r["kind"] for r in rows} == expected
+    restored = profiles.validate([r for r in rows if r["kind"] not in profiles.A4_KINDS])
+    assert len(restored) == len(expected) and {r["kind"] for r in restored} == expected
     with pytest.raises(DomainError):
         profiles.validate(rows + [profiles.profile("pack:sheet", size="a4")])
 

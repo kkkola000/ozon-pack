@@ -391,6 +391,8 @@ class LegacyMigration:
         )
 
     def listing(self, actor, category="shipped_items", page=1):
+        if actor.account_ids is not None:
+            raise Forbidden("У записей старого архива нет проверенной привязки к кабинетам")
         actor.require("logs" if category == "events" else "stickers" if category == "stickers" else "reports")
         if (
             category
@@ -424,6 +426,8 @@ class LegacyMigration:
             return {"items": result, "more": len(rows) > 50, "page": page, "category": category}
 
     def file(self, actor, record_id):
+        if actor.account_ids is not None:
+            raise Forbidden("У записей старого архива нет проверенной привязки к кабинетам")
         actor.require("stickers")
         with self.db.transaction() as tx:
             row = tx.get(LegacyArchive, record_id)

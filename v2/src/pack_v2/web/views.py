@@ -2,7 +2,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import Request
 
-from pack_v2.modules.identity.public import ROLES, Authenticated
+from pack_v2.modules.identity.public import ROLES, SECTION_LABELS, Authenticated
 from pack_v2.shared.document_basis import document_basis
 
 NAV = (
@@ -93,17 +93,10 @@ def settings_page(
         selected=selected,
         error_period=error_period,
         staff=request.app.state.identity.list_users(saved.user) if selected == "staff" else [],
-        sections={
-            "pack": "Сборка",
-            "orders": "Заказы",
-            "returns": "Возвраты",
-            "products": "Товары",
-            "reports": "Отчёты",
-            "economics": "Просмотр экономики",
-            "economics_edit": "Редактирование экономики",
-            "logs": "Журнал",
-            "stickers": "Стикеры",
-        },
+        sections=SECTION_LABELS,
+        staff_accounts=request.app.state.connections.account_labels(saved.user)
+        if selected == "staff"
+        else [],
         title="Настройки",
         active_tab="settings",
         accounts=accounts,

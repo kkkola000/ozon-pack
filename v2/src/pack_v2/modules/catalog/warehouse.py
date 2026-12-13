@@ -48,7 +48,7 @@ class Warehouse:
             json.dumps([action, payload], default=str, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
         try:
-            with self.db.transaction() as tx:
+            with self.db.transaction(actor) as tx:
                 lock(tx)
                 Identity.require_manager(tx, actor)
                 previous = tx.get(CatalogCommand, command_id)
@@ -120,7 +120,7 @@ class Warehouse:
 
     def detail(self, actor, product_id):
         actor.require("products")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             lock(tx, shared=True)
             return queries.detail(tx, product_id)
 
@@ -128,7 +128,7 @@ class Warehouse:
         actor.require("products")
         if len(account_ids) > 100:
             raise DomainError("Проверьте фильтры каталога")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             lock(tx, shared=True)
             return queries.totals(tx, account_ids=account_ids)
 
@@ -143,7 +143,7 @@ class Warehouse:
             or link_state not in ("all", "linked", "unlinked")
         ):
             raise DomainError("Проверьте фильтры каталога")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             lock(tx, shared=True)
             return queries.listing(
                 tx,
@@ -157,7 +157,7 @@ class Warehouse:
 
     def offer(self, actor, offer_id):
         actor.require("products")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             lock(tx, shared=True)
             o = tx.get(Offer, offer_id)
             if not o:
@@ -169,7 +169,7 @@ class Warehouse:
         actor.require("products")
         if len(query) > 512 or len(account_ids) > 100 or not 1 <= page <= 10000:
             raise DomainError("Проверьте поиск карточек")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             lock(tx, shared=True)
             cond = queries.conditions(query.strip(), account_ids, "all")
             total = tx.scalar(select(func.count()).select_from(Offer).where(*cond))
@@ -204,7 +204,7 @@ class Warehouse:
             or len(account_ids) > 100
         ):
             raise DomainError("Проверьте фильтры сопоставления")
-        with self.db.transaction() as tx:
+        with self.db.transaction(actor) as tx:
             lock(tx, shared=True)
             if view == "linked":
                 # Same paginated grouped catalogue, restricted to linked warehouse rows.
