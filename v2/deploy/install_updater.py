@@ -20,7 +20,7 @@ RUNTIME = "ozon-v2-app"
 LIB = Path("/usr/local/lib/ozon-pack-v2")
 CONFIG = Path("/etc/ozon-pack-v2/update.json")
 USER = "ozon-v2"
-BRANCH = "refactor/modular-architecture"
+BRANCH = "main"
 REMOTE = "https://github.com/kkkola000/ozon-pack.git"
 
 

@@ -254,7 +254,7 @@ def test_preflight_after_fetch_stops_before_execution(tmp_path, case):
 def test_installation_creates_separate_web_and_worker_services(tmp_path):
     result, trace = run_installer(tmp_path)
     assert result.returncode == 0, result.stderr
-    assert "--branch refactor/modular-architecture" in trace
+    assert "--branch main" in trace
     assert "--require-hashes --only-binary=:all:" in trace and "--no-build-isolation" in trace
     assert "apt-get install -y --no-install-recommends python3 python3-venv" in trace
     assert "postgresql postgresql-client" in trace

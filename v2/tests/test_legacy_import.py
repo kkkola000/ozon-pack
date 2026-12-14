@@ -20,6 +20,7 @@ from pack_v2.modules.identity.models import User
 from pack_v2.modules.identity.public import Identity
 from pack_v2.modules.legacy_import.models import LegacyImport
 from pack_v2.modules.legacy_import.public import LegacyMigration, Source
+from pack_v2.modules.legacy_import.source import TABLES
 from pack_v2.modules.marking.models import MarkingAssignment, MarkingUnit
 from pack_v2.modules.marking.public import Marking
 from pack_v2.modules.orders.models import Shipment
@@ -31,6 +32,22 @@ from pack_v2.shared.errors import Conflict, DomainError
 
 CODE = "010950600013435221TESTSERIAL001\x1d91ABCD\x1d92abcdefghijklmnop"
 PASSWORD = "Legacy-password-123!"
+
+
+def test_legacy_schema_snapshot_matches_reader(tmp_path):
+    schema = Path(__file__).parents[1] / "docs/legacy-v1/schema-1.70.9.sql"
+    path = tmp_path / "empty-v1.sqlite"
+    conn = sqlite3.connect(path)
+    try:
+        conn.executescript(schema.read_text(encoding="utf-8"))
+        names = {row[0] for row in conn.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        names.discard("sqlite_sequence")
+        assert len(names) == 36
+        assert set(TABLES) <= names
+        assert all(conn.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone() == (0,) for name in names)
+    finally:
+        conn.close()
+    assert Source(path).data == {name: [] for name in TABLES}
 
 
 def old_hash(password=PASSWORD):

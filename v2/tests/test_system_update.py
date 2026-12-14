@@ -521,6 +521,7 @@ def test_installer_has_fixed_non_root_units_and_preserves_environment():
     spec = importlib.util.spec_from_file_location("updater_installer", path)
     installer = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(installer)
+    assert installer.BRANCH == protocol.BRANCH == "main"
     rendered = installer.files(installer.REPO, installer.STATE, installer.LIB, installer.CONFIG)
     sudoers = rendered["/etc/sudoers.d/ozon-pack-v2-updater"]
     assert "*" not in sudoers and "/bin/sh" not in sudoers and "git" not in sudoers

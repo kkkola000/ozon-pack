@@ -2,18 +2,18 @@ version: 2
 updates:
   - package-ecosystem: pip
     directory: /v2
-    target-branch: refactor/modular-architecture
+    target-branch: main
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
   - package-ecosystem: gradle
     directory: /mobile/android
-    target-branch: refactor/modular-architecture
+    target-branch: main
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
   - package-ecosystem: github-actions
     directory: /
-    target-branch: refactor/modular-architecture
+    target-branch: main
     schedule:
       interval: weekly

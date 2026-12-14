@@ -85,7 +85,7 @@ class Runner:
         if self.git("rev-parse", "--show-toplevel") != str(self.repo.resolve()):
             raise UpdateError("Указан неверный отдельный каталог v2")
         if self.git("branch", "--show-current") != protocol.BRANCH:
-            raise UpdateError("Переключите отдельную v2 на ветку refactor/modular-architecture")
+            raise UpdateError(f"Переключите отдельную v2 на ветку {protocol.BRANCH}")
         if self.git("status", "--porcelain", "--untracked-files=no"):
             raise UpdateError(
                 "В коде v2 есть локальные изменения. Обновление остановлено; изменения сохранены"

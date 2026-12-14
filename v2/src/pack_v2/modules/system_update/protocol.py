@@ -8,7 +8,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-BRANCH = "refactor/modular-architecture"
+BRANCH = "main"
 REMOTE = "https://github.com/kkkola000/ozon-pack.git"
 DEFAULT_STATE = Path("/var/lib/ozon-pack-v2/update/requests")
 BUSY = {"queued", "running"}

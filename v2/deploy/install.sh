@@ -5,7 +5,7 @@ umask 077
 v2_checkout=/opt/ozon-pack-v2
 v2_app=$v2_checkout/v2
 v2_user=ozon-v2
-v2_branch=refactor/modular-architecture
+v2_branch=main
 v2_units_dir=/etc/systemd/system
 v2_runtime_dir=/run/systemd/system
 v2_python=

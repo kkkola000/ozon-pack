@@ -2,7 +2,7 @@ name: Android warehouse
 
 on:
   push:
-    branches: [refactor/modular-architecture]
+    branches: [main]
     paths: ['mobile/android/**', '.github/workflows/android.yml']
   pull_request:
     paths: ['mobile/android/**', '.github/workflows/android.yml']
