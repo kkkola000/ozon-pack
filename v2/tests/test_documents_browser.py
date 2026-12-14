@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from conftest import login
+from conftest import capture_browser_print, login
 from instance_remote import GTD, mark
 from playwright.sync_api import expect, sync_playwright
 from test_assembly import call
@@ -108,6 +108,7 @@ def test_automatic_download_once_does_not_interrupt_chz_gtd_or_final_scan(
     labels, ready_pipeline, owner, db, browser_page, storage_disabled
 ):
     page = browser_page
+    capture_browser_print(page)
     if storage_disabled:
         page.add_init_script(
             "Storage.prototype.setItem = function() { throw new DOMException('Storage unavailable', 'QuotaExceededError'); };"

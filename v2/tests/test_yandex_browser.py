@@ -4,7 +4,7 @@ import shutil
 from uuid import UUID
 
 import pytest
-from conftest import login
+from conftest import capture_browser_print, login
 from playwright.sync_api import expect, sync_playwright
 from test_assembly import call
 from test_yandex_fulfillment import flow as flow
@@ -32,6 +32,7 @@ def browser_page(flow, client):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
         page = browser.new_page(viewport={"width": 1360, "height": 960})
+        capture_browser_print(page)
         page.on("pageerror", lambda error: errors.append(str(error)))
 
         def request(route):

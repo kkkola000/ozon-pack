@@ -74,6 +74,18 @@ def client(settings, db):
         yield client
 
 
+def capture_browser_print(page):
+    """Capture only the native print dialog. Headless Chrome can crash on iframe.print()."""
+    page.add_init_script("""
+        window.__printed = 0;
+        document.addEventListener("load", event => {
+            if (event.target.matches?.("iframe.printing-frame")) {
+                event.target.contentWindow.print = () => { window.__printed += 1; };
+            }
+        }, true);
+    """)
+
+
 def login(client, username="admin", password=PASSWORD, next_path="/"):
     response = client.get("/login")
     csrf = re.search(r'name="csrf" value="([^"]+)"', response.text).group(1)

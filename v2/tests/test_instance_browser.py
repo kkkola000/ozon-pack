@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from conftest import login
+from conftest import capture_browser_print, login
 from playwright.sync_api import expect, sync_playwright
 from test_assembly import call
 from test_documents import label_job
@@ -424,6 +424,7 @@ def test_omission_checkbox_and_final_label_scan_keep_working(ready_pipeline, lab
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
         page = browser.new_page(viewport={"width": 1360, "height": 960})
+        capture_browser_print(page)
         page.on("pageerror", lambda error: errors.append(str(error)))
 
         def request(route):

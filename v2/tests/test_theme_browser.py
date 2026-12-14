@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlparse
 from uuid import UUID
 
 import pytest
-from conftest import PASSWORD, login
+from conftest import PASSWORD, capture_browser_print, login
 from playwright.sync_api import expect, sync_playwright
 from test_documents import labels as labels  # noqa: F401
 from test_instance_data import pipeline as pipeline  # noqa: F401
@@ -358,6 +358,7 @@ def test_assembly_and_marking_dialogs_keep_portrait_photos_and_aligned_actions(
     theme_page, ready_pipeline, owner, db, width
 ):
     page = theme_page
+    capture_browser_print(page)
     view = saved_mark(ready_pipeline, owner, db)
     page.set_viewport_size({"width": width, "height": 1000 if width > 700 else 844})
     page.goto("http://testserver/pack")

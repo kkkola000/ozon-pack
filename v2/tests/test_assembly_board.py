@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
-from conftest import PASSWORD, login
+from conftest import PASSWORD, capture_browser_print, login
 from sqlalchemy import select
 from test_assembly import assembly as assembly
 from test_assembly import call, complete, opened
@@ -404,13 +404,12 @@ def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client)
         expect(page.locator("#assembly-home-code")).to_be_focused()
         expect(page.locator("[data-assembled-count]")).to_have_text("0")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        page.add_init_script("""document.addEventListener('load', event => {
-            if(event.target.matches?.('iframe.printing-frame')) event.target.contentWindow.print = () => { window.__printed = (window.__printed || 0) + 1; };
-        }, true);""")
+        capture_browser_print(page)
         page.goto("http://testserver/pack/orders-sheet")
         expect(page.locator("[data-a4-status]")).to_be_hidden()
         page.get_by_role("button", name="Печать", exact=True).click()
         expect(page.locator("[data-a4-status]")).to_contain_text("Открыто окно печати", timeout=15000)
+        assert page.evaluate("window.__printed") == 1
         expect(page.locator("tbody tr")).to_have_count(2)
         page.pdf(path="/tmp/ozon-pack-v2-assembly-orders-a4.pdf", prefer_css_page_size=True)
         assert not errors
