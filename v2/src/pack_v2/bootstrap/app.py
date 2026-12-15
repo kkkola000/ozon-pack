@@ -260,6 +260,18 @@ def create_app(
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
+        if settings.environment == "production":
+            # The updater probes the loopback listener, without the public TLS proxy.
+            loopback = request.headers.get("host", "").partition(":")[0].lower() in {"127.0.0.1", "localhost"}
+            probe = (
+                loopback
+                and request.client is not None
+                and request.client.host == "127.0.0.1"
+                and request.method == "GET"
+                and request.scope["path"] in {"/healthz", "/readyz"}
+            )
+            if not probe and (request.scope["scheme"] != "https" or loopback):
+                return JSONResponse({"detail": "Используйте публичный HTTPS-адрес панели"}, status_code=403)
         try:
             response = await call_next(request)
         except Exception as error:

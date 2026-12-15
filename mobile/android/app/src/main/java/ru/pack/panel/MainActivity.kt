@@ -638,7 +638,10 @@ class MainActivity : ComponentActivity() {
         val saved = vault.get("login-preferences") ?: vault.get("auth")
         body.addView(text("Вход в панель", 24f, true))
         val address =
-            field("Адрес панели: https://… или http://IP:8001", saved?.text("server") ?: "")
+            field(
+                "Адрес панели https://…",
+                saved?.text("server")?.takeIf { it.startsWith("https://", ignoreCase = true) } ?: "",
+            )
         val login = field("Логин", saved?.text("login", saved.obj("user").text("login")) ?: "")
         val password = field("Пароль", password = true)
         body.addView(address)

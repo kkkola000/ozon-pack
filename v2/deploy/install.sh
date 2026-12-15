@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Native v2 installation and IP access configuration. Contains no server credentials.
+# Native v2 installation and automatic HTTPS configuration. Contains no server credentials.
 set -euo pipefail
 umask 077
 v2_checkout=/opt/ozon-pack-v2
@@ -12,6 +12,10 @@ v2_python=
 v2_db_port=
 v2_pg_version=
 v2_public_ip=
+v2_domain=
+v2_host=
+v2_endpoint=()
+v2_web_args='--host 127.0.0.1 --port 8001 --proxy-headers --forwarded-allow-ips 127.0.0.1'
 v2_commit=
 v2_access_helper=
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -73,21 +77,37 @@ v2_check_port() {
 }
 
 v2_access_address() {
-    local v2_arguments=()
-    if [[ -z $v2_access_helper ]]; then
-        v2_access_helper="$v2_app/deploy/public_access.py"
-        [[ -f $v2_access_helper ]] || fail 'Не найден проверенный модуль настройки доступа.'
+    [[ -f $v2_access_helper ]] || fail 'Не найден модуль настройки HTTPS из проверенного выпуска.'
+    if [[ -n $v2_domain ]]; then
+        v2_host=$("$v2_python" -I "$v2_access_helper" --domain "$v2_domain")
+        v2_endpoint=(--domain "$v2_host")
+    else
+        local args=()
+        if [[ -n $v2_public_ip ]]; then args=(--ip "$v2_public_ip"); fi
+        v2_host=$("$v2_python" -I "$v2_access_helper" "${args[@]}")
+        v2_endpoint=(--ip "$v2_host")
     fi
-    if [[ -n $v2_public_ip ]]; then v2_arguments+=(--ip "$v2_public_ip"); fi
-    v2_public_ip=$("$v2_python" -I "$v2_access_helper" "${v2_arguments[@]}")
-    [[ -n $v2_public_ip ]] || fail 'Не удалось определить IPv4 сервера.'
+    [[ -n $v2_host ]] || fail 'Не удалось определить публичный адрес.'
+}
+
+v2_enable_https() {
+    v2_open_firewall
+    printf 'Получаем сертификат Let’s Encrypt для %s…\n' "$v2_host"
+    "$v2_python" -I "$v2_access_helper" "${v2_endpoint[@]}" --setup-https || \
+        fail 'HTTPS не настроен. Проверьте домен или публичный IP и входящие порты 80 и 443.'
 }
 
 v2_open_firewall() {
     local v2_firewall
     if command -v ufw >/dev/null; then
         v2_firewall=$(LC_ALL=C ufw status) || fail 'Не удалось проверить UFW.'
-        if [[ $v2_firewall == *'Status: active'* ]]; then ufw allow 8001/tcp; fi
+        if [[ $v2_firewall == *'Status: active'* ]]; then
+            ufw allow 80/tcp
+            ufw allow 443/tcp
+            if grep -Eq '^8001/tcp[[:space:]]+ALLOW([[:space:]]+IN)?[[:space:]]+Anywhere([[:space:]]|$)' <<< "$v2_firewall"; then
+                ufw --force delete allow 8001/tcp
+            fi
+        fi
     fi
 }
 
@@ -95,7 +115,7 @@ v2_check_web() {
     local v2_startup_errors
     printf '%s\n' 'Ожидаем запуск панели...'
     v2_startup_errors=$(mktemp)
-    if curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 --retry-max-time 45 \
+    if curl --noproxy '*' --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 --retry-max-time 45 \
         http://127.0.0.1:8001/readyz 2>"$v2_startup_errors"; then
         rm -f -- "$v2_startup_errors"
     else
@@ -103,7 +123,8 @@ v2_check_web() {
         rm -f -- "$v2_startup_errors"
         fail 'Панель не запустилась. Проверьте: sudo journalctl -u ozon-pack-v2-web -n 80 --no-pager'
     fi
-    curl --fail --silent --show-error --output /dev/null --header "Host: $v2_public_ip:8001" http://127.0.0.1:8001/login
+    curl --noproxy '*' --fail --silent --show-error --output /dev/null \
+        --connect-to "$v2_host:443:127.0.0.1:443" "https://$v2_host/login"
     printf '\n'
 }
 
@@ -112,22 +133,31 @@ v2_configure_access() {
     v2_require_clean_environment
     [[ -f $v2_app/.env.v2 && -x $v2_app/.venv/bin/python ]] || fail 'Установленная v2 не найдена.'
     [[ -f $v2_units_dir/ozon-pack-v2-web.service ]] || fail 'Служба v2 не найдена.'
-    v2_python="$v2_app/.venv/bin/python"
+    if [[ -z $v2_access_helper ]]; then
+        v2_access_helper="$(dirname -- "${BASH_SOURCE[0]}")/public_access.py"
+    fi
+    v2_find_python
     v2_access_address
-    "$v2_python" -I "$v2_access_helper" --env-file "$v2_app/.env.v2" --ip "$v2_public_ip" >/dev/null
+    if ! command -v nginx >/dev/null; then
+        apt-get update -qq
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nginx
+    fi
     mkdir -p "$v2_units_dir/ozon-pack-v2-web.service.d"
     cat > "$v2_units_dir/ozon-pack-v2-web.service.d/20-public-access.conf" <<UNIT
 [Service]
 ExecStart=
-ExecStart=$v2_app/.venv/bin/uvicorn pack_v2.bootstrap.app:create_app --factory --env-file $v2_app/.env.v2 --host 0.0.0.0 --port 8001
+ExecStart=$v2_app/.venv/bin/uvicorn pack_v2.bootstrap.app:create_app --factory --env-file $v2_app/.env.v2 $v2_web_args
 UNIT
     chmod 644 "$v2_units_dir/ozon-pack-v2-web.service.d/20-public-access.conf"
-    v2_open_firewall
+    # Stop serving the old HTTP listener even if validation of the certificate fails.
     systemctl daemon-reload
+    systemctl stop ozon-pack-v2-web.service
+    v2_enable_https
+    "$v2_python" -I "$v2_access_helper" --env-file "$v2_app/.env.v2" "${v2_endpoint[@]}" >/dev/null
     systemctl restart ozon-pack-v2-web.service
     v2_check_web
     systemctl is-active --quiet ozon-pack-v2-web.service
-    printf '\nПанель доступна: http://%s:8001\n' "$v2_public_ip"
+    printf '\nПанель доступна: https://%s\n' "$v2_host"
 }
 
 v2_psql() {
@@ -167,20 +197,27 @@ v2_install() {
     printf '%s\n' 'Установка отдельной v2. Каталог старой панели /opt/ozon-pack не используется.'
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        python3 python3-venv git openssh-client curl ca-certificates iproute2 postgresql postgresql-client util-linux sudo
+        python3 python3-venv git openssh-client curl ca-certificates iproute2 postgresql postgresql-client util-linux sudo nginx
     v2_find_python
     v2_check_port
     v2_database_preflight
-    git clone --single-branch --branch "$v2_branch" https://github.com/kkkola000/ozon-pack.git "$v2_checkout"
-    [[ $(git -C "$v2_checkout" rev-parse HEAD) == "$v2_commit" ]] || fail 'Полученный выпуск не совпал с утверждённым SHA. Код не запускался.'
+    # A rejected ACME challenge must leave the clean install retryable.
+    v2_stage=$(mktemp -d "${v2_checkout}.setup.XXXXXXXX")
+    trap 'rm -rf -- "$v2_stage"' EXIT
+    git clone --single-branch --branch "$v2_branch" https://github.com/kkkola000/ozon-pack.git "$v2_stage/repo"
+    [[ $(git -C "$v2_stage/repo" rev-parse HEAD) == "$v2_commit" ]] || fail 'Полученный выпуск не совпал с утверждённым SHA. Код не запускался.'
+    if [[ -z $v2_access_helper ]]; then v2_access_helper="$v2_stage/repo/v2/deploy/public_access.py"; fi
     v2_access_address
+    v2_enable_https
+    mv -T "$v2_stage/repo" "$v2_checkout"
+    if [[ $v2_access_helper == "$v2_stage/"* ]]; then v2_access_helper="$v2_app/deploy/public_access.py"; fi
     cd "$v2_app"
     "$v2_python" -m venv .venv
     .venv/bin/python -m pip install --require-hashes --only-binary=:all: -r requirements-build.lock -r requirements.lock
     .venv/bin/python -m pip install --no-build-isolation --no-deps .
     .venv/bin/python -m pip check
     .venv/bin/python -m pack_v2 generate-env --native-postgres --database-port "$v2_db_port"
-    .venv/bin/python -I "$v2_access_helper" --env-file .env.v2 --ip "$v2_public_ip" >/dev/null
+    .venv/bin/python -I "$v2_access_helper" --env-file .env.v2 "${v2_endpoint[@]}" >/dev/null
     .venv/bin/python "$v2_app/deploy/native_database.py" --env-file .env.v2 | v2_psql
     .venv/bin/python -m pack_v2 --env-file .env.v2 migrate
     .venv/bin/python -m pack_v2 --env-file .env.v2 check
@@ -193,7 +230,7 @@ v2_install() {
     chmod 600 .env.v2
     for v2_part in web worker; do
         if [[ $v2_part == web ]]; then
-            v2_exec="$v2_app/.venv/bin/uvicorn pack_v2.bootstrap.app:create_app --factory --env-file $v2_app/.env.v2 --host 0.0.0.0 --port 8001"
+            v2_exec="$v2_app/.venv/bin/uvicorn pack_v2.bootstrap.app:create_app --factory --env-file $v2_app/.env.v2 $v2_web_args"
         else
             v2_exec="$v2_app/.venv/bin/python -m pack_v2 --env-file $v2_app/.env.v2 worker"
         fi
@@ -225,13 +262,12 @@ UNIT
     "$v2_python" -I "$v2_app/deploy/provision_access.py"
     "$v2_python" -I "$v2_app/deploy/provision_access.py" --activate
     v2_install_updater
-    v2_open_firewall
     systemctl daemon-reload
     systemctl enable --now postgresql.service ozon-pack-v2-web.service ozon-pack-v2-worker.service
     v2_check_web
     systemctl is-active --quiet ozon-pack-v2-web.service
     systemctl is-active --quiet ozon-pack-v2-worker.service
-    printf '\nv2 установлена. Логин: admin. Панель доступна: http://%s:8001\n' "$v2_public_ip"
+    printf '\nv2 установлена. Логин: admin. Панель доступна: https://%s\n' "$v2_host"
 
 }
 
@@ -241,10 +277,15 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
         case "$1" in
             --commit) (( $# >= 2 )) || fail 'После --commit нужен SHA.'; v2_commit=$2; shift 2 ;;
             --configure-access) v2_configure_only=1; shift ;;
-            --public-ip) (( $# >= 2 )) || fail 'После --public-ip нужен адрес'; v2_public_ip=$2; shift 2 ;;
+            --domain) [[ -n ${2:-} ]] || fail 'После --domain нужен домен'; v2_domain=$2; shift 2 ;;
+            --public-ip) [[ -n ${2:-} ]] || fail 'После --public-ip нужен адрес'; v2_public_ip=$2; shift 2 ;;
             *) fail "Неизвестный параметр: $1" ;;
         esac
     done
+    [[ -z $v2_domain || -z $v2_public_ip ]] || fail 'Выберите только один из параметров --domain и --public-ip.'
+    if [[ -z $v2_domain && -z $v2_public_ip && -t 0 ]]; then
+        read -r -p 'Домен панели без https:// (Enter для автоматического выбора публичного IPv4): ' v2_domain
+    fi
     if (( v2_configure_only )); then
         v2_configure_access
     else

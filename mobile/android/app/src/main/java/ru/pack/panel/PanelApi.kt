@@ -1,9 +1,9 @@
 package ru.pack.panel
 
 import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 
 class ApiFailure(val status: Int, val body: JSONObject) :
@@ -14,22 +14,27 @@ class PanelApi(base: String, var token: String = "", var csrf: String = "") {
 
     companion object {
         fun normalize(value: String): String {
-            val uri = URI(value.trim().trimEnd('/'))
+            val hint = "Укажите HTTPS-адрес панели, например https://panel.example.ru или https://IP"
+            val uri = try {
+                URI(value.trim())
+            } catch (_: java.net.URISyntaxException) {
+                throw IllegalArgumentException(hint)
+            }
             require(
-                uri.scheme in listOf("https", "http") &&
+                uri.scheme.equals("https", ignoreCase = true) &&
                     !uri.host.isNullOrBlank() &&
                     uri.rawUserInfo == null &&
                     uri.rawQuery == null &&
                     uri.rawFragment == null &&
-                    (uri.path.isNullOrEmpty() || uri.path == "/")
-            ) {
-                "Укажите адрес панели целиком, например https://panel.example.ru или http://IP:8001"
-            }
-            return uri.toString().trimEnd('/')
+                    (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") &&
+                    (uri.port == -1 || uri.port in 1..65535) &&
+                    !uri.rawAuthority.endsWith(':')
+            ) { hint }
+            return "https://${uri.rawAuthority}"
         }
     }
 
-    private fun connection(path: String, method: String): HttpURLConnection {
+    private fun connection(path: String, method: String): HttpsURLConnection {
         require(
             path.startsWith('/') &&
                 !path.startsWith("//") &&
@@ -37,7 +42,7 @@ class PanelApi(base: String, var token: String = "", var csrf: String = "") {
                 !path.contains('\n')
         )
         val url = URL(base + path)
-        return (url.openConnection() as HttpURLConnection).apply {
+        return (url.openConnection() as HttpsURLConnection).apply {
             requestMethod = method
             connectTimeout = 10000
             readTimeout = 25000
@@ -58,7 +63,7 @@ class PanelApi(base: String, var token: String = "", var csrf: String = "") {
             if (body != null) {
                 val bytes = body.toString().toByteArray(Charsets.UTF_8)
                 c.doOutput = true
-                // Streaming disables HttpURLConnection's implicit POST replay after an EOF.
+                // Streaming disables HttpsURLConnection's implicit POST replay after an EOF.
                 c.setFixedLengthStreamingMode(bytes.size)
                 c.outputStream.use { it.write(bytes) }
             }

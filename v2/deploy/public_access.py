@@ -1,6 +1,7 @@
-"""Discover an IPv4 address and add it to local host validation without replacing secrets."""
+"""Provision the single public HTTPS endpoint for a native Pack installation."""
 
 import argparse
+import hashlib
 import ipaddress
 import json
 import os
@@ -17,9 +18,25 @@ def validate_ip(value: str) -> str:
     if not isinstance(value, str):
         raise ValueError("Нужен IPv4 сервера")
     address = ipaddress.IPv4Address(value.strip())
-    if address.is_unspecified or address.is_multicast or address.is_loopback or address.is_reserved:
+    if not address.is_global or address.is_multicast or address.is_reserved or address.is_loopback:
         raise ValueError("Нужен IPv4 сервера")
     return str(address)
+
+
+def validate_domain(value: str) -> str:
+    try:
+        host = value.strip().removesuffix(".").encode("idna").decode("ascii").lower()
+    except UnicodeError as error:
+        raise ValueError("Некорректное имя домена") from error
+    labels = host.split(".")
+    if (
+        len(host) > 253
+        or len(labels) < 2
+        or labels[-1].isdigit()
+        or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+    ):
+        raise ValueError("Укажите домен без протокола, порта и пути")
+    return host
 
 
 def discover_ip() -> str:
@@ -44,48 +61,34 @@ def discover_ip() -> str:
                 if not isinstance(entry, dict) or entry.get("family") != "inet":
                     continue
                 try:
-                    candidate = validate_ip(entry["local"])
+                    return validate_ip(entry["local"])
                 except (ValueError, KeyError, TypeError):
                     continue
-                if ipaddress.IPv4Address(candidate).is_global:
-                    return candidate
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         pass
     try:
         with urlopen("https://api.ipify.org", timeout=5) as response:
-            candidate = validate_ip(response.read(128).decode("ascii"))
-        if ipaddress.IPv4Address(candidate).is_global:
-            return candidate
+            return validate_ip(response.read(128).decode("ascii"))
     except (OSError, URLError, ValueError, UnicodeError):
         pass
     raise ValueError("Не удалось определить внешний IPv4. Укажите --public-ip АДРЕС")
 
 
 def configure(path: Path, address: str) -> None:
-    # Imported only when configuring an installed app; discovery needs just system Python.
-    from pack_v2.infrastructure.config import load_settings
-
-    address = validate_ip(address)
+    address = validate_ip(address) if re.fullmatch(r"[0-9.]+", address) else validate_domain(address)
     if path.is_symlink():
         raise ValueError("Конфигурация не должна быть символической ссылкой")
     original = path.stat()
-    settings = load_settings(path)
-    hosts = list(dict.fromkeys([*settings.allowed_hosts, "localhost", "127.0.0.1", address]))
-    replacement = "PACK_V2_ALLOWED_HOSTS=" + json.dumps(hosts, ensure_ascii=True) + "\n"
+    # Replace, never append to the old public host list. Loopback is for updater probes only.
+    values = {
+        "PACK_V2_ALLOWED_HOSTS": json.dumps([address, "127.0.0.1"]),
+        "PACK_V2_ENVIRONMENT": "production",
+        "PACK_V2_SECURE_COOKIES": "true",
+    }
     lines = path.read_text().splitlines(keepends=True)
-    found = False
-    updated = []
-    for line in lines:
-        if re.match(r"^\s*(?:export\s+)?PACK_V2_ALLOWED_HOSTS\s*=", line):
-            updated.append(replacement)
-            found = True
-        else:
-            updated.append(line)
-    if not found:
-        if updated and not updated[-1].endswith("\n"):
-            updated[-1] += "\n"
-        updated.append(replacement)
-    contents = "".join(updated)
+    assignment = re.compile(r"^\s*(?:export\s+)?([A-Z0-9_]+)\s*=")
+    kept = [line for line in lines if not ((m := assignment.match(line)) and m[1] in values)]
+    contents = "".join(kept).rstrip("\n") + "\n" + "".join(f"{k}={v}\n" for k, v in values.items())
     if contents == "".join(lines):
         return
     temporary = None
@@ -103,22 +106,239 @@ def configure(path: Path, address: str) -> None:
             temporary.unlink(missing_ok=True)
 
 
+CERTBOT = Path("/opt/ozon-pack-v2-certbot/bin/certbot")
+CERTS = Path("/etc/letsencrypt/ozon-pack-v2")
+WEBROOT = Path("/var/lib/ozon-pack-v2-acme-webroot")
+NGINX = Path("/etc/nginx/conf.d")
+UNITS = Path("/etc/systemd/system")
+TIMER = "ozon-pack-v2-certificate"
+MARKER = "# Managed by Pack v2\n"
+
+
+def lineage(host: str) -> str:
+    # Each endpoint keeps its own renewal parameters, including the IP certificate profile.
+    return "pack-" + hashlib.sha256(host.encode("ascii")).hexdigest()[:24]
+
+
+def challenge_site(host: str) -> str:
+    return (
+        MARKER
+        + f"""server {{
+    listen 80;
+    listen [::]:80;
+    server_name {host};
+    location ^~ /.well-known/acme-challenge/ {{
+        root {WEBROOT};
+        default_type text/plain;
+        try_files $uri =404;
+    }}
+    location / {{
+        if ($request_method !~ ^(GET|HEAD)$) {{ return 403; }}
+        return 308 https://{host}$request_uri;
+    }}
+}}
+"""
+    )
+
+
+def secure_site(host: str, *, is_ip: bool) -> str:
+    cert = CERTS / "live" / lineage(host)
+    name = host.replace(".", "[.]")
+    # Browsers normally omit SNI for an IP literal. With a domain, require valid SNI AND Host.
+    default = " default_server" if is_ip else ""
+    reject_other = (
+        ""
+        if is_ip
+        else """server {
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_reject_handshake on;
+    return 421;
+}
+"""
+    )
+    sni = f"^({name})?$" if is_ip else f"^{name}$"
+    return (
+        MARKER
+        + reject_other
+        + f"""server {{
+    listen 443 ssl{default};
+    listen [::]:443 ssl{default};
+    server_name {host};
+    ssl_certificate {cert}/fullchain.pem;
+    ssl_certificate_key {cert}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    if ($ssl_server_name !~* "{sni}") {{ return 421; }}
+    if ($http_host !~* "^{name}(:443)?$") {{ return 421; }}
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    client_max_body_size 32m;
+    location / {{
+        proxy_pass http://127.0.0.1:8001;
+        proxy_http_version 1.1;
+        proxy_set_header Host {host};
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host {host};
+        proxy_set_header Forwarded "";
+        proxy_read_timeout 180s;
+    }}
+}}
+"""
+    )
+
+
+def certbot_args(host: str) -> list[str]:
+    return [
+        "--non-interactive",
+        "--cert-name",
+        lineage(host),
+        "--config-dir",
+        str(CERTS),
+        "--work-dir",
+        "/var/lib/ozon-pack-v2-acme",
+        "--logs-dir",
+        "/var/log/ozon-pack-v2-acme",
+    ]
+
+
+def renewal_service(host: str) -> str:
+    args = " ".join(certbot_args(host))
+    return (
+        MARKER
+        + f"""[Unit]
+Description=Renew Pack HTTPS certificate
+Wants=network-online.target
+After=network-online.target nginx.service
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart={CERTBOT} renew {args} --no-random-sleep-on-renew --deploy-hook "/usr/bin/systemctl reload nginx.service"
+"""
+    )
+
+
+RENEWAL_TIMER = (
+    MARKER
+    + """[Unit]
+Description=Check Pack HTTPS certificate every six hours
+
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:00:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+"""
+)
+
+
+def write_managed(path: Path, content: str) -> None:
+    if path.is_symlink() or (path.exists() and not path.read_text().startswith(MARKER)):
+        raise ValueError(f"Существующий файл {path} не принадлежит установщику панели")
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
+        temp = Path(output.name)
+        output.write(content)
+    try:
+        temp.chmod(0o644)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def run(*args: str) -> None:
+    subprocess.run(args, check=True, stdin=subprocess.DEVNULL)
+
+
+def reload_nginx() -> None:
+    run("nginx", "-t")
+    run("systemctl", "reload", "nginx.service")
+
+
+def setup_https(host: str, *, is_ip: bool) -> None:
+    # Use the OS Python and an isolated root-owned Certbot, independent of panel updates.
+    run(sys.executable, "-m", "venv", str(CERTBOT.parent.parent))
+    lock = Path(__file__).resolve().parents[1] / "requirements-certbot.lock"
+    run(
+        str(CERTBOT.with_name("python")),
+        "-m",
+        "pip",
+        "install",
+        "--require-hashes",
+        "--only-binary=:all:",
+        "-r",
+        str(lock),
+    )
+    WEBROOT.mkdir(parents=True, exist_ok=True)
+    WEBROOT.chmod(0o755)
+    challenge = NGINX / "ozon-pack-v2-acme.conf"
+    secure = NGINX / "ozon-pack-v2-https.conf"
+    service, timer = UNITS / f"{TIMER}.service", UNITS / f"{TIMER}.timer"
+    saved = {}
+    for path in (challenge, secure, service, timer):
+        if path.is_symlink() or (path.exists() and not path.read_text().startswith(MARKER)):
+            raise ValueError(f"Существующий файл {path} не принадлежит установщику панели")
+        saved[path] = path.read_text() if path.exists() else None
+    try:
+        write_managed(challenge, challenge_site(host))
+        run("nginx", "-t")
+        run("systemctl", "enable", "--now", "nginx.service")
+        run("systemctl", "reload", "nginx.service")
+        target = ["--preferred-profile", "shortlived", "--ip-address", host] if is_ip else ["-d", host]
+        run(
+            str(CERTBOT),
+            "certonly",
+            *certbot_args(host),
+            "--webroot",
+            "-w",
+            str(WEBROOT),
+            "--agree-tos",
+            "--register-unsafely-without-email",
+            "--keep-until-expiring",
+            *target,
+        )
+        write_managed(secure, secure_site(host, is_ip=is_ip))
+        reload_nginx()
+        write_managed(service, renewal_service(host))
+        write_managed(timer, RENEWAL_TIMER)
+        run("systemctl", "daemon-reload")
+        run("systemctl", "enable", "--now", f"{TIMER}.timer")
+        run("systemctl", "is-active", "--quiet", f"{TIMER}.timer")
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        for path, original in saved.items():
+            if original is None:
+                path.unlink(missing_ok=True)
+            else:
+                write_managed(path, original)
+        run("systemctl", "daemon-reload")
+        reload_nginx()
+        raise
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Доступ к v2 по IP сервера")
-    parser.add_argument("--ip", help="IPv4 сервера; без параметра определяется автоматически")
-    parser.add_argument("--env-file", type=Path, help="Добавить адрес в существующую конфигурацию")
+    parser = argparse.ArgumentParser(description="Настройка HTTPS для Pack")
+    address = parser.add_mutually_exclusive_group()
+    address.add_argument("--ip")
+    address.add_argument("--domain")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--env-file", type=Path)
+    action.add_argument("--setup-https", action="store_true")
     args = parser.parse_args()
     try:
-        address = validate_ip(args.ip) if args.ip else discover_ip()
-        if args.env_file:
-            configure(args.env_file, address)
-    except (OSError, ValueError):
-        print(
-            "Не удалось настроить доступ по IPv4. Проверьте конфигурацию или укажите --public-ip.",
-            file=sys.stderr,
-        )
+        if args.domain is not None:
+            host = validate_domain(args.domain)
+        else:
+            host = validate_ip(args.ip) if args.ip is not None else discover_ip()
+        if args.setup_https:
+            setup_https(host, is_ip=args.domain is None)
+        elif args.env_file:
+            configure(args.env_file, host)
+        print(host)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"Ошибка настройки HTTPS. {error}", file=sys.stderr)
         return 2
-    print(address)
     return 0
 
 

@@ -109,7 +109,12 @@ class WarehouseController(
             try {
                 api =
                     PanelApi(saved.text("server"), saved.text("session_token"), saved.text("csrf"))
-            } catch (_: Exception) {}
+            } catch (_: IllegalArgumentException) {
+                // A legacy HTTP token must never be replayed or moved to another origin.
+                vault.put("auth", null)
+                message = "Для подключения введите HTTPS-адрес панели и войдите заново"
+                error = true
+            }
         }
     }
 
@@ -155,7 +160,13 @@ class WarehouseController(
                         initialized = false
                         api = null
                     }
-                    display(e.message ?: "Нет связи с панелью", true)
+                    val reason = when (e) {
+                        is javax.net.ssl.SSLHandshakeException,
+                        is javax.net.ssl.SSLPeerUnverifiedException ->
+                            "Не удалось проверить HTTPS-соединение. Проверьте адрес и сертификат панели."
+                        else -> e.message ?: "Нет связи с панелью"
+                    }
+                    display(reason, true)
                     pollLater(3000)
                 }
             }

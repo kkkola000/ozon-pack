@@ -12,6 +12,8 @@ BOOTSTRAP = r"""
 source "$1"
 v2_commit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 v2_access_helper="$TEST_ROOT/ozon-pack-v2-access.mock.py"
+touch "$v2_access_helper"
+if [[ $CASE == domain ]]; then v2_domain=panel.example.org; fi
 v2_checkout="$TEST_ROOT/checkout"
 v2_app="$v2_checkout/v2"
 v2_units_dir="$TEST_ROOT/units"
@@ -19,9 +21,14 @@ v2_runtime_dir="$TEST_ROOT/runtime"
 record() { printf '%s\n' "$*" >> "$TEST_ROOT/trace"; }
 v2_install_updater() { record setup-updater; }
 v2_require_root() { :; }
-git() { record git "$@"; mkdir -p "$v2_app"; if [[ $* == *rev-parse* && $CASE != bad_sha ]]; then echo "$v2_commit"; fi; }
+git() {
+    record git "$@"
+    if [[ $1 == clone ]]; then mkdir -p "${@: -1}/v2"; fi
+    if [[ $* == *rev-parse* && $CASE != bad_sha ]]; then echo "$v2_commit"; fi
+}
 command() {
     if [[ $CASE == missing_python && $1 == -v && $2 == python3* ]]; then return 1; fi
+    if [[ $1 == -v && $2 == nginx ]]; then return 0; fi
     builtin command "$@"
 }
 v2_fake_python() {
@@ -40,6 +47,8 @@ v2_fake_python() {
         cp -p "$TEST_ROOT/python-stub" .venv/bin/python
     fi
     if [[ $1 == *ozon-pack-v2-access.*.py ]]; then
+        if [[ $CASE == cert_error && $* == *--setup-https* ]]; then return 1; fi
+        if [[ $* == *--domain* ]]; then echo panel.example.org; return; fi
         if [[ $CASE == ip_error ]]; then echo 'synthetic address error' >&2; return 1; fi
         printf '%s\n' 203.0.113.10
     fi
@@ -116,7 +125,12 @@ chmod() { record chmod "$@"; }
 ufw() {
     record ufw "$@"
     if [[ $1 == status ]]; then
-        if [[ $CASE == firewall_active ]]; then echo 'Status: active'; else echo 'Status: inactive'; fi
+        case "$CASE" in
+            firewall_active) echo 'Status: active' ;;
+            firewall_old) printf '%s\n' 'Status: active' '8001/tcp    ALLOW IN    Anywhere' ;;
+            firewall_restricted) printf '%s\n' 'Status: active' '8001/tcp    ALLOW IN    10.0.0.4' ;;
+            *) echo 'Status: inactive' ;;
+        esac
     fi
 }
 curl() {
@@ -287,15 +301,15 @@ def test_installation_creates_separate_web_and_worker_services(tmp_path):
         assert "After=network-online.target postgresql.service" in unit
         assert "docker" not in unit
         if part == "web":
-            assert "--host 0.0.0.0 --port 8001" in unit
+            assert "--host 127.0.0.1 --port 8001 --proxy-headers --forwarded-allow-ips 127.0.0.1" in unit
         else:
             assert " worker\n" in unit
     assert "v2 установлена" in result.stdout
-    assert "http://203.0.113.10:8001" in result.stdout
+    assert "https://203.0.113.10" in result.stdout
     assert "--env-file .env.v2 --ip 203.0.113.10" in trace
     assert f"python3 -I {tmp_path}/ozon-pack-v2-access." in trace
     assert f"python -I {tmp_path}/ozon-pack-v2-access." in trace
-    assert "--header Host: 203.0.113.10:8001 http://127.0.0.1:8001/login" in trace
+    assert "--connect-to 203.0.113.10:443:127.0.0.1:443 https://203.0.113.10/login" in trace
 
 
 @pytest.mark.parametrize(
@@ -343,10 +357,11 @@ def test_failed_readiness_is_not_reported_as_success(tmp_path):
     assert "v2 установлена" not in result.stdout
 
 
-def test_active_ufw_gets_only_the_panel_port_rule(tmp_path):
+def test_active_ufw_allows_acme_and_https_only(tmp_path):
     result, trace = run_installer(tmp_path, "firewall_active")
     assert result.returncode == 0, result.stderr
-    assert "ufw allow 8001/tcp" in trace
+    assert "ufw allow 8001/tcp" not in trace
+    assert "ufw allow 80/tcp" in trace and "ufw allow 443/tcp" in trace
     assert "ufw enable" not in trace and "ufw reset" not in trace
 
 
@@ -355,14 +370,15 @@ def test_existing_installation_access_does_not_reinstall_or_reset_data(tmp_path)
     assert result.returncode == 0, result.stderr
     assert "git " not in trace and "apt-get" not in trace
     assert "migrate" not in trace and "generate-env" not in trace and "create-owner" not in trace
-    assert "systemctl restart ozon-pack-v2-web.service" in trace
+    assert trace.index("systemctl stop ozon-pack-v2-web.service") < trace.index("--setup-https")
+    assert trace.index("--setup-https") < trace.index("systemctl restart ozon-pack-v2-web.service")
     assert "worker.service" not in trace
     assert (tmp_path / "checkout" / "v2" / ".env.v2").read_text() == "old-secrets-must-stay\n"
     assert (tmp_path / "units" / "ozon-pack-v2-web.service").read_text() == "old-unit-must-stay\n"
     override = (tmp_path / "units" / "ozon-pack-v2-web.service.d" / "20-public-access.conf").read_text()
     assert "ExecStart=\nExecStart=" in override
-    assert "--host 0.0.0.0 --port 8001" in override
-    assert "http://203.0.113.10:8001" in result.stdout
+    assert "--host 127.0.0.1 --port 8001 --proxy-headers --forwarded-allow-ips 127.0.0.1" in override
+    assert "https://203.0.113.10" in result.stdout
 
 
 @pytest.mark.skipif(shutil.which("systemctl") is None, reason="A real systemctl client is required")
@@ -406,3 +422,40 @@ v2_check_services
         assert "ozon-pack-v2-web.service" in result.stderr
     else:
         assert not result.stderr
+
+
+def test_failed_acme_challenge_allows_a_retry_before_database_creation(tmp_path):
+    result, trace = run_installer(tmp_path, "cert_error")
+    assert result.returncode != 0 and "HTTPS не настроен" in result.stderr
+    assert "--ip 203.0.113.10 --setup-https" in trace
+    assert "generate-env" not in trace and "native_database.py" not in trace
+    assert not list(tmp_path.glob("checkout*"))
+    assert not list((tmp_path / "units").iterdir())
+    assert run_installer(tmp_path)[0].returncode == 0
+
+
+def test_domain_controls_certificate_application_and_login_check(tmp_path):
+    result, trace = run_installer(tmp_path, "domain")
+    assert result.returncode == 0, result.stderr
+    assert "--domain panel.example.org --setup-https" in trace
+    assert "--env-file .env.v2 --domain panel.example.org" in trace
+    assert "--connect-to panel.example.org:443:127.0.0.1:443 https://panel.example.org/login" in trace
+    assert "https://panel.example.org" in result.stdout
+    assert "203.0.113.10" not in result.stdout + trace
+
+
+def test_endpoints_are_mutually_exclusive():
+    result = subprocess.run(
+        ["bash", str(INSTALLER), "--domain", "panel.example.org", "--public-ip", "8.8.8.8"],
+        text=True,
+        capture_output=True,
+        timeout=10,
+    )
+    assert result.returncode != 0 and "только один" in result.stderr
+
+
+@pytest.mark.parametrize("case,remove", [("firewall_old", True), ("firewall_restricted", False)])
+def test_only_the_previous_global_http_rule_is_removed(tmp_path, case, remove):
+    result, trace = run_installer(tmp_path, case)
+    assert result.returncode == 0, result.stderr
+    assert ("ufw --force delete allow 8001/tcp" in trace) is remove

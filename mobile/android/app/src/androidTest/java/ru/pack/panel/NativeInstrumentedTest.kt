@@ -12,6 +12,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import java.util.UUID
@@ -19,7 +20,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.thread
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,7 +74,7 @@ class NativeInstrumentedTest {
                             )
                         ),
             )
-        TinyHttp { path, body ->
+        TinyHttps { path, body ->
                 val value =
                     when {
                         path.endsWith("/bootstrap") ->
@@ -97,7 +101,7 @@ class NativeInstrumentedTest {
                         path.endsWith("/scan") -> {
                             scans.add(org.json.JSONObject(body.toString(Charsets.UTF_8)))
                             scansDone.countDown()
-                            if (scans.size == 1) return@TinyHttp null
+                            if (scans.size == 1) return@TinyHttps null
                             json("ok" to true, "session" to state)
                         }
                         else -> json("session" to state)
@@ -110,7 +114,7 @@ class NativeInstrumentedTest {
                     vault.put(
                         "auth",
                         json(
-                            "server" to "http://127.0.0.1:${server.port}",
+                            "server" to "https://127.0.0.1:${server.port}",
                             "session_token" to "native-test-token",
                             "csrf" to "test-csrf",
                             "user" to json("id" to uid),
@@ -268,7 +272,7 @@ class NativeInstrumentedTest {
         val starts = AtomicInteger()
         val finishes = AtomicInteger()
         val pdf = labelPdf()
-        TinyHttp { path, _ ->
+        TinyHttps { path, _ ->
                 when {
                     path.endsWith("/pdf") -> Reply(pdf, "application/pdf")
                     path.endsWith("/start") -> {
@@ -303,7 +307,7 @@ class NativeInstrumentedTest {
                         )
                         val api =
                             PanelApi(
-                                "http://127.0.0.1:${apiServer.port}",
+                                "https://127.0.0.1:${apiServer.port}",
                                 "test-session",
                                 "test-csrf",
                             )
@@ -343,7 +347,7 @@ class NativeInstrumentedTest {
     fun lostDispatchReplyNeverCausesAutomaticPhysicalRetry() {
         val starts = AtomicInteger()
         val pdf = labelPdf()
-        TinyHttp { path, _ ->
+        TinyHttps { path, _ ->
                 when {
                     path.endsWith("/pdf") -> Reply(pdf, "application/pdf")
                     path.endsWith("/start") -> {
@@ -362,7 +366,7 @@ class NativeInstrumentedTest {
                             "printer",
                             json("host" to "127.0.0.1", "port" to printer.localPort),
                         )
-                        val api = PanelApi("http://127.0.0.1:${server.port}")
+                        val api = PanelApi("https://127.0.0.1:${server.port}")
                         val network = NetworkPrinter(context, vault)
                         val scope = "test-${UUID.randomUUID()}"
                         val job =
@@ -395,8 +399,18 @@ class NativeInstrumentedTest {
 
 internal data class Reply(val bytes: ByteArray, val type: String = "application/json")
 
-internal class TinyHttp(private val handle: (String, ByteArray) -> Reply?) : AutoCloseable {
-    private val server = ServerSocket(0)
+internal class TinyHttps(private val handle: (String, ByteArray) -> Reply?) : AutoCloseable {
+    private val cert = HeldCertificate.Builder().addSubjectAlternativeName("127.0.0.1").build()
+    private val tls = HandshakeCertificates.Builder().heldCertificate(cert).build()
+    private val server =
+        tls.sslContext().serverSocketFactory.createServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
+    private val original = HttpsURLConnection.getDefaultSSLSocketFactory()
+
+    init {
+        val trust = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
+        HttpsURLConnection.setDefaultSSLSocketFactory(trust.sslSocketFactory())
+    }
+
     val port
         get() = server.localPort
 
@@ -448,6 +462,7 @@ internal class TinyHttp(private val handle: (String, ByteArray) -> Reply?) : Aut
 
     override fun close() {
         running = false
+        HttpsURLConnection.setDefaultSSLSocketFactory(original)
         server.close()
         worker.join(2000)
     }

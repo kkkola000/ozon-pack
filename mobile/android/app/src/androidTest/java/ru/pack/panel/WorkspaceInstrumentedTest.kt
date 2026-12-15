@@ -178,7 +178,7 @@ class WorkspaceInstrumentedTest {
                         )
                     path.startsWith("/api/v2/mobile/returns?") -> {
                         val aid =
-                            android.net.Uri.parse("http://test$path")
+                            android.net.Uri.parse("https://test$path")
                                 .getQueryParameter("account_id")
                                 .orEmpty()
                         val selected = accounts.filter { aid.isEmpty() || it.text("id") == aid }
@@ -274,13 +274,13 @@ class WorkspaceInstrumentedTest {
         val oldAuth = vault.get("auth")
         val oldPrinter = vault.get("printer")
         val fixture = Fixture()
-        TinyHttp(fixture::reply).use { server ->
+        TinyHttps(fixture::reply).use { server ->
             try {
                 vault.put("printer", null)
                 vault.put(
                     "auth",
                     json(
-                        "server" to "http://127.0.0.1:${server.port}",
+                        "server" to "https://127.0.0.1:${server.port}",
                         "session_token" to "test-workspace",
                         "csrf" to "test-csrf",
                         "user" to json("id" to fixture.uid),
