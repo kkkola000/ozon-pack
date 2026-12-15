@@ -50,10 +50,10 @@
   {% set pending = sync and sync.status in ('queued','running','retrying') %}
   <section class="panel rc-load" data-account="{{ account.id }}" data-pending="{{ 1 if pending else 0 }}">
     <div>
-      <h2>Заказы Ozon</h2>
+      <h2>Заказы Ozon <span class="rc-count" data-order-count title="Всего отправлений Ozon в сверке">{{ result.order_count }}</span></h2>
       <div class="muted small" data-sync-summary role="status">
         {% if not account.active %}Кабинет отключён. Доступен просмотр загруженных данных.
-        {% elif sync %}{{ sync_statuses[sync.status][0] }} · {{ period(sync.since,sync.until) }} · Отправлений {{ sync['items'] }}{% if sync.finished_at %} · {{ msk(sync.finished_at) }} МСК{% endif %}
+        {% elif sync %}Последняя загрузка · {{ sync_statuses[sync.status][0] }} · {{ period(sync.since,sync.until) }} · Отправлений {{ sync['items'] }}{% if sync.finished_at %} · {{ msk(sync.finished_at) }} МСК{% endif %}
         {% else %}Загрузка только по кнопке. Ранее загруженные заказы сохраняются.{% endif %}
       </div>
     </div>
@@ -65,6 +65,7 @@
         <input type="date" name="until" aria-label="Загрузить по" value="{{ sync.until if sync else '' }}" min="2000-01-01" max="{{ today }}" required>
       </div></fieldset>
       <button class="btn primary" type="submit" {% if pending or not account.active %}disabled{% endif %}>{{ icon('refresh') }} Загрузить заказы</button>
+      <button class="btn rc-danger" type="button" data-open-clear-orders {% if pending or not account.active or not result.order_count %}disabled{% endif %}>Очистить заказы</button>
     </form>
   </section>
   <p data-rc-notice class="notice {{ 'error' if sync and sync.status=='failed' else '' }}" role="status">{% if sync and sync.error %}{{ sync.error }}{% if sync.retry_at and pending %} · Повтор {{ msk(sync.retry_at) }} МСК{% endif %}{% endif %}</p>
@@ -193,6 +194,31 @@
         <button class="btn primary" type="submit">Сохранить</button>
       </div>
       <button class="rc-reset" type="submit" data-default-status formnovalidate hidden>Вернуть статус из отчёта</button>
+    </form>
+  </dialog>
+  <dialog data-clear-orders aria-labelledby="rc-clear-orders-title">
+    <form action="/api/v2/reconciliation/clear-orders" method="post">
+      {{ context() }}
+      <input type="hidden" name="digest">
+      <input type="hidden" name="since"><input type="hidden" name="until">
+      <h2 id="rc-clear-orders-title">Очистить заказы Ozon в сверке?</h2>
+      <p>Кабинет <b>Ozon · {{ account.title }}</b></p>
+      <fieldset class="rc-clear-scope">
+        <legend>По дате начала обработки в Ozon · МСК</legend>
+        <label><input type="radio" name="scope" value="period" required>
+          <span>За период<span class="muted small" data-order-dates></span></span>
+          <b data-period-count></b>
+        </label>
+        <label><input type="radio" name="scope" value="all" required>
+          <span>За всё время</span><b data-total-count></b>
+        </label>
+      </fieldset>
+      <p class="small muted">Фильтры списка не влияют на очистку. Удалятся только данные Ozon в сверке. Отчёты, ваши отметки и рабочие заказы сохранятся.</p>
+      <p class="notice error" role="alert"></p>
+      <div class="rc-actions">
+        <button class="btn" type="button" data-dismiss autofocus>Отмена</button>
+        <button class="btn rc-danger" type="submit" disabled>Очистить заказы</button>
+      </div>
     </form>
   </dialog>
   <dialog data-delete aria-labelledby="rc-clear-title">

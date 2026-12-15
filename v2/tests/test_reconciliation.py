@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from openpyxl import Workbook
 from playwright.sync_api import expect
 from pydantic import SecretStr
+from sqlalchemy import select
 from test_native_database import native_admin as native_admin
 from test_orders import counts, execute, posting
 from test_orders import setup_orders as setup_orders
@@ -23,6 +24,7 @@ from test_security_controls import limited_role as limited_role
 from pack_v2.bootstrap.app import create_app
 from pack_v2.cli import worker
 from pack_v2.infrastructure.jobs import Queue
+from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.modules.reconciliation.api import API, PAGE
 from pack_v2.modules.reconciliation.public import Reconciliation
 from pack_v2.modules.reconciliation.workbook import read
@@ -205,6 +207,8 @@ def test_access_and_explicit_period(service, setup_orders, client, owner, identi
         (service.listing, ()),
         (service.upload, (b"",)),
         (service.clear, ("1", "2")),
+        (service.preview_clear_orders, ()),
+        (service.clear_orders, ("all", "x")),
         (service.request, (DAY, DAY)),
         (service.status, ()),
     ]:
@@ -313,11 +317,15 @@ def test_month_boundary_and_rate_limit(service, setup_orders, owner, db):
     assert len(remote.calls) == 3
 
 
-def test_staff_can_only_see_and_change_assigned_reports(service, setup_orders, limited_role, owner, identity):
+def test_staff_can_only_see_and_change_assigned_reports(
+    service, setup_orders, limited_role, owner, identity, db
+):
     _, _, connections, allowed, _ = setup_orders
     other = connections.create(owner, "Hidden", "000333", SecretStr("test-key"))
     data = report([(OTHER, SKU, 1, 1)])
     service.upload(owner, other, data)
+    service.request(owner, allowed, DAY, DAY)
+    service.perform(Queue(db).claim())
     identity.create_user(owner, "reconciler", PASSWORD, "packer", frozenset({"reports"}), [allowed])
     with TestClient(create_app(limited_role), follow_redirects=False) as c:
         login(c, "reconciler")
@@ -327,6 +335,12 @@ def test_staff_can_only_see_and_change_assigned_reports(service, setup_orders, l
         csrf = c.get("/api/v2/me").json()["csrf"]
         form = dict(csrf=csrf, number="200", digest=sha256(data).hexdigest())
         assert c.post(API + "/clear", data=dict(form, account_id=str(other))).status_code == 403
+        assert c.get(API + "/clear-orders/preview", params={"account_id": str(other)}).status_code == 403
+        clear_form = dict(form, account_id=str(other), scope="all")
+        assert c.post(API + "/clear-orders", data=clear_form).status_code == 403
+        preview = c.get(API + "/clear-orders/preview", params={"account_id": str(allowed)}).json()
+        clear_form = dict(csrf=csrf, account_id=str(allowed), scope="all", digest=preview["all"]["digest"])
+        assert c.post(API + "/clear-orders", data=clear_form).json() == {"removed": 1}
         result = c.post(
             API + "/import",
             data=dict(csrf=csrf, account_id=str(allowed)),
@@ -562,3 +576,124 @@ def test_filtered_total_precedes_pagination_and_cabinet_scope(service, setup_ord
     assert filtered["counts"] == dict(all=51, sold=51, returned=0, both=0, missing=0, report_only=51)
     none = service.listing(owner, account, basis="report", until=date(2025, 12, 1), page=2)
     assert none["page"] == 1 and not any(none["counts"].values())
+
+
+def test_order_cleanup_keeps_reports_labels_other_cabinets_and_live_orders(service, workspace, owner, db):
+    _, account, other, remote = workspace
+    original = counts(db)
+    assert any(original.values())
+    service.upload(owner, account, report([(NUMBER, SKU, 1, 1)]))
+    sale = service.listing(owner, account)["rows"][0]["products"][0]["sales"][0]
+    service.edit_status(owner, account, sale["version"], "sale", "Сверено", "green")
+    remote.postings = [
+        posting(NUMBER, in_process_at="2025-10-26T21:00:00Z"),
+        posting(OTHER, in_process_at="2025-10-27T20:59:59Z"),
+        posting("000001-0001-3", in_process_at="2025-10-27T21:00:00Z"),
+    ]
+    for cabinet in (account, other):
+        service.request(owner, cabinet, DAY, date(2025, 10, 28))
+        service.perform(Queue(db).claim())
+    calls = len(remote.calls)
+    view = service.preview_clear_orders(owner, account, DAY, DAY)
+    assert view["period"]["count"] == 2 and view["all"]["count"] == 3
+    with pytest.raises(Conflict):
+        service.clear_orders(owner, other, "all", view["all"]["digest"])
+    with pytest.raises(Conflict):
+        service.clear_orders(owner, account, "all", view["period"]["digest"])
+    assert service.clear_orders(owner, account, "period", view["period"]["digest"], DAY, DAY) == 2
+    result = service.listing(owner, account)
+    assert result["order_count"] == 1
+    assert result["counts"] == dict(all=2, both=1, returned=0, sold=0, missing=1, report_only=1)
+    assert result["rows"][0]["number"] == "000001-0001-3"
+    with pytest.raises(Conflict):
+        service.clear_orders(owner, account, "all", view["all"]["digest"])
+    remaining = service.preview_clear_orders(owner, account)
+    assert service.clear_orders(owner, account, "all", remaining["all"]["digest"]) == 1
+    result = service.listing(owner, account)
+    assert result["order_count"] == 0 and result["counts"]["all"] == 1
+    assert result["rows"][0]["state"] is None
+    assert result["rows"][0]["products"][0]["sales"][0]["label"] == "Сверено"
+    assert service.listing(owner, other)["order_count"] == 3
+    assert counts(db) == original and len(remote.calls) == calls
+    with db.transaction() as tx:
+        events = tx.scalars(select(AuditEvent).where(AuditEvent.kind == "reconciliation_orders_cleared"))
+        assert {(e.actor_id, e.details["scope"], e.details["items"]) for e in events} == {
+            (owner.id, "period", 2),
+            (owner.id, "all", 1),
+        }
+    service.request(owner, account, DAY, date(2025, 10, 28))
+    service.perform(Queue(db).claim())
+    assert service.listing(owner, account)["counts"]["report_only"] == 0
+
+
+def test_clear_orders_requires_fresh_confirmation_and_idle_sync(service, setup_orders, owner, db, client):
+    _, _, _, account, remote = setup_orders
+    client.app.state.reconciliation = service
+    login(client)
+    csrf = client.get("/api/v2/me").json()["csrf"]
+    query = {"account_id": str(account)}
+    endpoint = API + "/clear-orders"
+    remote.postings = [posting(NUMBER, in_process_at="2025-10-27T12:00:00Z")]
+    service.request(owner, account, DAY, DAY)
+    service.perform(Queue(db).claim())
+    data = client.get(endpoint + "/preview", params=query).json()
+    form = dict(query, csrf=csrf, digest=data["all"]["digest"], scope="all")
+    assert client.post(endpoint, data=dict(form, csrf="bad")).status_code == 403
+    assert client.post(endpoint, data=dict(form, scope="period")).status_code == 400
+    assert client.post(endpoint, data=dict(form, scope="period", since=str(DAY))).status_code == 400
+    assert client.post(endpoint, data=dict(form, since=str(DAY), until=str(DAY))).status_code == 400
+    assert client.post(endpoint, data=dict(form, scope="invalid")).status_code == 400
+    assert client.get(endpoint + "/preview", params=dict(query, until=str(DAY))).status_code == 400
+    service.request(owner, account, DAY, DAY)
+    assert client.get(endpoint + "/preview", params=query).status_code == 409
+    assert client.post(endpoint, data=form).status_code == 409
+    remote.postings = [posting(NUMBER, status="delivered", in_process_at="2025-10-27T12:00:00Z")]
+    service.perform(Queue(db).claim())
+    assert client.post(endpoint, data=form).status_code == 409
+    assert service.listing(owner, account)["order_count"] == 1
+    form["digest"] = client.get(endpoint + "/preview", params=query).json()["all"]["digest"]
+    assert client.post(endpoint, data=form).json() == {"removed": 1}
+    assert client.post(endpoint, data=form).status_code == 409
+
+
+def test_clear_orders_dialog_in_browser(order_page, workspace, client, service, owner, db):
+    _, account, _, remote = workspace
+    client.app.state.reconciliation = service
+    service.upload(owner, account, report([(NUMBER, SKU, 1, None)]))
+    remote.postings = [
+        posting(NUMBER, in_process_at="2025-10-27T12:00:00Z"),
+        posting(OTHER, in_process_at="2025-10-28T12:00:00Z"),
+    ]
+    service.request(owner, account, DAY, date(2025, 10, 28))
+    service.perform(Queue(db).claim())
+    calls = len(remote.calls)
+    page = order_page
+    page.goto(f"http://testserver{PAGE}?account_id={account}")
+    trigger = page.locator("[data-open-clear-orders]")
+    dialog = page.locator("dialog[data-clear-orders]")
+    submit = dialog.locator("button[type=submit]")
+    page.locator("[data-load-orders] input[name=until]").fill(str(DAY))
+    trigger.click()
+    expect(dialog.locator("[data-period-count]")).to_have_text("1")
+    expect(dialog.locator("[data-total-count]")).to_have_text("2")
+    expect(dialog.locator("[value=period]")).to_be_checked()
+    dialog.locator("[data-dismiss]").click()
+    expect(page.locator("[data-order-count]")).to_have_text("2")
+    trigger.click()
+    submit.click()
+    expect(page.locator("[data-order-count]")).to_have_text("1")
+    expect(page.locator("[data-rc-count=report_only]")).to_have_text("1")
+    page.set_viewport_size({"width": 390, "height": 844})
+    for field in ["since", "until"]:
+        page.locator(f"[data-load-orders] input[name={field}]").fill("")
+    trigger.click()
+    expect(dialog).to_be_visible()
+    expect(submit).to_be_disabled()
+    dialog.locator("[value=all]").check()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    submit.click()
+    expect(trigger).to_be_disabled()
+    expect(page.locator("[data-order-count]")).to_have_text("0")
+    expect(page.locator(".rc-results")).to_contain_text("Нет в загруженных заказах")
+    expect(page.locator(".rc-results")).to_contain_text("Реализован")
+    assert len(remote.calls) == calls

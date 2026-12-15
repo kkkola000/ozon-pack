@@ -185,7 +185,8 @@ def listing(
     ]
     if items:
         _details(tx, catalog, account_id, scope, items)
-    return dict(reports=reports, rows=items, counts=totals, page=page, pages=pages)
+    order_count = tx.scalar(select(func.count()).select_from(Posting).where(Posting.account_id == account_id))
+    return dict(reports=reports, rows=items, counts=totals, page=page, pages=pages, order_count=order_count)
 
 
 def _details(tx, catalog, account_id, scope, items):

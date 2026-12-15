@@ -72,3 +72,11 @@
 .rc-colors input:checked { box-shadow:inset 0 0 0 2px #fff; outline:1px solid var(--text); }
 .rc-colors input:focus-visible { outline:2px solid var(--text); outline-offset:3px; }
 .rc-reset { border:0; background:none; color:var(--muted); padding:0; margin-top:18px; text-decoration:underline; cursor:pointer; font:inherit; font-size:13px; }
+.rc-load .rc-count { display:inline-block; vertical-align:middle; margin-left:4px; }
+.rc-clear-scope { display:grid; gap:8px; border:0; min-width:0; padding:0; margin:20px 0 12px; }
+.rc-clear-scope legend { padding:0 0 8px; font-size:12px; color:var(--muted); }
+.rc .rc-clear-scope label { grid-template-columns:auto 1fr auto; gap:12px; align-items:center; color:var(--text); font-size:14px; padding:12px; cursor:pointer; border:1px solid var(--line); border-radius:12px; }
+.rc-clear-scope label:has(:checked) { border-color:var(--text); }
+.rc .rc-clear-scope label:has(:disabled) { color:var(--muted); cursor:default; }
+.rc-clear-scope input[type=radio] { margin:0; width:16px; height:16px; accent-color:var(--text); }
+.rc-clear-scope .small { display:block; margin-top:3px; }

@@ -72,6 +72,7 @@ LABELS = {
     "reconciliation_imported": "Загружен отчёт реализации Ozon",
     "reconciliation_status_edited": "Изменён статус операции в сверке",
     "reconciliation_status_reset": "Восстановлен статус операции из отчёта",
+    "reconciliation_orders_cleared": "Очищены заказы Ozon в сверке",
     "reconciliation_cleared": "Удалён отчёт реализации Ozon",
     "orders_sync_requested": "Запрошены заказы",
     "orders_sync_succeeded": "Заказы загружены",

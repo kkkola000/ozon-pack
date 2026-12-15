@@ -102,6 +102,31 @@ def build_router():
         check_csrf(saved, csrf)
         return {"id": request.app.state.reconciliation.request(saved.user, account_id, since, until)}
 
+    @router.get(API + "/clear-orders/preview")
+    def preview_clear_orders(
+        request: Request, account_id: UUID, since: DayFilter = None, until: DayFilter = None
+    ):
+        return request.app.state.reconciliation.preview_clear_orders(
+            current(request).user, account_id, since, until
+        )
+
+    @router.post(API + "/clear-orders")
+    def clear_orders(
+        request: Request,
+        account_id: Annotated[UUID, Form()],
+        scope: Annotated[str, Form()],
+        digest: Annotated[str, Form(min_length=64, max_length=64)],
+        csrf: Annotated[str, Form()],
+        since: Annotated[date | None, Form()] = None,
+        until: Annotated[date | None, Form()] = None,
+    ):
+        saved = current(request)
+        check_csrf(saved, csrf)
+        removed = request.app.state.reconciliation.clear_orders(
+            saved.user, account_id, scope, digest, since, until
+        )
+        return {"removed": removed}
+
     @router.post(API + "/import")
     def upload(
         request: Request,

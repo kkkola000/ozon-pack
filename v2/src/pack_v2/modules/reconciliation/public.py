@@ -2,10 +2,11 @@
 
 from datetime import UTC, datetime, time, timedelta
 from functools import partial
+from hashlib import sha256
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import insert, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.dialects.postgresql import insert as upsert
 
 from pack_v2.infrastructure.models import AuditEvent
@@ -59,10 +60,14 @@ class Reconciliation:
             context_values=lambda run: {"since": run.since, "until": run.until},
         )
 
-    def request(self, actor, account_id, since, until):
-        self._account(actor, account_id)
+    @staticmethod
+    def _validate_period(since, until):
         if not since or not until or since > until or until > datetime.now(MSK).date() or since.year < 2000:
             raise DomainError("Укажите обе даты в правильном порядке по сегодняшний день включительно")
+
+    def request(self, actor, account_id, since, until):
+        self._account(actor, account_id)
+        self._validate_period(since, until)
         start = datetime.combine(since, time.min, MSK).astimezone(UTC)
         end = datetime.combine(until, time.max, MSK).astimezone(UTC)
         return self._coordinator(start, end).request_sync(actor, account_id, section_access=True)[0]
@@ -181,6 +186,73 @@ class Reconciliation:
                 )
             )
             tx.delete(saved)  # Only this statement's lines cascade. Ozon observations are independent.
+
+    def _order_selection(self, tx, account_id, since, until):
+        if since is not None or until is not None:
+            self._validate_period(since, until)
+        # Enqueue and page writes lock this account too, so the checked set
+        # cannot change between confirmation and deletion.
+        self.connections.source_for_sync(tx, account_id)
+        run = tx.scalar(
+            select(ReconciliationSync)
+            .where(ReconciliationSync.account_id == account_id)
+            .order_by(ReconciliationSync.created_at.desc(), ReconciliationSync.id.desc())
+            .limit(1)
+        )
+        if run and run.status in ("queued", "running", "retrying"):
+            raise Conflict("Дождитесь завершения загрузки заказов Ozon")
+        count = func.count()
+        columns = [count.label("all")]
+        if since is not None:
+            columns.append(count.filter(Posting.sent_on.between(since, until)).label("period"))
+        sizes = (
+            tx.execute(select(*columns).select_from(Posting).where(Posting.account_id == account_id))
+            .mappings()
+            .one()
+        )
+        # A new load may replace all orders while leaving the count unchanged.
+        result = {}
+        for scope, size in sizes.items():
+            interval = f"{since}/{until}" if scope == "period" else "all"
+            snapshot = f"{account_id}:{run.id if run else None}:{interval}:{size}"
+            result[scope] = {"count": size, "digest": sha256(snapshot.encode()).hexdigest()}
+        return result
+
+    def preview_clear_orders(self, actor, account_id, since=None, until=None):
+        self._account(actor, account_id)
+        with self.db.transaction(actor) as tx:
+            return self._order_selection(tx, account_id, since, until)
+
+    def clear_orders(self, actor, account_id, scope, digest, since=None, until=None):
+        self._account(actor, account_id)
+        filters = [Posting.account_id == account_id]
+        if scope == "period" and since and until:
+            filters.append(Posting.sent_on.between(since, until))
+        elif scope != "all" or since is not None or until is not None:
+            raise DomainError("Укажите обе даты или выберите «За всё время»")
+        with self.db.transaction(actor) as tx:
+            selection = self._order_selection(tx, account_id, since, until)[scope]
+            if not selection["count"] or digest != selection["digest"]:
+                raise Conflict("Заказы изменились. Откройте окно очистки заново")
+            removed = tx.execute(delete(Posting).where(*filters)).rowcount
+            if removed != selection["count"]:
+                raise Conflict("Количество заказов изменилось. Откройте окно очистки заново")
+            period = f"{since:%d.%m.%Y} — {until:%d.%m.%Y} МСК" if since else "За всё время"
+            tx.add(
+                AuditEvent(
+                    actor_id=actor.id,
+                    kind="reconciliation_orders_cleared",
+                    details={
+                        "account_id": str(account_id),
+                        "items": removed,
+                        "message": f"{period} · Удалено отправлений из сверки — {removed}",
+                        "scope": scope,
+                        "since": since.isoformat() if since else None,
+                        "until": until.isoformat() if until else None,
+                    },
+                )
+            )
+            return removed
 
     def edit_status(self, actor, account_id, version, kind, label, color, *, reset=False):
         self._account(actor, account_id)
