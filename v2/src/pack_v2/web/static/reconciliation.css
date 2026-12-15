@@ -1,0 +1,63 @@
+.rc-kicker { margin:0 0 8px; color:var(--muted); font-size:10px; font-weight:650; letter-spacing:.17em; text-transform:uppercase; }
+.rc-load, .rc-actions, .rc-filters, .rc-history-item, .rc-range>div { display:flex; align-items:center; flex-wrap:wrap; gap:12px; min-width:0; }
+.rc-load { justify-content:space-between; gap:20px; }
+.rc-load h2 { margin:0 0 5px; }
+.rc-load .rc-actions, .rc-filters { align-items:flex-end; }
+.rc .rc-actions form { min-width:0; max-width:100%; }
+.rc .rc-actions select { width:225px; }
+.rc-range { border:0; padding:0; margin:0; min-width:0; }
+.rc-range>div { flex-wrap:nowrap; gap:6px; }
+.rc-range legend, .rc label { padding:0; color:var(--muted); font-size:12px; }
+.rc-range legend { margin-bottom:6px; }
+.rc label { display:grid; gap:6px; min-width:0; }
+.rc .rc-range input[type=date] { width:141px; min-width:0; height:40px; font-size:12px; padding:8px 27px 8px 9px; }
+.rc .rc-filters :is(select,input[type=search]) { font-size:13px; width:100%; height:40px; }
+.rc-filters>label { flex:1 1 160px; }
+.rc-filters>label.rc-search { flex:2 1 240px; }
+.rc-history { margin:18px 0 24px; font-size:13px; }
+.rc-history summary { color:var(--muted); cursor:pointer; width:fit-content; }
+.rc-history summary span { font-weight:650; color:var(--text); margin-left:5px; }
+.rc-history-item { padding:12px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.rc-history-item button { margin-left:auto; }
+.rc .rc-danger { color:var(--err); }
+.rc .tabs { gap:22px; }
+.rc .tab { flex:none; gap:8px; }
+.rc-count { background:var(--bg); padding:2px 6px; border-radius:6px; font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; }
+.rc .active .rc-count { background:var(--text); color:var(--bg); }
+.rc .rc-results { margin-top:18px; }
+.rc-results table { min-width:920px; }
+.rc-results th:first-child { width:36%; }
+.rc-results td { vertical-align:middle; }
+.rc-results td .small, .rc-movement time { display:block; margin-top:5px; }
+.rc-results .shipment-number { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.rc-day { font:inherit; color:var(--info); padding:2px 0; border:0; background:none; cursor:pointer; text-decoration:underline dotted; text-underline-offset:3px; }
+.rc-movement+.rc-movement { margin-top:8px; }
+.rc dialog { width:min(460px,94vw); padding:26px; border-radius:18px; border:1px solid var(--line); color:var(--text); overflow-wrap:anywhere; }
+.rc dialog::backdrop { background:rgb(13 20 33 / 40%); backdrop-filter:blur(3px); }
+.rc dialog .rc-actions { margin-top:22px; justify-content:flex-end; }
+.rc dialog h2 { margin:0 0 15px; }
+.rc dialog input[type=file] { min-width:0; width:100%; }
+@media (max-width:730px) {
+  .rc .section-heading, .rc .rc-actions:not(dialog *), .rc-load, .rc-filters { display:grid; grid-template-columns:minmax(0,1fr); }
+  .rc .rc-actions select { width:100%; }
+  .rc .rc-range input[type=date] { flex:1; width:0; }
+  .rc .rc-load,.rc .rc-filters { padding:16px; }
+  .rc-history-item { gap:8px; }
+  .rc-history-item button { margin-left:0; }
+}
+.rc-results th:nth-last-child(-n+2) { width:16%; }
+.rc-status { display:flex; align-items:center; gap:4px; }
+.rc-status .badge { white-space:normal; overflow-wrap:anywhere; max-width:18ch; }
+.rc-pencil { display:inline-grid; place-items:center; flex:none; width:28px; height:28px; padding:0; cursor:pointer; background:none; border:0; border-radius:7px; color:var(--muted); }
+.rc-pencil .ui-icon { width:15px; height:15px; }
+.rc-pencil:is(:hover,:focus-visible) { background:var(--bg); color:var(--text); }
+.rc-colors { padding:0; border:0; display:flex; flex-wrap:wrap; gap:8px; margin:16px 0; }
+.rc-colors legend { padding:0; margin-bottom:7px; color:var(--muted); font-size:12px; }
+.rc .rc-colors label { flex:1; min-width:90px; display:flex; align-items:center; justify-content:center; gap:7px; border-radius:10px; padding:10px; border:1px solid var(--line); color:var(--text); cursor:pointer; }
+.rc-colors label:has(:checked) { border-color:var(--text); }
+.rc-colors input[type=radio] { margin:0; width:15px; height:15px; padding:0; border:0; border-radius:50%; appearance:none; background:var(--ok); cursor:pointer; }
+.rc-colors input[value=blue] { background:var(--info); }
+.rc-colors input[value=red] { background:var(--err); }
+.rc-colors input:checked { box-shadow:inset 0 0 0 2px #fff; outline:1px solid var(--text); }
+.rc-colors input:focus-visible { outline:2px solid var(--text); outline-offset:3px; }
+.rc-reset { border:0; background:none; color:var(--muted); padding:0; margin-top:18px; text-decoration:underline; cursor:pointer; font:inherit; font-size:13px; }

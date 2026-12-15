@@ -1,0 +1,254 @@
+"""Manual Ozon list reads, isolated from shipping, stock and warehouse orders."""
+
+from datetime import UTC, datetime, time, timedelta
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import insert, select
+from sqlalchemy.dialects.postgresql import insert as upsert
+
+from pack_v2.infrastructure.models import AuditEvent
+from pack_v2.integrations.public import AccountSync, ReadError
+from pack_v2.shared.errors import Conflict, DomainError, NotFound
+
+from . import queries, workbook
+from .models import Posting, ReconciliationSync, Statement, StatementLine
+
+MSK = ZoneInfo("Europe/Moscow")
+
+
+class Reconciliation:
+    def __init__(self, db, connections, catalog):
+        self.db, self.connections, self.catalog = db, connections, catalog
+        self.sync = self._coordinator()
+
+    def accounts(self, actor):
+        actor.require("reports")
+        return [
+            a
+            for a in self.connections.account_labels(actor, section="reports")
+            if a.marketplace == "ozon" and (actor.account_ids is None or a.id in actor.account_ids)
+        ]
+
+    def _account(self, actor, account_id):
+        actor.require("reports")
+        actor.require_account(account_id)
+        if not any(a.id == account_id for a in self.accounts(actor)):
+            raise NotFound("Кабинет Ozon не найден")
+
+    def _coordinator(self, since=None, until=None):
+        def prepare(tx, source, automatic, now):
+            if automatic or source.marketplace != "ozon" or since is None or until is None:
+                raise DomainError("Для сверки выберите кабинет Ozon и период вручную")
+            return {"since": since, "until": until}
+
+        def reuse(run):
+            if (run.since, run.until) != (since, until):
+                raise Conflict("Для этого кабинета уже загружается другой период. Дождитесь завершения")
+
+        return AccountSync(
+            self.db,
+            self.connections,
+            ReconciliationSync,
+            kind="reconciliation.sync",
+            dataset="shipments",
+            section="reports",
+            prepare_run=prepare,
+            validate_reuse=reuse,
+            context_values=lambda run: {"since": run.since, "until": run.until},
+        )
+
+    def request(self, actor, account_id, since, until):
+        self._account(actor, account_id)
+        if not since or not until or since > until or until > datetime.now(MSK).date() or since.year < 2000:
+            raise DomainError("Укажите обе даты в правильном порядке по сегодняшний день включительно")
+        start = datetime.combine(since, time.min, MSK).astimezone(UTC)
+        end = datetime.combine(until, time.max, MSK).astimezone(UTC)
+        return self._coordinator(start, end).request_sync(actor, account_id, section_access=True)[0]
+
+    def status(self, actor, account_id):
+        self._account(actor, account_id)
+        view = next((v for v in self.sync.sync_status(actor) if v.account_id == account_id), None)
+        if not view:
+            return None
+        with self.db.transaction(actor) as tx:
+            run = tx.get(ReconciliationSync, view.id)
+            return dict(
+                id=view.id,
+                status=view.status,
+                error=view.error,
+                retry_at=view.retry_at,
+                items=view.items,
+                pages=view.pages,
+                finished_at=view.finished_at,
+                since=run.since.astimezone(MSK).date(),
+                until=run.until.astimezone(MSK).date(),
+            )
+
+    def perform(self, job):
+        self.sync.perform(job, self._read)
+
+    @staticmethod
+    def _read(context, reader):
+        if context.source.marketplace != "ozon":
+            raise DomainError("Сверка поддерживается только для Ozon")
+        start, end = context.values["since"], context.values["until"]
+        # Millisecond-precise contiguous windows; never request an individual posting per Excel row.
+        while start <= end:
+            stop = min(start + timedelta(days=30) - timedelta(milliseconds=1), end)
+            final = False
+            for page in reader.iter_shipments(start, stop, states=None):
+                if final:
+                    raise ReadError("invalid_response")
+                context.page(page, _save_page)
+                final = page.is_last
+            if not final:
+                raise ReadError("incomplete")
+            start = stop + timedelta(milliseconds=1)
+
+    def upload(self, actor, account_id, data):
+        self._account(actor, account_id)
+        report = workbook.read(data)
+        with self.db.transaction(actor) as tx:
+            # Serialize competing imports and deletes for this account only.
+            self.connections.source_for_sync(tx, account_id)
+            same = tx.get(Statement, (account_id, report.number))
+            if same and same.digest == report.digest:
+                return {"number": same.number, "postings": same.postings, "duplicate": True}
+            if same or tx.scalar(
+                select(Statement.number)
+                .where(
+                    Statement.account_id == account_id,
+                    Statement.since <= report.until,
+                    Statement.until >= report.since,
+                )
+                .limit(1)
+            ):
+                raise Conflict(
+                    "Отчёт за этот период уже загружен. Чтобы заменить его, сначала очистите прежний отчёт"
+                )
+            count = len({r["number"] for r in report.lines})
+            tx.add(
+                Statement(
+                    account_id=account_id,
+                    number=report.number,
+                    issued_on=report.issued_on,
+                    since=report.since,
+                    until=report.until,
+                    digest=report.digest,
+                    postings=count,
+                )
+            )
+            tx.flush()
+            tx.execute(
+                insert(StatementLine),
+                [dict(row, account_id=account_id, statement=report.number) for row in report.lines],
+            )
+            tx.add(
+                AuditEvent(
+                    actor_id=actor.id,
+                    kind="reconciliation_imported",
+                    details={"account_id": str(account_id), "report": report.number, "items": count},
+                )
+            )
+            return {"number": report.number, "postings": count, "duplicate": False}
+
+    def clear(self, actor, account_id, number, digest):
+        self._account(actor, account_id)
+        with self.db.transaction(actor) as tx:
+            self.connections.source_for_sync(tx, account_id)
+            saved = tx.get(Statement, (account_id, number), with_for_update=True)
+            if not saved or saved.digest != digest:
+                raise Conflict("Отчёт уже удалён или изменился. Обновите страницу")
+            tx.add(
+                AuditEvent(
+                    actor_id=actor.id,
+                    kind="reconciliation_cleared",
+                    details={"account_id": str(account_id), "report": number, "items": saved.postings},
+                )
+            )
+            tx.delete(saved)  # Only this statement's lines cascade. Ozon observations are independent.
+
+    def edit_status(self, actor, account_id, version, kind, label, color, *, reset=False):
+        self._account(actor, account_id)
+        if kind not in ("sale", "return"):
+            raise DomainError("Выберите реализацию или возврат")
+        label = " ".join(label.split())
+        if reset:
+            label = color = None
+        elif not label or len(label) > 60 or "\x00" in label or color not in ("green", "blue", "red"):
+            raise DomainError("Введите название статуса до 60 символов и выберите цвет")
+        with self.db.transaction(actor) as tx:
+            self.connections.source_for_sync(tx, account_id)
+            line = tx.scalar(
+                select(StatementLine)
+                .where(StatementLine.account_id == account_id, StatementLine.version == version)
+                .with_for_update()
+            )
+            if not line:
+                raise Conflict("Строка отчёта изменилась или удалена. Обновите страницу")
+            if not (line.sold if kind == "sale" else line.returned):
+                raise DomainError("В отчёте нет такой операции")
+            if kind == "sale":
+                line.sale_label, line.sale_color = label, color
+            else:
+                line.return_label, line.return_color = label, color
+            line.version = uuid4()
+            tx.add(
+                AuditEvent(
+                    actor_id=actor.id,
+                    kind="reconciliation_status_reset" if reset else "reconciliation_status_edited",
+                    details={
+                        "account_id": str(account_id),
+                        "report": line.statement,
+                        "posting_number": line.number,
+                        "sku": line.sku,
+                        "operation": kind,
+                    },
+                )
+            )
+
+    def listing(self, actor, account_id, **filters):
+        self._account(actor, account_id)
+        with self.db.transaction(actor) as tx:
+            return queries.listing(tx, self.catalog, account_id, **filters)
+
+
+def _save_page(tx, run, snapshots):
+    rows = []
+    for saved in snapshots:
+        products = []
+        for item in saved.items:
+            refs = {r.kind: r.value for r in item.product_references}
+            products.append(
+                dict(
+                    sku=refs["sku"],
+                    article=refs.get("offer_id", ""),
+                    name=item.name or "",
+                    quantity=item.quantity,
+                )
+            )
+        day = saved.processing_started_at
+        rows.append(
+            dict(
+                account_id=run.account_id,
+                number=saved.source_id,
+                state=saved.state,
+                source_status=saved.source_status,
+                observed_at=saved.observed_at,
+                sent_on=day.astimezone(MSK).date() if day else None,
+                products=products,
+            )
+        )
+    if rows:
+        stmt = upsert(Posting).values(rows)
+        tx.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[Posting.account_id, Posting.number],
+                set_={
+                    key: getattr(stmt.excluded, key)
+                    for key in ("state", "source_status", "observed_at", "sent_on", "products")
+                },
+                where=Posting.observed_at <= stmt.excluded.observed_at,
+            )
+        )

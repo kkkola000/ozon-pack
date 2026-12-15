@@ -1,0 +1,180 @@
+{% extends 'base.html' %}
+{% from '_shipment_ui.html' import products %}
+{% macro movement(records, kind, label, color, empty, posting, sku) %}
+{% set styles = {'green':'ok', 'red':'err', 'blue':'accent'} %}
+{% set operation = 'Реализация' if kind == 'sale' else 'Возврат' %}
+{% for entry in records %}
+  <div class="rc-movement">
+    <div class="rc-status">
+      <span class="badge {{ styles[entry.color or color] }}">{{ entry.label or label }}{% if entry.quantity>1 %} · {{ entry.quantity }} шт.{% endif %}</span>
+      {% if account.active %}
+      <button type="button" class="rc-pencil" data-edit-status="{{ kind }}" data-version="{{ entry.version }}"
+              data-label="{{ entry.label or label }}" data-color="{{ entry.color or color }}" data-custom="{{ 1 if entry.label else 0 }}"
+              data-line="{{ posting }} · SKU {{ sku }} · Отчёт № {{ entry.number }} от {{ entry.day.strftime('%d.%m.%Y') }}"
+              aria-label="Изменить статус «{{ operation }}» для {{ posting }}, SKU {{ sku }}, отчёт № {{ entry.number }}"
+              title="Изменить статус">{{ icon('pencil') }}</button>
+      {% endif %}
+    </div>
+    <time class="muted small" datetime="{{ entry.day }}" title="Отчёт № {{ entry.number }} от {{ entry.day.strftime('%d.%m.%Y') }}">{{ entry.day.strftime('%d.%m.%Y') }}</time>
+  </div>
+{% else %}<span class="muted small">{{ empty }}</span>{% endfor %}
+{% endmacro %}
+{% macro context() %}
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="account_id" value="{{ account.id }}">
+{% endmacro %}
+{% macro period(since,until) %}
+{{ since.strftime('%d.%m.%Y') }} — {{ until.strftime('%d.%m.%Y') }}
+{% endmacro %}
+{% block content %}
+<section class="rc" data-reconciliation>
+  <div class="section-heading">
+    <div><p class="rc-kicker">Отчёты · Ozon</p><h1>Сверка</h1></div>
+    {% if account %}
+    <div class="rc-actions">
+      <form action="/reports/reconciliation" method="get" data-auto-filters>
+        <select name="account_id" aria-label="Кабинет Ozon">
+          {% for a in accounts %}<option value="{{ a.id }}" {% if a.id==account.id %}selected{% endif %}>Ozon · {{ a.title }}{% if not a.active %} · отключён{% endif %}</option>{% endfor %}
+        </select>
+      </form>
+      <button class="btn" type="button" data-open-import {% if not account.active %}disabled{% endif %}>{{ icon('file') }} Загрузить отчёт реализации</button>
+    </div>
+    {% endif %}
+  </div>
+  {% if not account %}
+    <div class="panel">Нет доступных кабинетов Ozon. {% if user.can('settings') %}<a href="/settings/accounts">Настроить кабинеты</a>{% endif %}</div>
+  {% else %}
+  {% set pending = sync and sync.status in ('queued','running','retrying') %}
+  <section class="panel rc-load" data-account="{{ account.id }}" data-pending="{{ 1 if pending else 0 }}">
+    <div>
+      <h2>Заказы Ozon</h2>
+      <div class="muted small" data-sync-summary role="status">
+        {% if not account.active %}Кабинет отключён. Доступен просмотр загруженных данных.
+        {% elif sync %}{{ sync_statuses[sync.status][0] }} · {{ period(sync.since,sync.until) }} · Отправлений {{ sync['items'] }}{% if sync.finished_at %} · {{ msk(sync.finished_at) }} МСК{% endif %}
+        {% else %}Загрузка только по кнопке. Ранее загруженные заказы сохраняются.{% endif %}
+      </div>
+    </div>
+    <form action="/api/v2/reconciliation/sync" method="post" data-load-orders class="rc-actions">
+      {{ context() }}
+      <fieldset class="rc-range"><legend>Период загрузки · МСК</legend><div>
+        <input type="date" name="since" aria-label="Загрузить с" value="{{ sync.since if sync else '' }}" min="2000-01-01" max="{{ today }}" required>
+        <span aria-hidden="true">—</span>
+        <input type="date" name="until" aria-label="Загрузить по" value="{{ sync.until if sync else '' }}" min="2000-01-01" max="{{ today }}" required>
+      </div></fieldset>
+      <button class="btn primary" type="submit" {% if pending or not account.active %}disabled{% endif %}>{{ icon('refresh') }} Загрузить заказы</button>
+    </form>
+  </section>
+  <p data-rc-notice class="notice {{ 'error' if sync and sync.status=='failed' else '' }}" role="status">{% if sync and sync.error %}{{ sync.error }}{% if sync.retry_at and pending %} · Повтор {{ msk(sync.retry_at) }} МСК{% endif %}{% endif %}</p>
+  <details class="rc-history">
+    <summary>Загруженные отчёты <span>{{ result.reports|length }}</span></summary>
+    {% for item in result.reports %}
+    <div class="rc-history-item">
+      <a href="{{ url(report=item.number,tab='all',q='',state='',since=None,until=None,page=1) }}"><b>{{ period(item.since,item.until) }}</b> · № {{ item.number }} от {{ item.issued_on.strftime('%d.%m.%Y') }}</a>
+      <span class="muted small">Отправлений {{ item.postings }} · Загружен {{ msk(item.uploaded_at) }} МСК</span>
+      <button type="button" class="btn small rc-danger" data-clear="{{ item.number }}" data-digest="{{ item.digest }}" data-period="{{ period(item.since,item.until) }}" {% if not account.active %}disabled{% endif %}>Очистить отчёт</button>
+    </div>
+    {% else %}<p class="small muted">Загрузите позаказный отчёт Ozon в формате XLSX.</p>{% endfor %}
+  </details>
+
+  <nav class="tabs" aria-label="Статус реализации">
+    {% for key,label in tabs.items() %}
+    <a class="tab {{ 'active' if filters.tab==key }}" href="{{ url(tab=key,page=1) }}" {% if filters.tab==key %}aria-current="page"{% endif %}>{{ label }} <span class="rc-count">{{ result.counts[key] }}</span></a>
+    {% endfor %}
+  </nav>
+  <form action="/reports/reconciliation" method="get" class="panel rc-filters" data-auto-filters>
+    <input type="hidden" name="account_id" value="{{ account.id }}"><input type="hidden" name="tab" value="{{ filters.tab }}">
+    <label>Месяц отчёта<select name="report">
+      <option value="">Все месяцы</option>
+      {% for item in result.reports %}<option value="{{ item.number }}" {% if item.number==filters.report %}selected{% endif %}>{{ item.since.strftime('%m.%Y') }} · № {{ item.number }}</option>{% endfor %}
+    </select></label>
+    <label>Статус Ozon<select name="state">
+      <option value="">Все статусы</option>
+      {% for key,info in states.items() if key not in ('all','review') %}<option value="{{ key }}" {% if key==filters.state %}selected{% endif %}>{{ info[0] }}</option>{% endfor %}
+      <option value="absent" {% if filters.state=='absent' %}selected{% endif %}>Нет в заказах</option>
+    </select></label>
+    <fieldset class="rc-range"><legend>Дата отправления</legend><div>
+      <input type="date" name="since" aria-label="Отправление с" value="{{ filters.since or '' }}">
+      <span aria-hidden="true">—</span>
+      <input type="date" name="until" aria-label="Отправление по" value="{{ filters.until or '' }}">
+    </div></fieldset>
+    <label class="rc-search">Поиск<input type="search" name="q" value="{{ filters.q }}" maxlength="256" placeholder="Номер, товар, артикул, SKU, ШК или статус"></label>
+    <a class="btn" href="/reports/reconciliation?account_id={{ account.id }}">Сбросить</a>
+  </form>
+  {% if filters.tab=='report_only' %}<p class="small muted">Нажмите на дату отправления, чтобы подставить её в период загрузки. Затем нажмите «Загрузить заказы».</p>{% endif %}
+  <section class="panel rc-results"><div class="table-scroll"><table>
+    <thead><tr><th>Фото / Товары</th><th>Номер отправления</th><th>Статус площадки</th><th>Реализация</th><th>Возврат</th></tr></thead>
+    <tbody>
+    {% for row in result.rows %}
+    {% for product in row.products %}
+    <tr>
+      <td>{{ products([product]) }}
+        {% if row.state and not product.from_api %}<div class="muted small">Этот SKU есть только в отчёте</div>{% endif %}
+      </td>
+      {% if loop.first %}
+      <td rowspan="{{ row.products|length }}"><b class="shipment-number">{{ row.number }}</b>
+        {% if row.day %}<div class="small muted">
+          {% if not row.state and account.active %}<button class="rc-day" type="button" data-pick-day="{{ row.day }}" title="Подставить дату в период загрузки">{{ row.day.strftime('%d.%m.%Y') }}</button>
+          {% else %}{{ row.day.strftime('%d.%m.%Y') }}{% endif %}
+        </div>{% endif %}
+      </td>
+      <td rowspan="{{ row.products|length }}">{% if row.state %}<span class="badge {{ states.get(row.state,states.unknown)[1] }}" title="{{ row.source_status }}">{{ states.get(row.state,states.unknown)[0] if row.state!='unknown' else row.source_status }}</span>
+        <div class="small muted">{{ msk(row.observed_at) }} МСК</div>
+        {% else %}<span class="muted small">Нет в загруженных заказах</span>{% endif %}</td>
+      {% endif %}
+      <td>{{ movement(product.sales, 'sale', 'Реализован', 'green', '—' if product.returned else 'Нет в отчёте', row.number, product.sku) }}</td>
+      <td>{{ movement(product.returns, 'return', 'Возвращен', 'red', '—', row.number, product.sku) }}</td>
+    </tr>
+    {% endfor %}
+    {% else %}<tr><td colspan="5" class="muted">{% if not sync and not result.reports %}Выберите период и загрузите заказы Ozon или отчёт реализации.{% else %}Нет отправлений по выбранным условиям.{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>
+    <div class="catalog-pagination"><span>Отправлений {{ result.counts[filters.tab] }} · Страница {{ result.page }} из {{ result.pages }}</span><div>
+      {% if result.page>1 %}<a class="btn" href="{{ url(page=result.page-1) }}">Назад</a>{% endif %}
+      {% if result.page<result.pages %}<a class="btn" href="{{ url(page=result.page+1) }}">Ещё</a>{% endif %}
+    </div></div>
+  </section>
+
+  <dialog data-import aria-labelledby="rc-upload-title">
+    <form action="/api/v2/reconciliation/import" method="post" enctype="multipart/form-data">
+      {{ context() }}
+      <h2 id="rc-upload-title">Загрузить отчёт реализации</h2>
+      <p>Кабинет <b>Ozon · {{ account.title }}</b></p>
+      <label>Позаказный отчёт Ozon · XLSX до 5 МБ<input name="file" type="file" accept=".xlsx" required></label>
+      <p class="notice error" role="alert"></p>
+      <div class="rc-actions"><button class="btn" type="button" data-dismiss>Отмена</button><button class="btn primary" type="submit">Загрузить</button></div>
+    </form>
+  </dialog>
+  <dialog data-status-editor aria-labelledby="rc-edit-title">
+    <form action="/api/v2/reconciliation/status" method="post">
+      {{ context() }}
+      <input type="hidden" name="version"><input type="hidden" name="kind">
+      <h2 id="rc-edit-title">Изменить статус</h2>
+      <p class="small muted" data-status-line></p>
+      <label>Название статуса<input type="text" name="label" maxlength="60" required autofocus autocomplete="off"></label>
+      <fieldset class="rc-colors">
+        <legend>Цвет отметки</legend>
+        {% for value,title in [('green','Зелёный'),('blue','Синий'),('red','Красный')] %}
+        <label><input type="radio" name="color" value="{{ value }}" required><span>{{ title }}</span></label>
+        {% endfor %}
+      </fieldset>
+      <p class="small muted">Изменится только отметка в сверке. Дата, количество и данные Ozon сохранятся.</p>
+      <p class="notice error" role="alert"></p>
+      <div class="rc-actions">
+        <button class="btn" type="button" data-dismiss>Отмена</button>
+        <button class="btn primary" type="submit">Сохранить</button>
+      </div>
+      <button class="rc-reset" type="submit" data-default-status formnovalidate hidden>Вернуть статус из отчёта</button>
+    </form>
+  </dialog>
+  <dialog data-delete aria-labelledby="rc-clear-title">
+    <form action="/api/v2/reconciliation/clear" method="post">
+      {{ context() }}<input type="hidden" name="number"><input type="hidden" name="digest">
+      <h2 id="rc-clear-title">Очистить отчёт реализации?</h2>
+      <p>Ozon · {{ account.title }} · <b data-report-name></b></p>
+      <p>Удалятся данные этого отчёта вместе с вашими статусами. Заказы Ozon и другие отчёты сохранятся. Отправления, которые были только в этом файле, исчезнут из сверки.</p>
+      <p class="notice error" role="alert"></p>
+      <div class="rc-actions"><button class="btn" type="button" data-dismiss autofocus>Отмена</button><button class="btn rc-danger" type="submit">Очистить отчёт</button></div>
+    </form>
+  </dialog>
+  {% endif %}
+</section>
+{% endblock %}

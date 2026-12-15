@@ -22,6 +22,7 @@ class AuthBodyLimit:
                 "/settings/accounts",
                 "/api/v2/catalog",
                 "/api/v2/orders/sync",
+                "/api/v2/reconciliation/",
                 "/orders/sync",
                 "/products/sync",
                 "/api/v2/system-update",
@@ -40,7 +41,7 @@ class AuthBodyLimit:
         }:
             # The workbook has its own compressed/expanded bounds; other catalogue commands stay small.
             limit = 4 * 1024 * 1024 + 65_536
-        if economics:
+        if economics or path == "/api/v2/reconciliation/import":
             limit = 5 * 1024 * 1024 + 65_536
         chunks, size = [], 0
         while True:

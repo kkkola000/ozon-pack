@@ -266,12 +266,18 @@
 
 `reports` или `logs` по экрану; изменение отчётной отсечки — owner/admin. Ссылки отправлений дополнительно требуют `orders`.
 
-Источник: [modules/reports/api.py](../../src/pack_v2/modules/reports/api.py).
+См. [modules/reports/api.py](../../src/pack_v2/modules/reports/api.py) и [modules/reconciliation/api.py](../../src/pack_v2/modules/reconciliation/api.py). Для сверки проверяются право `reports` и доступ к выбранному кабинету Ozon. Все POST требуют CSRF.
 
 | Метод | Путь | Обработчик |
 |---|---|---|
 | `GET` | `/reports` | `reports_redirect` на `/reports/shipped` с текущими фильтрами |
 | `GET` | `/reports/shipped` | `shipped` |
+| `GET` | `/reports/reconciliation` | `index` — отправления, фильтры, счётчики и отчёты |
+| `POST` | `/api/v2/reconciliation/sync` | `load` — ручной запрос заказов за период |
+| `GET` | `/api/v2/reconciliation/sync` | `status` — ход последней загрузки |
+| `POST` | `/api/v2/reconciliation/import` | `upload` — импорт XLSX |
+| `POST` | `/api/v2/reconciliation/status` | `edit_status` — изменение или сброс подписи и цвета операции по версии строки |
+| `POST` | `/api/v2/reconciliation/clear` | `clear` — очистка выбранного отчёта по номеру и отпечатку файла |
 | `GET` | `/reports/export.csv` | `export` |
 | `GET` | `/reports/returns` | `return_acts` |
 | `GET` | `/reports/returns/{act_id}` | `return_act` |

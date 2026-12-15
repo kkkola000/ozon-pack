@@ -65,6 +65,8 @@ from pack_v2.modules.orders.api import build_router as orders_router
 from pack_v2.modules.orders.public import Orders
 from pack_v2.modules.printing.api import build_router as printing_router
 from pack_v2.modules.printing.public import Printing
+from pack_v2.modules.reconciliation.api import build_router as reconciliation_router
+from pack_v2.modules.reconciliation.public import Reconciliation
 from pack_v2.modules.reports.api import build_router as reports_router
 from pack_v2.modules.reports.public import Reports
 from pack_v2.modules.returns.api import build_router as returns_router
@@ -81,7 +83,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0035_staff_accounts"
+SCHEMA_REVISION = "0036_reconciliation"
 
 
 def create_app(
@@ -222,6 +224,7 @@ def create_app(
     app.state.reports = Reports(
         db, app.state.connections, app.state.assembly, app.state.orders, app.state.identity
     )
+    app.state.reconciliation = Reconciliation(db, app.state.connections, app.state.catalog)
     app.state.economics = Economics(db)
     app.state.readiness.on_complete = app.state.reports.capture
     app.state.assembly.on_complete = app.state.reports.capture
@@ -384,6 +387,7 @@ def create_app(
     app.include_router(build_router())
     app.include_router(staff_router())
     app.include_router(returns_router())
+    app.include_router(reconciliation_router())
     app.include_router(reports_router())
     app.include_router(economics_router())
     app.include_router(connections_router())

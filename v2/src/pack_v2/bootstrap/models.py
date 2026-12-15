@@ -13,5 +13,6 @@ def load_models() -> None:
     from pack_v2.modules.operations import models as operation_models  # noqa: F401
     from pack_v2.modules.orders import models as order_models  # noqa: F401
     from pack_v2.modules.printing import models as printing_models  # noqa: F401
+    from pack_v2.modules.reconciliation import models as reconciliation_models  # noqa: F401
     from pack_v2.modules.reports import models as report_models  # noqa: F401
     from pack_v2.modules.returns import models as return_models  # noqa: F401

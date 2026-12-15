@@ -20,6 +20,7 @@ MODULES = (
     Module("documents", "Документы и стикеры", "sticker_archive"),
     Module("printing", "Печать", "local_dispatch"),
     Module("reports", "Отчёты", "completed_assembly"),
+    Module("reconciliation", "Сверка", "manual_ozon_reports"),
     Module("economics", "Экономика", "monthly_reports"),
     Module("system_update", "Обновление панели", "native_systemd"),
 )

@@ -56,6 +56,7 @@ from pack_v2.modules.marking.public import Marking
 from pack_v2.modules.operations.public import Operations
 from pack_v2.modules.orders.public import Orders
 from pack_v2.modules.printing.public import Printing
+from pack_v2.modules.reconciliation.public import Reconciliation
 from pack_v2.modules.reports.public import Reports
 from pack_v2.modules.returns.public import Returns
 from pack_v2.modules.system_update.protocol import runtime_guard
@@ -115,6 +116,7 @@ def worker(
     operations: Operations | None = None,
     assembly: Assembly | None = None,
     updates_state_dir: Path | None = None,
+    reconciliation: Reconciliation | None = None,
 ) -> None:
     # Instance writes use durable dispatch intents and reconcile ambiguous outcomes.
     queue, stopped = Queue(db), threading.Event()
@@ -161,6 +163,7 @@ def worker(
                     "reports.backfill": reports,
                     "catalog.sync": catalog,
                     "orders.sync": orders,
+                    "reconciliation.sync": reconciliation,
                     "orders.operation": operations,
                     "instances.discover": instance_data,
                     "instances.submit": instance_data,
@@ -436,6 +439,7 @@ def main(argv: list[str] | None = None) -> int:
                     returns=returns,
                     returns_minutes=settings.returns_sync_minutes,
                     reports=reports,
+                    reconciliation=Reconciliation(db, connections, catalog),
                     operations=operations,
                     assembly=assembly,
                     updates_state_dir=settings.updates_state_dir if settings.updates_enabled else None,
