@@ -7,6 +7,7 @@
   const key = 'pack-v2:update-request:' + document.body.dataset.downloadUser;
   const labels = {idle:'Готово к проверке',queued:'Ожидает запуска',running:'Выполняется',succeeded:'Завершено',failed:'Ошибка'};
   const dates = new Intl.DateTimeFormat('ru-RU', {timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const checkDate = new Intl.DateTimeFormat('ru-RU', {timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'});
   let value = null, pending = null, sending = false, timer = null, paused = false;
   try { pending = JSON.parse(sessionStorage.getItem(key)); } catch (_) {}
   const uuid = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,c=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16));
@@ -41,6 +42,14 @@
     showCommit('[data-available-sha]', state?.available?.commit);
     root.querySelector('[data-update-candidate]').hidden =
       !!state?.available && state.available.commit === state.current_commit && !state.maintenance;
+    const checked = root.querySelector('[data-update-checked]');
+    const checkedAt = Date.parse(state?.checked_at);
+    checked.hidden = !Number.isFinite(checkedAt);
+    if (!checked.hidden) {
+      const time = checked.querySelector('time');
+      time.dateTime = state.checked_at;
+      time.textContent = checkDate.format(checkedAt);
+    }
     root.querySelector('[data-update-assemblies]').textContent=data.active_assemblies===null?'Не удалось проверить активные сборки':`Активных сборок: ${data.active_assemblies}`;
     const list=root.querySelector('[data-update-log]');list.replaceChildren();
     for(const item of state?.log||[]) {

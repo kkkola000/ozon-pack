@@ -1,5 +1,6 @@
 import json
 import shutil
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from test_system_update import updater as updater  # noqa: F401
 
 from pack_v2 import __version__
 from pack_v2.modules.system_update import protocol
+from pack_v2.modules.system_update.diagnostics import MSK
 
 
 @pytest.fixture
@@ -42,6 +44,8 @@ def test_owner_checks_updates_runs_and_recovers_progress_after_reload(update_pag
     expect(check).to_be_enabled()
     current = page.locator("[data-current-sha] code")
     candidate = page.locator("[data-available-sha] code")
+    checked = page.locator("[data-update-checked]")
+    expect(checked).to_be_hidden()
     expect(current).to_be_hidden()
     expect(candidate).to_be_hidden()
     selected = page.locator(".tabs .tab.active").bounding_box()
@@ -58,6 +62,9 @@ def test_owner_checks_updates_runs_and_recovers_progress_after_reload(update_pag
     )
     protocol.write(directory / "status.json", state)
     expect(install).to_be_enabled()
+    local_time = datetime.fromisoformat(state["checked_at"]).astimezone(MSK)
+    expect(checked).to_be_visible()
+    expect(checked).to_have_text(f"Последняя проверка · {local_time:%d.%m.%Y, %H:%M} МСК")
     expect(current).to_have_text("a" * 40)
     expect(candidate).to_have_text("b" * 40)
     expect(candidate).to_be_visible()
