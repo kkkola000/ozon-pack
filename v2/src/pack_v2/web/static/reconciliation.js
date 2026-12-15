@@ -85,7 +85,6 @@
       validate();
       start.focus();
       root.scrollIntoView({block:'center'});
-      message('Выбрано ' + day(since.value) + '. Нажмите «Загрузить заказы».');
     });
   });
   function open(dialog) {
@@ -147,9 +146,13 @@
   const restore = editor.querySelector('[data-default-status]');
   document.querySelectorAll('[data-edit-status]').forEach(button => {
     button.addEventListener('click', () => {
-      const {editStatus, version, label, color, custom, line} = button.dataset;
+      const {editStatus, version, label, color, custom, line, posting, sku} = button.dataset;
       const fields = editor.querySelector('form').elements;
       fields.version.value = version;
+      fields.version.disabled = !version;
+      fields.posting.value = posting || '';
+      fields.sku.value = sku || '';
+      restore.textContent = posting ? 'Снять ручную отметку' : 'Вернуть статус из отчёта';
       fields.kind.value = editStatus;
       fields.label.value = label;
       fields.color.value = color;

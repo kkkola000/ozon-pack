@@ -336,6 +336,12 @@ def test_staff_can_only_see_and_change_assigned_reports(
         form = dict(csrf=csrf, number="200", digest=sha256(data).hexdigest())
         assert c.post(API + "/clear", data=dict(form, account_id=str(other))).status_code == 403
         assert c.get(API + "/clear-orders/preview", params={"account_id": str(other)}).status_code == 403
+        mark = dict(
+            csrf=csrf, posting="59511155-0034-1", sku=SKU, kind="return", label="Уточнить", color="red"
+        )
+        assert c.post(API + "/status", data=dict(mark, account_id=str(other))).status_code == 403
+        assert c.post(API + "/status", data=dict(mark, account_id=str(allowed))).status_code == 200
+        assert "Уточнить" in c.get(PAGE, params={"tab": "document"}).text
         clear_form = dict(form, account_id=str(other), scope="all")
         assert c.post(API + "/clear-orders", data=clear_form).status_code == 403
         preview = c.get(API + "/clear-orders/preview", params={"account_id": str(allowed)}).json()
@@ -532,22 +538,23 @@ def test_period_in_browser_preserves_tab_and_refreshes_counts_without_ozon(
     counter("missing", 1)
     page.get_by_role("link", name="Период загрузки").click()
     counter("all", 1)
-    counter("sold", 0)
+    counter("document", 0)
     counter("missing", 1)
     expect(page.locator(".rc-results .shipment-number")).to_have_text(OTHER)
     page.locator(".rc-period [name=since]").fill("2025-10-27")
     counter("all", 2)
     page.locator(".rc-period [name=until]").fill("2025-10-27")
     counter("missing", 0)
-    counter("report_only", 1)
-    counter("sold", 1)
+    counter("document", 1)
     expect(page.locator(".rc-results .shipment-number")).to_have_count(0)
-    page.locator("[data-rc-count=sold]").click()
+    page.locator("[data-rc-count=document]").click()
+    page.locator(".rc-filters [name=operation]").select_option("sold")
+    expect(page.locator(".rc-filters [name=operation]")).to_have_value("sold")
     expect(page.locator(".rc-results .shipment-number")).to_have_text(NUMBER)
     page.locator(".rc-period [name=basis]").select_option("report")
-    counter("sold", 0)
+    counter("document", 0)
     page.get_by_role("link", name="Все даты").click()
-    counter("sold", 1)
+    counter("document", 1)
     page.locator(".rc-period [name=since]").fill("2025-12-02")
     counter("missing", 0)
     page.locator(".rc [name=account_id]:is(select)").select_option(str(other))
@@ -574,6 +581,11 @@ def test_filtered_total_precedes_pagination_and_cabinet_scope(service, setup_ord
     )
     assert len(filtered["rows"]) == 1 and filtered["pages"] == 2
     assert filtered["counts"] == dict(all=51, sold=51, returned=0, both=0, missing=0, report_only=51)
+    last = service.listing(owner, account, operation="report_only", tab="document", page=2)
+    assert last["tab_counts"] == dict(all=51, document=51, missing=0)
+    assert len(last["rows"]) == 1 and last["pages"] == 2
+    with pytest.raises(DomainError):
+        service.listing(owner, account, operation="invalid")
     none = service.listing(owner, account, basis="report", until=date(2025, 12, 1), page=2)
     assert none["page"] == 1 and not any(none["counts"].values())
 
@@ -682,7 +694,7 @@ def test_clear_orders_dialog_in_browser(order_page, workspace, client, service, 
     trigger.click()
     submit.click()
     expect(page.locator("[data-order-count]")).to_have_text("1")
-    expect(page.locator("[data-rc-count=report_only]")).to_have_text("1")
+    expect(page.locator("[data-rc-count=document]")).to_have_text("1")
     page.set_viewport_size({"width": 390, "height": 844})
     for field in ["since", "until"]:
         page.locator(f"[data-load-orders] input[name={field}]").fill("")
@@ -696,4 +708,126 @@ def test_clear_orders_dialog_in_browser(order_page, workspace, client, service, 
     expect(page.locator("[data-order-count]")).to_have_text("0")
     expect(page.locator(".rc-results")).to_contain_text("Нет в загруженных заказах")
     expect(page.locator(".rc-results")).to_contain_text("Реализован")
+    assert len(remote.calls) == calls
+
+
+def test_manual_marks_follow_sku_and_never_replace_ozon_or_excel(service, workspace, owner, db, client):
+    _, account, other, remote = workspace
+    client.app.state.reconciliation = service
+    remote.postings = [posting(NUMBER, in_process_at="2025-10-27T08:00:00Z")]
+    for cabinet in (account, other):
+        service.request(owner, cabinet, DAY, DAY)
+        service.perform(Queue(db).claim())
+    calls = len(remote.calls)
+    before = counts(db)
+    form = dict(
+        csrf=client.get("/api/v2/me").json()["csrf"],
+        account_id=str(account),
+        posting=NUMBER,
+        sku=SKU,
+        kind="sale",
+        label="Оплачено отдельно",
+        color="blue",
+    )
+
+    def save(**changes):
+        return client.post(API + "/status", data={**form, **changes}).status_code
+
+    def view(**filters):
+        return service.listing(owner, account, **filters)
+
+    def product():
+        return next(p for p in view()["rows"][0]["products"] if p["sku"] == SKU)
+
+    assert save(csrf="wrong") == 403
+    assert save(sku="nonexistent") == 409
+    assert save(posting="nonexistent") == 409
+    assert save(sku="") == 400
+    assert save(color="bad") == 400
+    assert save(label="   ") == 400
+    assert save(reset="true") == 409
+    assert save() == 200
+    assert save() == 409
+    assert view(tab="missing")["rows"] == []
+    assert view(tab="document", q="оплачено", since=DAY, until=DAY)["tab_counts"] == dict(
+        all=1, document=1, missing=0
+    )
+    assert view(operation="sold")["rows"][0]["number"] == NUMBER
+    assert view(basis="report", since=DAY, until=DAY)["tab_counts"]["document"] == 1
+    assert view(basis="report", since=date(2025, 10, 28))["tab_counts"]["all"] == 0
+    assert service.listing(owner, other)["tab_counts"] == dict(all=1, document=0, missing=1)
+    first = product()["sales"][0]
+    assert first["manual"] and first["color"] == "blue" and product()["sold"] == 0
+    assert save(version=str(first["version"]), account_id=str(other)) == 409
+    assert save(version=str(first["version"]), label="Подтверждено") == 200
+    assert save(version=str(first["version"]), reset="true") == 409
+    assert save(kind="return", sku="6225436164", label="Возврат проверен", color="red") == 200
+    assert view(operation="both")["tab_counts"] == dict(all=1, document=1, missing=0)
+    assert not view(operation="sold")["rows"]
+    assert not product()["returns"]
+    assert view()["reports"] == []
+    data = report([(NUMBER, SKU, 1, None)], 10, "100")
+    service.upload(owner, account, data)
+    official, manual = product()["sales"]
+    assert official["number"] == "100" and official["quantity"] == 1 and not official["label"]
+    assert manual["manual"] and manual["label"] == "Подтверждено"
+    assert view(report="100", operation="both")["tab_counts"]["document"] == 1
+    assert save(version=str(manual["version"]), reset="true") == 200
+    assert product()["sales"] == [official]
+    service.clear(owner, account, "100", sha256(data).hexdigest())
+    assert view(operation="returned")["tab_counts"]["document"] == 1
+    assert counts(db) == before and len(remote.calls) == calls
+    remote.postings[0]["products"] = remote.postings[0]["products"][:1]
+    service.request(owner, account, DAY, DAY)
+    service.perform(Queue(db).claim())
+    assert view()["tab_counts"] == dict(all=1, document=0, missing=1)
+    assert not view(q="Возврат проверен")["rows"]
+
+
+def test_document_tabs_and_manual_status_in_browser(order_page, workspace, client, service, owner, db):
+    _, account, _, remote = workspace
+    client.app.state.reconciliation = service
+    service.upload(owner, account, report([(NUMBER, SKU, 1, None)]))
+    remote.postings = [posting(OTHER, in_process_at="2025-10-27T08:00:00Z")]
+    service.request(owner, account, DAY, DAY)
+    service.perform(Queue(db).claim())
+    calls = len(remote.calls)
+    page = order_page
+    page.goto(f"http://testserver{PAGE}?account_id={account}&tab=missing")
+    tabs = page.locator(".rc .tabs .tab")
+    expect(tabs).to_have_text(["Все 2", "Есть в документе 1", "Нет в документе 1"])
+    expect(page.locator(".rc-results [data-edit-status]")).to_have_count(4)
+    pencil = page.locator(f'[data-posting="{OTHER}"][data-sku="{SKU}"][data-edit-status=return]')
+    pencil.click()
+    editor = page.locator("dialog[data-status-editor]")
+    expect(editor.locator("[name=label]")).to_have_value("")
+    expect(editor.locator("[data-default-status]")).to_be_hidden()
+    editor.locator("[name=label]").fill("Удержание")
+    editor.locator("[value=blue]").check()
+    editor.locator("button.primary").click()
+    expect(tabs).to_have_text(["Все 2", "Есть в документе 2", "Нет в документе 0"])
+    expect(page.locator(".rc-results .shipment-number")).to_have_count(0)
+    tabs.nth(1).click()
+    expect(page.locator(".rc-results .badge.accent")).to_have_text("Удержание")
+    expect(page.locator(".rc-results time")).to_have_count(1)
+    operation = page.locator(".rc-filters [name=operation]")
+    operation.select_option("returned")
+    expect(tabs).to_have_text(["Все 1", "Есть в документе 1", "Нет в документе 0"])
+    expect(page.locator(".rc-results .shipment-number")).to_have_text(OTHER)
+    pencil.click()
+    expect(editor.locator("[name=label]")).to_have_value("Удержание")
+    editor.get_by_role("button", name="Снять ручную отметку").click()
+    expect(tabs).to_have_text(["Все 0", "Есть в документе 0", "Нет в документе 0"])
+    operation.select_option("all")
+    expect(tabs).to_have_text(["Все 2", "Есть в документе 1", "Нет в документе 1"])
+    expect(page.locator(".rc-results .shipment-number")).to_have_text(NUMBER)
+    page.locator("[data-edit-status=return]").click()
+    editor.locator("[name=label]").fill("Уточнить возврат")
+    editor.locator("button.primary").click()
+    expect(page.locator(".rc-results .badge.err")).to_have_text("Уточнить возврат")
+    expect(page.locator(".rc-results time")).to_have_text("02.12.2025")
+    operation.select_option("both")
+    expect(page.locator(".rc-results .shipment-number")).to_have_text(NUMBER)
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert len(remote.calls) == calls

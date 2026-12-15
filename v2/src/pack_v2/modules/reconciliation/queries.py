@@ -2,15 +2,16 @@
 
 from collections import defaultdict
 
-from sqlalchemy import and_, cast, column, func, or_, select
+from sqlalchemy import String, and_, cast, column, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 
 from pack_v2.integrations.public import ExternalReference
 from pack_v2.shared.errors import DomainError
 
-from .models import Posting, Statement, StatementLine
+from .models import ManualStatus, Posting, Statement, StatementLine
 
-TABS = {
+TABS = {"all": "Все", "document": "Есть в документе", "missing": "Нет в документе"}
+OPERATIONS = {
     "all": "Все отправления",
     "sold": "Только реализация",
     "both": "Обе операции",
@@ -30,12 +31,49 @@ def _within(day, since, until):
     return conditions
 
 
+def product_exists(account_id, number, sku, *scope):
+    """Match a real product from either visible source, including report-only SKUs."""
+    ozon = select(1).where(
+        Posting.account_id == account_id,
+        Posting.number == number,
+        Posting.products.contains(func.jsonb_build_array(func.jsonb_build_object("sku", cast(sku, String)))),
+    )
+    excel = select(1).where(
+        StatementLine.account_id == account_id,
+        StatementLine.number == number,
+        StatementLine.sku == sku,
+        *scope,
+    )
+    return or_(ozon.exists(), excel.exists())
+
+
+def _manual_statuses(account_id, scope, q):
+    marks = select(
+        ManualStatus.number,
+        func.bool_or(ManualStatus.kind == "sale").label("sold"),
+        func.bool_or(ManualStatus.kind == "return").label("returned"),
+    )
+    if q:
+        marks = marks.add_columns(
+            func.bool_or(ManualStatus.label.icontains(q, autoescape=True)).label("found")
+        )
+    return (
+        marks.where(
+            ManualStatus.account_id == account_id,
+            product_exists(account_id, ManualStatus.number, ManualStatus.sku, *scope),
+        )
+        .group_by(ManualStatus.number)
+        .subquery()
+    )
+
+
 def listing(
     tx,
     catalog,
     account_id,
     *,
     tab="all",
+    operation="all",
     report="",
     state="",
     basis="shipment",
@@ -46,7 +84,13 @@ def listing(
 ):
     if basis not in ("shipment", "report"):
         raise DomainError("Выберите дату отправления или дату отчёта")
-    if tab not in TABS or (since and until and since > until) or not 1 <= page <= 10000 or len(q) > 256:
+    if (
+        (tab not in TABS and tab not in OPERATIONS)
+        or operation not in OPERATIONS
+        or (since and until and since > until)
+        or not 1 <= page <= 10000
+        or len(q) > 256
+    ):
         raise DomainError("Проверьте фильтры сверки")
     reports = list(
         tx.scalars(
@@ -96,6 +140,7 @@ def listing(
         )
     sales = sales.where(*scope).group_by(StatementLine.number).subquery()
     api = select(Posting).where(Posting.account_id == account_id).subquery()
+    marks = _manual_statuses(account_id, scope, q)
     number = func.coalesce(api.c.number, sales.c.number)
     day = func.coalesce(sales.c.sent_on, api.c.sent_on)
     joined = select(
@@ -105,9 +150,11 @@ def listing(
         api.c.source_status,
         api.c.observed_at,
         api.c.products,
-        sales.c.sold,
-        sales.c.returned,
-    ).select_from(api.join(sales, api.c.number == sales.c.number, full=True))
+        or_(func.coalesce(sales.c.sold, False), func.coalesce(marks.c.sold, False)).label("sold"),
+        or_(func.coalesce(sales.c.returned, False), func.coalesce(marks.c.returned, False)).label("returned"),
+    ).select_from(
+        api.join(sales, api.c.number == sales.c.number, full=True).outerjoin(marks, marks.c.number == number)
+    )
     if selected:
         # A November sale can refer to an October shipment. Keep it in the selected report.
         joined = joined.where(
@@ -143,6 +190,7 @@ def listing(
         search = [
             number.icontains(q, autoescape=True),
             sales.c.found,
+            marks.c.found,
             product_found,
         ]
         cards = catalog.cards(tx, account_id, catalog.code_offers(tx, q, account_id))
@@ -157,24 +205,31 @@ def listing(
         "sold": and_(rows.c.sold, ~rows.c.returned),
         "returned": and_(~rows.c.sold, rows.c.returned),
         "both": and_(rows.c.sold, rows.c.returned),
-        "missing": rows.c.sold.is_(None),
+        "missing": and_(~rows.c.sold, ~rows.c.returned),
         "report_only": rows.c.state.is_(None),
     }
+    criteria = [flags[operation]] if operation != "all" else []
     totals = (
         tx.execute(
             select(
                 func.count().label("all"),
                 *(func.count().filter(flag).label(key) for key, flag in flags.items()),
-            ).select_from(rows)
+            )
+            .select_from(rows)
+            .where(*criteria)
         )
         .mappings()
         .one()
     )
-    pages = max(1, (totals[tab] + PAGE_SIZE - 1) // PAGE_SIZE)
+    tab_counts = dict(
+        all=totals["all"], document=totals["all"] - totals["missing"], missing=totals["missing"]
+    )
+    count = tab_counts[tab] if tab in TABS else totals[tab]
+    pages = max(1, (count + PAGE_SIZE - 1) // PAGE_SIZE)
     page = min(page, pages)
-    query = select(rows)
+    query = select(rows).where(*criteria)
     if tab != "all":
-        query = query.where(flags[tab])
+        query = query.where(~flags["missing"] if tab == "document" else flags[tab])
     items = [
         dict(row)
         for row in tx.execute(
@@ -186,15 +241,29 @@ def listing(
     if items:
         _details(tx, catalog, account_id, scope, items)
     order_count = tx.scalar(select(func.count()).select_from(Posting).where(Posting.account_id == account_id))
-    return dict(reports=reports, rows=items, counts=totals, page=page, pages=pages, order_count=order_count)
+    return dict(
+        reports=reports,
+        rows=items,
+        counts=totals,
+        tab_counts=tab_counts,
+        page=page,
+        pages=pages,
+        order_count=order_count,
+    )
 
 
 def _details(tx, catalog, account_id, scope, items):
+    numbers = [item["number"] for item in items]
+    marks = defaultdict(list)
+    for mark in tx.scalars(
+        select(ManualStatus).where(ManualStatus.account_id == account_id, ManualStatus.number.in_(numbers))
+    ):
+        marks[mark.number, mark.sku].append(mark)
     by_posting = defaultdict(list)
     for row, issued_on in tx.execute(
         select(StatementLine, Statement.issued_on)
         .join(Statement)
-        .where(*scope, StatementLine.number.in_([item["number"] for item in items]))
+        .where(*scope, StatementLine.number.in_(numbers))
         .order_by(StatementLine.sku, StatementLine.statement)
     ):
         by_posting[row.number].append((row, issued_on))
@@ -245,6 +314,11 @@ def _details(tx, catalog, account_id, scope, items):
         for sku in products:
             for key, values in movements[sku].items():
                 products[sku][key] = sorted(values, key=lambda item: item["day"], reverse=True)
+            for mark in marks[item["number"], sku]:
+                key = "sales" if mark.kind == "sale" else "returns"
+                products[sku][key].append(
+                    dict(manual=True, label=mark.label, color=mark.color, version=mark.version)
+                )
             refs[sku] = (ExternalReference("sku", sku, True),)
     matches = catalog.match_offers(tx, account_id, refs)
     cards = catalog.cards(tx, account_id, {match.offer_id for match in matches.values() if match.offer_id})

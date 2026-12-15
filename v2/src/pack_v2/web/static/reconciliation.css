@@ -1,7 +1,7 @@
-.rc-kicker { margin:0 0 8px; color:var(--muted); font-size:10px; font-weight:650; letter-spacing:.17em; text-transform:uppercase; }
 .rc-load, .rc-actions, .rc-filters, .rc-history-item, .rc-range>div { display:flex; align-items:center; flex-wrap:wrap; gap:12px; min-width:0; }
 .rc-load { justify-content:space-between; gap:20px; }
-.rc-load h2 { margin:0 0 5px; }
+.rc-load h2 { margin:0; }
+.rc-load [data-sync-summary]:has(span) { margin-top:5px; }
 .rc-load .rc-actions, .rc-filters { align-items:flex-end; }
 .rc .rc-actions form { min-width:0; max-width:100%; }
 .rc .rc-actions select { width:225px; }
@@ -12,9 +12,11 @@
 .rc label { display:grid; gap:6px; min-width:0; }
 .rc .rc-range input[type=date] { width:141px; min-width:0; height:40px; font-size:12px; padding:8px 27px 8px 9px; }
 .rc .rc-filters :is(select,input[type=search]) { font-size:13px; width:100%; height:40px; }
-.rc-filters>label { flex:1 1 160px; }
+.rc-filters>label { flex:1 1 175px; }
+.rc-filters>label:has([name=operation]) { flex-basis:222px; }
 .rc-filters>label.rc-search { flex:2 1 240px; }
-.rc-history { margin:18px 0 24px; font-size:13px; }
+.rc-load + .notice:empty + .rc-filters { margin-top:18px; }
+.rc-history { margin:18px 0 20px; font-size:13px; }
 .rc-history summary { color:var(--muted); cursor:pointer; width:fit-content; }
 .rc-history summary span { font-weight:650; color:var(--text); margin-left:5px; }
 .rc-history-item { padding:12px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }

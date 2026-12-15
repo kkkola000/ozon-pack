@@ -1,23 +1,29 @@
 {% extends 'base.html' %}
 {% from '_shipment_ui.html' import products %}
-{% macro movement(records, kind, label, color, empty, posting, sku) %}
+{% macro movement(records, kind, label, color, posting, sku) %}
 {% set styles = {'green':'ok', 'red':'err', 'blue':'accent'} %}
 {% set operation = 'Реализация' if kind == 'sale' else 'Возврат' %}
-{% for entry in records %}
+{% for entry in records or [none] %}
+  {% set manual = not entry or entry.get('manual') %}
+  {% set source = '' if manual else ' · Отчёт № ' ~ entry.number ~ ' от ' ~ entry.day.strftime('%d.%m.%Y') %}
   <div class="rc-movement">
     <div class="rc-status">
-      <span class="badge {{ styles[entry.color or color] }}">{{ entry.label or label }}{% if entry.quantity>1 %} · {{ entry.quantity }} шт.{% endif %}</span>
+      {% if entry %}
+      <span class="badge {{ styles[entry.color or color] }}">{{ entry.label or label }}{% if not manual and entry.quantity>1 %} · {{ entry.quantity }} шт.{% endif %}</span>
+      {% else %}<span class="muted">—</span>{% endif %}
       {% if account.active %}
-      <button type="button" class="rc-pencil" data-edit-status="{{ kind }}" data-version="{{ entry.version }}"
-              data-label="{{ entry.label or label }}" data-color="{{ entry.color or color }}" data-custom="{{ 1 if entry.label else 0 }}"
-              data-line="{{ posting }} · SKU {{ sku }} · Отчёт № {{ entry.number }} от {{ entry.day.strftime('%d.%m.%Y') }}"
-              aria-label="Изменить статус «{{ operation }}» для {{ posting }}, SKU {{ sku }}, отчёт № {{ entry.number }}"
-              title="Изменить статус">{{ icon('pencil') }}</button>
+      <button type="button" class="rc-pencil" data-edit-status="{{ kind }}" data-version="{{ entry.version if entry else '' }}"
+              {% if manual %}data-posting="{{ posting }}" data-sku="{{ sku }}"{% endif %}
+              data-label="{{ (entry.label or label) if entry else '' }}" data-color="{{ (entry and entry.color) or color }}" data-custom="{{ 1 if entry and entry.label else 0 }}"
+              data-line="{{ posting }} · SKU {{ sku }}{{ source }}"
+              aria-label="{{ 'Изменить' if entry else 'Добавить' }} статус «{{ operation }}» для {{ posting }}, SKU {{ sku }}{{ source }}"
+              title="{{ 'Изменить' if entry else 'Добавить' }} статус">{{ icon('pencil') }}</button>
       {% endif %}
     </div>
-    <time class="muted small" datetime="{{ entry.day }}" title="Отчёт № {{ entry.number }} от {{ entry.day.strftime('%d.%m.%Y') }}">{{ entry.day.strftime('%d.%m.%Y') }}</time>
+    {% if entry and manual %}<span class="small muted">Вручную</span>
+    {% elif entry %}<time class="muted small" datetime="{{ entry.day }}" title="Отчёт № {{ entry.number }} от {{ entry.day.strftime('%d.%m.%Y') }}">{{ entry.day.strftime('%d.%m.%Y') }}</time>{% endif %}
   </div>
-{% else %}<span class="muted small">{{ empty }}</span>{% endfor %}
+{% endfor %}
 {% endmacro %}
 {% macro context() %}
 <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -29,11 +35,11 @@
 {% block content %}
 <section class="rc" data-reconciliation>
   <div class="section-heading">
-    <div><p class="rc-kicker">Отчёты · Ozon</p><h1>Сверка</h1></div>
+    <h1>Сверка</h1>
     {% if account %}
     <div class="rc-actions">
       <form action="/reports/reconciliation" method="get" data-auto-filters>
-        {% for key in ('basis','since','until','tab','state','q') if filters[key] %}
+        {% for key in ('basis','since','until','tab','operation','state','q') if filters[key] %}
         <input type="hidden" name="{{ key }}" value="{{ filters[key] }}">
         {% endfor %}
         <select name="account_id" aria-label="Кабинет Ozon">
@@ -52,9 +58,8 @@
     <div>
       <h2>Заказы Ozon <span class="rc-count" data-order-count title="Всего отправлений Ozon в сверке">{{ result.order_count }}</span></h2>
       <div class="muted small" data-sync-summary role="status">
-        {% if not account.active %}Кабинет отключён. Доступен просмотр загруженных данных.
-        {% elif sync %}Последняя загрузка · {{ sync_statuses[sync.status][0] }} · {{ period(sync.since,sync.until) }} · Отправлений {{ sync['items'] }}{% if sync.finished_at %} · {{ msk(sync.finished_at) }} МСК{% endif %}
-        {% else %}Загрузка только по кнопке. Ранее загруженные заказы сохраняются.{% endif %}
+        {% if not account.active %}Кабинет отключён
+        {% elif sync %}<span title="{{ period(sync.since,sync.until) }} · Отправлений {{ sync['items'] }}">{{ sync_statuses[sync.status][0] }}{% if sync.finished_at %} · {{ msk(sync.finished_at) }} МСК{% endif %}</span>{% endif %}
       </div>
     </div>
     <form action="/api/v2/reconciliation/sync" method="post" data-load-orders class="rc-actions">
@@ -69,16 +74,18 @@
     </form>
   </section>
   <p data-rc-notice class="notice {{ 'error' if sync and sync.status=='failed' else '' }}" role="status">{% if sync and sync.error %}{{ sync.error }}{% if sync.retry_at and pending %} · Повтор {{ msk(sync.retry_at) }} МСК{% endif %}{% endif %}</p>
+  {% if result.reports %}
   <details class="rc-history">
     <summary>Загруженные отчёты <span>{{ result.reports|length }}</span></summary>
     {% for item in result.reports %}
     <div class="rc-history-item">
-      <a href="{{ url(report=item.number,tab='all',q='',state='',since=None,until=None,page=1) }}"><b>{{ period(item.since,item.until) }}</b> · № {{ item.number }} от {{ item.issued_on.strftime('%d.%m.%Y') }}</a>
+      <a href="{{ url(report=item.number,tab='all',operation='all',q='',state='',since=None,until=None,page=1) }}"><b>{{ period(item.since,item.until) }}</b> · № {{ item.number }} от {{ item.issued_on.strftime('%d.%m.%Y') }}</a>
       <span class="muted small">Отправлений {{ item.postings }} · Загружен {{ msk(item.uploaded_at) }} МСК</span>
       <button type="button" class="btn small rc-danger" data-clear="{{ item.number }}" data-digest="{{ item.digest }}" data-period="{{ period(item.since,item.until) }}" {% if not account.active %}disabled{% endif %}>Очистить отчёт</button>
     </div>
-    {% else %}<p class="small muted">Загрузите позаказный отчёт Ozon в формате XLSX.</p>{% endfor %}
+    {% endfor %}
   </details>
+  {% endif %}
 
   <form action="/reports/reconciliation" method="get" class="panel rc-filters" data-auto-filters>
     <input type="hidden" name="account_id" value="{{ account.id }}"><input type="hidden" name="tab" value="{{ filters.tab }}">
@@ -101,13 +108,13 @@
         {% endif %}
       </div>
       <span class="rc-invalid small" role="alert">Дата окончания периода раньше даты начала.</span>
-      {% if filters.basis=='report' %}
-      <span class="muted small">Операции отбираются по дате в шапке отчёта. Для «Нет в отчёте» используется дата отправления.</span>
-      {% endif %}
     </div>
     <label>Месяц отчёта<select name="report">
       <option value="">Все месяцы</option>
       {% for item in result.reports %}<option value="{{ item.number }}" {% if item.number==filters.report %}selected{% endif %}>{{ item.since.strftime('%m.%Y') }} · № {{ item.number }}</option>{% endfor %}
+    </select></label>
+    <label>Операция<select name="operation">
+      {% for key,title in operations.items() %}<option value="{{ key }}" {% if key==filters.operation %}selected{% endif %}>{{ title }}</option>{% endfor %}
     </select></label>
     <label>Статус Ozon<select name="state">
       <option value="">Все статусы</option>
@@ -118,12 +125,11 @@
     <label class="rc-search">Поиск<input type="search" name="q" value="{{ filters.q }}" maxlength="256" placeholder="Номер, товар, артикул, SKU, ШК или статус"></label>
     <a class="btn" href="/reports/reconciliation?account_id={{ account.id }}">Сбросить</a>
   </form>
-  <nav class="tabs" aria-label="Статус реализации">
+  <nav class="tabs" aria-label="Отчёт о реализации">
     {% for key,label in tabs.items() %}
-    <a class="tab {{ 'active' if filters.tab==key }}" href="{{ url(tab=key,page=1) }}" {% if filters.tab==key %}aria-current="page"{% endif %}>{{ label }} <span class="rc-count" data-rc-count="{{ key }}">{{ result.counts[key] }}</span></a>
+    <a class="tab {{ 'active' if filters.tab==key }}" href="{{ url(tab=key,page=1) }}" {% if filters.tab==key %}aria-current="page"{% endif %}>{{ label }} <span class="rc-count" data-rc-count="{{ key }}">{{ result.tab_counts[key] }}</span></a>
     {% endfor %}
   </nav>
-  {% if filters.tab=='report_only' %}<p class="small muted">Нажмите на дату отправления, чтобы подставить её в период загрузки. Затем нажмите «Загрузить заказы».</p>{% endif %}
   <section class="panel rc-results"><div class="table-scroll"><table>
     <thead><tr><th>Фото / Товары</th><th>Номер отправления</th><th>Статус площадки</th><th>Реализация</th><th>Возврат</th></tr></thead>
     <tbody>
@@ -131,7 +137,6 @@
     {% for product in row.products %}
     <tr>
       <td>{{ products([product]) }}
-        {% if row.state and not product.from_api %}<div class="muted small">Этот SKU есть только в отчёте</div>{% endif %}
       </td>
       {% if loop.first %}
       <td rowspan="{{ row.products|length }}"><b class="shipment-number">{{ row.number }}</b>
@@ -141,7 +146,7 @@
         </div>{% endif %}
       </td>
       {% endif %}
-      <td>{% if row.state %}<span class="badge {{ states.get(row.state,states.unknown)[1] }}" title="{{ row.source_status }}">{{ states.get(row.state,states.unknown)[0] if row.state!='unknown' else row.source_status }}</span>
+      <td>{% if row.state %}<span class="badge {{ states.get(row.state,states.unknown)[1] }}" title="{{ row.source_status }} · {{ msk(row.observed_at) }} МСК">{{ states.get(row.state,states.unknown)[0] if row.state!='unknown' else row.source_status }}</span>
         {% if product.ozon_returns %}
         <div class="rc-return"><span class="badge err">Возврат</span>
           <span class="small muted">{{ product.ozon_returns|join(' · ') }}</span>
@@ -150,15 +155,14 @@
         {% if row.state=='delivered' and product.from_api and not product.returns_checked %}
           <div class="small muted">{{ 'Возвраты не обновлены' if product.ozon_returns else 'Возвраты не проверены' }}</div>
         {% endif %}
-        <div class="small muted">{{ msk(row.observed_at) }} МСК</div>
         {% else %}<span class="muted small">Нет в загруженных заказах</span>{% endif %}</td>
-      <td>{{ movement(product.sales, 'sale', 'Реализован', 'green', '—' if product.returned else 'Нет в отчёте', row.number, product.sku) }}</td>
-      <td>{{ movement(product.returns, 'return', 'Возвращен', 'red', '—', row.number, product.sku) }}</td>
+      <td>{{ movement(product.sales, 'sale', 'Реализован', 'green', row.number, product.sku) }}</td>
+      <td>{{ movement(product.returns, 'return', 'Возвращен', 'red', row.number, product.sku) }}</td>
     </tr>
     {% endfor %}
-    {% else %}<tr><td colspan="5" class="muted">{% if not sync and not result.reports %}Выберите период и загрузите заказы Ozon или отчёт реализации.{% else %}Нет отправлений по выбранным условиям.{% endif %}</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="5" class="muted">Нет отправлений</td></tr>{% endfor %}
     </tbody></table></div>
-    <div class="catalog-pagination"><span>Отправлений {{ result.counts[filters.tab] }} · Страница {{ result.page }} из {{ result.pages }}</span><div>
+    <div class="catalog-pagination"><span>Отправлений {{ result.tab_counts[filters.tab] }} · Страница {{ result.page }} из {{ result.pages }}</span><div>
       {% if result.page>1 %}<a class="btn" href="{{ url(page=result.page-1) }}">Назад</a>{% endif %}
       {% if result.page<result.pages %}<a class="btn" href="{{ url(page=result.page+1) }}">Ещё</a>{% endif %}
     </div></div>
@@ -178,6 +182,7 @@
     <form action="/api/v2/reconciliation/status" method="post">
       {{ context() }}
       <input type="hidden" name="version"><input type="hidden" name="kind">
+      <input type="hidden" name="posting"><input type="hidden" name="sku">
       <h2 id="rc-edit-title">Изменить статус</h2>
       <p class="small muted" data-status-line></p>
       <label>Название статуса<input type="text" name="label" maxlength="60" required autofocus autocomplete="off"></label>
@@ -187,7 +192,6 @@
         <label><input type="radio" name="color" value="{{ value }}" required><span>{{ title }}</span></label>
         {% endfor %}
       </fieldset>
-      <p class="small muted">Изменится только отметка в сверке. Дата, количество и данные Ozon сохранятся.</p>
       <p class="notice error" role="alert"></p>
       <div class="rc-actions">
         <button class="btn" type="button" data-dismiss>Отмена</button>
@@ -226,7 +230,7 @@
       {{ context() }}<input type="hidden" name="number"><input type="hidden" name="digest">
       <h2 id="rc-clear-title">Очистить отчёт реализации?</h2>
       <p>Ozon · {{ account.title }} · <b data-report-name></b></p>
-      <p>Удалятся данные этого отчёта вместе с вашими статусами. Заказы Ozon и другие отчёты сохранятся. Отправления, которые были только в этом файле, исчезнут из сверки.</p>
+      <p>Удалятся строки этого отчёта и изменения их подписей. Заказы Ozon, отдельные ручные отметки и другие отчёты сохранятся.</p>
       <p class="notice error" role="alert"></p>
       <div class="rc-actions"><button class="btn" type="button" data-dismiss autofocus>Отмена</button><button class="btn rc-danger" type="submit">Очистить отчёт</button></div>
     </form>

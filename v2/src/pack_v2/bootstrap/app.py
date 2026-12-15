@@ -83,7 +83,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0036_reconciliation"
+SCHEMA_REVISION = "0037_reconciliation_marks"
 
 
 def create_app(

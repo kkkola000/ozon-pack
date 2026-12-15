@@ -14,7 +14,7 @@ from pack_v2.integrations.public import AccountSync, ReadError
 from pack_v2.shared.errors import Conflict, DomainError, NotFound
 
 from . import queries, workbook
-from .models import Posting, ReconciliationSync, Statement, StatementLine
+from .models import ManualStatus, Posting, ReconciliationSync, Statement, StatementLine
 
 MSK = ZoneInfo("Europe/Moscow")
 
@@ -254,7 +254,7 @@ class Reconciliation:
             )
             return removed
 
-    def edit_status(self, actor, account_id, version, kind, label, color, *, reset=False):
+    def edit_status(self, actor, account_id, version, kind, label, color, *, reset=False, posting="", sku=""):
         self._account(actor, account_id)
         if kind not in ("sale", "return"):
             raise DomainError("Выберите реализацию или возврат")
@@ -265,6 +265,13 @@ class Reconciliation:
             raise DomainError("Введите название статуса до 60 символов и выберите цвет")
         with self.db.transaction(actor) as tx:
             self.connections.source_for_sync(tx, account_id)
+            if posting or sku:
+                if not posting or not sku or "\x00" in posting + sku or len(posting) > 256 or len(sku) > 64:
+                    raise DomainError("Проверьте номер отправления и SKU")
+                _edit_manual(tx, actor, account_id, posting, sku, kind, version, label, color, reset)
+                return
+            if version is None:
+                raise DomainError("Выберите товар или строку отчёта")
             line = tx.scalar(
                 select(StatementLine)
                 .where(StatementLine.account_id == account_id, StatementLine.version == version)
@@ -297,6 +304,30 @@ class Reconciliation:
         self._account(actor, account_id)
         with self.db.transaction(actor) as tx:
             return queries.listing(tx, self.catalog, account_id, **filters)
+
+
+def _edit_manual(tx, actor, account_id, number, sku, kind, version, label, color, reset):
+    # The account lock also serializes first writes, for which there is no version yet.
+    if not tx.scalar(select(queries.product_exists(account_id, number, sku))):
+        raise Conflict("Товара больше нет в сверке. Обновите страницу")
+    mark = tx.get(ManualStatus, (account_id, number, sku, kind))
+    if (mark and mark.version != version) or (not mark and (version or reset)):
+        raise Conflict("Статус изменён или удалён. Обновите страницу")
+    if reset:
+        tx.delete(mark)
+    elif mark:
+        mark.label, mark.color, mark.version = label, color, uuid4()
+    else:
+        tx.add(
+            ManualStatus(account_id=account_id, number=number, sku=sku, kind=kind, label=label, color=color)
+        )
+    tx.add(
+        AuditEvent(
+            actor_id=actor.id,
+            kind="reconciliation_mark_removed" if reset else "reconciliation_mark_saved",
+            details={"account_id": str(account_id), "posting_number": number, "sku": sku, "operation": kind},
+        )
+    )
 
 
 def _save_page(tx, run, snapshots, *, returns):

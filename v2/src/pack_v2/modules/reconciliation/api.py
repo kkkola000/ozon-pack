@@ -11,7 +11,7 @@ from pack_v2.web.query import SHIPMENT_STATES, SYNC_STATUSES, AccountFilter, Day
 from pack_v2.web.views import render
 
 from .public import MSK
-from .queries import TABS
+from .queries import OPERATIONS, TABS
 from .workbook import MAX_BYTES
 
 PAGE = "/reports/reconciliation"
@@ -26,6 +26,7 @@ def build_router():
         request: Request,
         account_id: AccountFilter = None,
         tab: str = "all",
+        operation: str = "all",
         report: str = "",
         state: str = "",
         basis: str = "shipment",
@@ -44,8 +45,19 @@ def build_router():
             state = ""
         if state == "review" or (state and state not in (*SHIPMENT_STATES, "absent", "returned")):
             raise DomainError("Выберите статус Ozon")
+        # Preserve bookmarked links to the former operation tabs.
+        if tab not in TABS and tab in OPERATIONS:
+            operation, tab = tab, "all"
         filters = dict(
-            tab=tab, report=report, state=state, basis=basis, since=since, until=until, q=q, page=page
+            tab=tab,
+            operation=operation,
+            report=report,
+            state=state,
+            basis=basis,
+            since=since,
+            until=until,
+            q=q,
+            page=page,
         )
 
         def url(**changes):
@@ -77,6 +89,7 @@ def build_router():
             result=result,
             sync=sync,
             tabs=TABS,
+            operations=OPERATIONS,
             filters=filters,
             url=url,
             states=SHIPMENT_STATES,
@@ -144,9 +157,11 @@ def build_router():
     def edit_status(
         request: Request,
         account_id: Annotated[UUID, Form()],
-        version: Annotated[UUID, Form()],
         kind: Annotated[str, Form()],
         csrf: Annotated[str, Form()],
+        version: Annotated[UUID | None, Form()] = None,
+        posting: Annotated[str, Form(max_length=256)] = "",
+        sku: Annotated[str, Form(max_length=64)] = "",
         label: Annotated[str, Form(max_length=60)] = "",
         color: Annotated[str, Form()] = "",
         reset: Annotated[bool, Form()] = False,
@@ -154,7 +169,7 @@ def build_router():
         saved = current(request)
         check_csrf(saved, csrf)
         request.app.state.reconciliation.edit_status(
-            saved.user, account_id, version, kind, label, color, reset=reset
+            saved.user, account_id, version, kind, label, color, reset=reset, posting=posting, sku=sku
         )
         return {"ok": True}
 

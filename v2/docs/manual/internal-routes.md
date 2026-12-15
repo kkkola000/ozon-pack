@@ -276,7 +276,7 @@
 | `POST` | `/api/v2/reconciliation/sync` | `load` — ручной запрос заказов за период |
 | `GET` | `/api/v2/reconciliation/sync` | `status` — ход последней загрузки |
 | `POST` | `/api/v2/reconciliation/import` | `upload` — импорт XLSX |
-| `POST` | `/api/v2/reconciliation/status` | `edit_status` — изменение или сброс подписи и цвета операции по версии строки |
+| `POST` | `/api/v2/reconciliation/status` | `edit_status` — изменение или сброс подписи из отчёта по версии строки либо отдельной отметки по отправлению, SKU и операции |
 | `GET` | `/api/v2/reconciliation/clear-orders/preview` | `preview_clear_orders` — количество отправлений и данные для подтверждения очистки за период и за всё время |
 | `POST` | `/api/v2/reconciliation/clear-orders` | `clear_orders` — очистка заказов Ozon в сверке выбранного кабинета с проверкой подтверждения |
 | `POST` | `/api/v2/reconciliation/clear` | `clear` — очистка выбранного отчёта по номеру и отпечатку файла |

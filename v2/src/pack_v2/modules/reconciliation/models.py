@@ -96,3 +96,20 @@ class StatementLine(Base):
         CheckConstraint("sold >= 0 AND returned >= 0 AND (sold > 0 OR returned > 0)", name="amounts"),
         Index("ix_reconciliation_statement", "account_id", "statement"),
     )
+
+
+class ManualStatus(Base):
+    """A local note can outlive a reload of either source, but never creates an order."""
+
+    __tablename__ = "reconciliation_marks"
+    account_id: Mapped[UUID] = mapped_column(ForeignKey(ACCOUNT), primary_key=True)
+    number: Mapped[str] = mapped_column(String(256), primary_key=True)
+    sku: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(6), primary_key=True)
+    label: Mapped[str] = mapped_column(String(60))
+    color: Mapped[str] = mapped_column(String(5))
+    version: Mapped[UUID] = mapped_column(default=uuid4)
+    __table_args__ = (
+        CheckConstraint("kind IN ('sale', 'return')", name="kind"),
+        CheckConstraint("color IN ('green', 'blue', 'red')", name="color"),
+    )

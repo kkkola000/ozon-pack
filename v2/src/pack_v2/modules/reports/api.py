@@ -70,6 +70,8 @@ LABELS = {
     "reconciliation_sync_failed": "Ошибка загрузки заказов для сверки",
     "reconciliation_sync_stale": "Загрузка заказов для сверки устарела",
     "reconciliation_imported": "Загружен отчёт реализации Ozon",
+    "reconciliation_mark_saved": "Сохранена ручная отметка в сверке",
+    "reconciliation_mark_removed": "Снята ручная отметка в сверке",
     "reconciliation_status_edited": "Изменён статус операции в сверке",
     "reconciliation_status_reset": "Восстановлен статус операции из отчёта",
     "reconciliation_orders_cleared": "Очищены заказы Ozon в сверке",
