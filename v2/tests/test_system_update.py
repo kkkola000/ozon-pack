@@ -592,18 +592,29 @@ def test_release_requires_independent_pin_or_trusted_ssh_signature(history, tmp_
         pytest.skip("SSH signing tools required")
     key = tmp_path / "signer"
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
-    (trust / "allowed_signers").write_text("releases " + key.with_suffix(".pub").read_text())
+    (trust / "allowed_signers").write_text('pack-v2 namespaces="git" ' + key.with_suffix(".pub").read_text())
     with pytest.raises(UpdateError):
         instance.approved(target)
-    git(
-        "-c",
-        "gpg.format=ssh",
-        "-c",
-        f"user.signingkey={key}",
-        "commit",
-        "-S",
-        "--allow-empty",
-        "-m",
-        "signed",
-    )
-    instance.approved(git("rev-parse", "HEAD"))
+    git("config", "gpg.format", "ssh")
+    git("config", "user.signingkey", str(key))
+    git("config", "commit.gpgsign", "true")
+    # Once enrolled, a stale SHA cannot block a subsequent signed release.
+    monkeypatch.setattr(SimulatedRunner, "approved", Runner.approved)
+    monkeypatch.setattr(SimulatedRunner, "trusted_file", staticmethod(lambda path: path.stat()))
+    for version in ("2.0.0a50", "2.0.0a51"):
+        previous = git("rev-parse", "HEAD")
+        (repo / "v2/src/pack_v2/__init__.py").write_text(f'__version__ = "{version}"\n')
+        git("commit", "-am", version)
+        signed = git("rev-parse", "HEAD")
+        git("reset", "--keep", previous)
+        runner = queued((repo, directory, previous, signed, git))
+        runner.run("update")
+        assert protocol.read(directory)["status"] == "succeeded"
+        assert git("rev-parse", "HEAD") == signed
+        assert pin.read_text().strip() == target
+
+    other = tmp_path / "different-signer"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(other)], check=True)
+    git("-c", f"user.signingkey={other}", "commit", "--allow-empty", "-m", "other signer")
+    with pytest.raises(UpdateError):
+        instance.approved(git("rev-parse", "HEAD"))

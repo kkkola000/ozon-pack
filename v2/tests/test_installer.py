@@ -17,6 +17,7 @@ if [[ $CASE == domain ]]; then v2_domain=panel.example.org; fi
 v2_checkout="$TEST_ROOT/checkout"
 v2_app="$v2_checkout/v2"
 v2_units_dir="$TEST_ROOT/units"
+v2_trust_dir="$TEST_ROOT/trust"
 v2_runtime_dir="$TEST_ROOT/runtime"
 record() { printf '%s\n' "$*" >> "$TEST_ROOT/trace"; }
 v2_install_updater() { record setup-updater; }
@@ -24,6 +25,11 @@ v2_require_root() { :; }
 git() {
     record git "$@"
     if [[ $1 == clone ]]; then mkdir -p "${@: -1}/v2"; fi
+    if [[ $* == *"show "*":v2/deploy/release_signers" ]]; then
+        if [[ $CASE == wrong_key ]]; then echo "unexpected"; else cat "$TEST_SIGNERS"; fi
+    fi
+    if [[ $* == *"cat-file commit"* && $CASE != unsigned ]]; then echo "gpgsig -----BEGIN SSH SIGNATURE-----"; fi
+    if [[ $* == *"verify-commit"* && $CASE == invalid_signature ]]; then return 1; fi
     if [[ $* == *rev-parse* && $CASE != bad_sha ]]; then echo "$v2_commit"; fi
 }
 command() {
@@ -121,7 +127,10 @@ id() {
 }
 useradd() { record useradd "$@"; }
 chown() { record chown "$@"; }
-chmod() { record chmod "$@"; }
+chmod() {
+    record chmod "$@"
+    if [[ $* == *".signers."* ]]; then command chmod "$@"; fi
+}
 ufw() {
     record ufw "$@"
     if [[ $1 == status ]]; then
@@ -158,12 +167,15 @@ if [[ $1 == *ozon-pack-v2-access.*.py ]]; then printf '%s\n' 203.0.113.10; fi
 
 
 def run_installer(tmp_path, case="ok"):
-    for directory in ("units", "runtime", "legacy"):
+    for directory in ("units", "runtime", "legacy", "trust"):
         (tmp_path / directory).mkdir(exist_ok=True)
+    (tmp_path / "trust").chmod(0o755)
     (tmp_path / "legacy" / "data.sqlite").write_bytes(b"legacy-data-must-survive")
     stub = tmp_path / "python-stub"
     stub.write_text(PYTHON_STUB)
     stub.chmod(0o700)
+    if case == "existing_trust":
+        (tmp_path / "trust/allowed_signers").write_text("original")
     if case == "checkout":
         (tmp_path / "checkout").mkdir()
     if case == "configure":
@@ -182,6 +194,7 @@ def run_installer(tmp_path, case="ok"):
         env={
             **env,
             "TEST_ROOT": str(tmp_path),
+            "TEST_SIGNERS": str(INSTALLER.with_name("release_signers")),
             "CASE": case,
             "COMPOSE_FILE": "/not-the-v2/compose.yaml",
             "COMPOSE_PROJECT_NAME": "legacy-panel",
@@ -256,11 +269,17 @@ def test_existing_data_or_unreadable_preflight_stops_before_installation(tmp_pat
     assert not list((tmp_path / "units").iterdir())
 
 
-@pytest.mark.parametrize("case", ["bad_sha", "ip_error"])
+@pytest.mark.parametrize(
+    "case", ["bad_sha", "ip_error", "unsigned", "wrong_key", "invalid_signature", "existing_trust"]
+)
 def test_preflight_after_fetch_stops_before_execution(tmp_path, case):
     result, trace = run_installer(tmp_path, case)
     assert result.returncode != 0
     assert "pip install" not in trace and "generate-env" not in trace
+    if case == "existing_trust":
+        assert (tmp_path / "trust/allowed_signers").read_text() == "original"
+    else:
+        assert not (tmp_path / "trust/allowed_signers").exists()
     if case == "bad_sha":
         assert "ozon-pack-v2-access" not in trace
 
@@ -269,6 +288,10 @@ def test_installation_creates_separate_web_and_worker_services(tmp_path):
     result, trace = run_installer(tmp_path)
     assert result.returncode == 0, result.stderr
     assert "--branch main" in trace
+    assert trace.index("verify-commit") < trace.index("ozon-pack-v2-access")
+    signers = tmp_path / "trust/allowed_signers"
+    assert signers.read_bytes() == INSTALLER.with_name("release_signers").read_bytes()
+    assert signers.stat().st_mode & 0o777 == 0o644
     assert "--require-hashes --only-binary=:all:" in trace and "--no-build-isolation" in trace
     assert "apt-get install -y --no-install-recommends python3 python3-venv" in trace
     assert "postgresql postgresql-client" in trace

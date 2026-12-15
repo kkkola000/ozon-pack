@@ -7,6 +7,7 @@ v2_app=$v2_checkout/v2
 v2_user=ozon-v2
 v2_branch=main
 v2_units_dir=/etc/systemd/system
+v2_trust_dir=/etc/ozon-pack-v2
 v2_runtime_dir=/run/systemd/system
 v2_python=
 v2_db_port=
@@ -191,6 +192,34 @@ v2_database_preflight() {
     [[ $v2_exists == 0 ]] || fail 'База или роль ozon_pack_v2 уже существует. Перезапись запрещена.'
 }
 
+# Only the clean installer bootstraps trust from the independently pinned checkout.
+# Keep a root-owned snapshot before handing the checkout to the service account.
+v2_check_release() {
+    local repo=$v2_stage/repo signers=$v2_stage/release_signers
+    git -C "$repo" show "$v2_commit:v2/deploy/release_signers" > "$signers" || fail 'Нет ключа выпуска.'
+    printf '%s  %s\n' 393d1f3fdf40cbce99035a9595d69c0c0a56e2d26cad2d9a184c71658d4bc4cf "$signers" | \
+        sha256sum --check --status || fail 'Открытый ключ выпуска не совпал с ключом установщика.'
+    git -C "$repo" cat-file commit "$v2_commit" | sed '/^$/,$d' | grep -Fx 'gpgsig -----BEGIN SSH SIGNATURE-----' >/dev/null &&
+        git -C "$repo" -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen \
+            -c "gpg.ssh.allowedSignersFile=$signers" verify-commit "$v2_commit" || fail 'Нет действительной SSH-подписи выпуска.'
+    if [[ -e $v2_trust_dir/allowed_signers || -L $v2_trust_dir/allowed_signers ||
+          -e $v2_trust_dir/approved-commit || -L $v2_trust_dir/approved-commit ]]; then
+        fail 'На сервере уже настроено доверие к выпускам. Конфигурация сохранена.'
+    fi
+}
+
+v2_install_signer() (
+    local tmp mode
+    [[ -d $v2_trust_dir && ! -L $v2_trust_dir && -O $v2_trust_dir ]] || fail 'Проверьте владельца каталога обновления.'
+    mode=$(stat -c %a "$v2_trust_dir")
+    (( (8#$mode & 022) == 0 )) || fail 'Проверьте права каталога обновления.'
+    tmp=$(mktemp "$v2_trust_dir/.signers.XXXXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    cat "$v2_stage/release_signers" > "$tmp"
+    chmod 0644 "$tmp"
+    ln -T "$tmp" "$v2_trust_dir/allowed_signers" || fail 'Не удалось сохранить ключ выпуска.'
+)
+
 v2_install_updater() { bash "$v2_app/deploy/install_updater.sh" --no-restart; }
 
 v2_install() {
@@ -206,6 +235,7 @@ v2_install() {
     trap 'rm -rf -- "$v2_stage"' EXIT
     git clone --single-branch --branch "$v2_branch" https://github.com/kkkola000/ozon-pack.git "$v2_stage/repo"
     [[ $(git -C "$v2_stage/repo" rev-parse HEAD) == "$v2_commit" ]] || fail 'Полученный выпуск не совпал с утверждённым SHA. Код не запускался.'
+    v2_check_release
     if [[ -z $v2_access_helper ]]; then v2_access_helper="$v2_stage/repo/v2/deploy/public_access.py"; fi
     v2_access_address
     v2_enable_https
@@ -262,6 +292,7 @@ UNIT
     "$v2_python" -I "$v2_app/deploy/provision_access.py"
     "$v2_python" -I "$v2_app/deploy/provision_access.py" --activate
     v2_install_updater
+    v2_install_signer
     systemctl daemon-reload
     systemctl enable --now postgresql.service ozon-pack-v2-web.service ozon-pack-v2-worker.service
     v2_check_web
