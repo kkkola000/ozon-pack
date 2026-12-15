@@ -33,6 +33,9 @@
     {% if account %}
     <div class="rc-actions">
       <form action="/reports/reconciliation" method="get" data-auto-filters>
+        {% for key in ('basis','since','until','tab','state','q') if filters[key] %}
+        <input type="hidden" name="{{ key }}" value="{{ filters[key] }}">
+        {% endfor %}
         <select name="account_id" aria-label="Кабинет Ozon">
           {% for a in accounts %}<option value="{{ a.id }}" {% if a.id==account.id %}selected{% endif %}>Ozon · {{ a.title }}{% if not a.active %} · отключён{% endif %}</option>{% endfor %}
         </select>
@@ -76,13 +79,31 @@
     {% else %}<p class="small muted">Загрузите позаказный отчёт Ozon в формате XLSX.</p>{% endfor %}
   </details>
 
-  <nav class="tabs" aria-label="Статус реализации">
-    {% for key,label in tabs.items() %}
-    <a class="tab {{ 'active' if filters.tab==key }}" href="{{ url(tab=key,page=1) }}" {% if filters.tab==key %}aria-current="page"{% endif %}>{{ label }} <span class="rc-count">{{ result.counts[key] }}</span></a>
-    {% endfor %}
-  </nav>
   <form action="/reports/reconciliation" method="get" class="panel rc-filters" data-auto-filters>
     <input type="hidden" name="account_id" value="{{ account.id }}"><input type="hidden" name="tab" value="{{ filters.tab }}">
+    <div class="rc-period">
+      <fieldset class="rc-range"><legend>Период сверки</legend><div>
+        <input type="date" name="since" aria-label="Сверка с" value="{{ filters.since or '' }}">
+        <span aria-hidden="true">—</span>
+        <input type="date" name="until" aria-label="Сверка по" value="{{ filters.until or '' }}">
+      </div></fieldset>
+      <label>Сверять по<select name="basis">
+        <option value="shipment" {% if filters.basis=='shipment' %}selected{% endif %}>Дате отправления</option>
+        <option value="report" {% if filters.basis=='report' %}selected{% endif %}>Дате отчёта</option>
+      </select></label>
+      <div class="rc-presets">
+        {% for label,start,end in periods %}
+        <a href="{{ url(since=start,until=end,page=1) }}" {% if filters.since==start and filters.until==end %}aria-current="true"{% endif %}>{{ label }}</a>
+        {% endfor %}
+        {% if sync and sync.status=='succeeded' %}
+        <a href="{{ url(basis='shipment',since=sync.since,until=sync.until,page=1) }}" title="{{ period(sync.since,sync.until) }}">Период загрузки</a>
+        {% endif %}
+      </div>
+      <span class="rc-invalid small" role="alert">Дата окончания периода раньше даты начала.</span>
+      {% if filters.basis=='report' %}
+      <span class="muted small">Операции отбираются по дате в шапке отчёта. Для «Нет в отчёте» используется дата отправления.</span>
+      {% endif %}
+    </div>
     <label>Месяц отчёта<select name="report">
       <option value="">Все месяцы</option>
       {% for item in result.reports %}<option value="{{ item.number }}" {% if item.number==filters.report %}selected{% endif %}>{{ item.since.strftime('%m.%Y') }} · № {{ item.number }}</option>{% endfor %}
@@ -90,16 +111,17 @@
     <label>Статус Ozon<select name="state">
       <option value="">Все статусы</option>
       {% for key,info in states.items() if key not in ('all','review') %}<option value="{{ key }}" {% if key==filters.state %}selected{% endif %}>{{ info[0] }}</option>{% endfor %}
+      <option value="returned" {% if filters.state=='returned' %}selected{% endif %}>Возврат</option>
       <option value="absent" {% if filters.state=='absent' %}selected{% endif %}>Нет в заказах</option>
     </select></label>
-    <fieldset class="rc-range"><legend>Дата отправления</legend><div>
-      <input type="date" name="since" aria-label="Отправление с" value="{{ filters.since or '' }}">
-      <span aria-hidden="true">—</span>
-      <input type="date" name="until" aria-label="Отправление по" value="{{ filters.until or '' }}">
-    </div></fieldset>
     <label class="rc-search">Поиск<input type="search" name="q" value="{{ filters.q }}" maxlength="256" placeholder="Номер, товар, артикул, SKU, ШК или статус"></label>
     <a class="btn" href="/reports/reconciliation?account_id={{ account.id }}">Сбросить</a>
   </form>
+  <nav class="tabs" aria-label="Статус реализации">
+    {% for key,label in tabs.items() %}
+    <a class="tab {{ 'active' if filters.tab==key }}" href="{{ url(tab=key,page=1) }}" {% if filters.tab==key %}aria-current="page"{% endif %}>{{ label }} <span class="rc-count" data-rc-count="{{ key }}">{{ result.counts[key] }}</span></a>
+    {% endfor %}
+  </nav>
   {% if filters.tab=='report_only' %}<p class="small muted">Нажмите на дату отправления, чтобы подставить её в период загрузки. Затем нажмите «Загрузить заказы».</p>{% endif %}
   <section class="panel rc-results"><div class="table-scroll"><table>
     <thead><tr><th>Фото / Товары</th><th>Номер отправления</th><th>Статус площадки</th><th>Реализация</th><th>Возврат</th></tr></thead>
@@ -117,10 +139,18 @@
           {% else %}{{ row.day.strftime('%d.%m.%Y') }}{% endif %}
         </div>{% endif %}
       </td>
-      <td rowspan="{{ row.products|length }}">{% if row.state %}<span class="badge {{ states.get(row.state,states.unknown)[1] }}" title="{{ row.source_status }}">{{ states.get(row.state,states.unknown)[0] if row.state!='unknown' else row.source_status }}</span>
+      {% endif %}
+      <td>{% if row.state %}<span class="badge {{ states.get(row.state,states.unknown)[1] }}" title="{{ row.source_status }}">{{ states.get(row.state,states.unknown)[0] if row.state!='unknown' else row.source_status }}</span>
+        {% if product.ozon_returns %}
+        <div class="rc-return"><span class="badge err">Возврат</span>
+          <span class="small muted">{{ product.ozon_returns|join(' · ') }}</span>
+        </div>
+        {% endif %}
+        {% if row.state=='delivered' and product.from_api and not product.returns_checked %}
+          <div class="small muted">{{ 'Возвраты не обновлены' if product.ozon_returns else 'Возвраты не проверены' }}</div>
+        {% endif %}
         <div class="small muted">{{ msk(row.observed_at) }} МСК</div>
         {% else %}<span class="muted small">Нет в загруженных заказах</span>{% endif %}</td>
-      {% endif %}
       <td>{{ movement(product.sales, 'sale', 'Реализован', 'green', '—' if product.returned else 'Нет в отчёте', row.number, product.sku) }}</td>
       <td>{{ movement(product.returns, 'return', 'Возвращен', 'red', '—', row.number, product.sku) }}</td>
     </tr>

@@ -1,10 +1,12 @@
 """Manual reconciliation is separate from warehouse orders, even for unmatched Excel rows."""
 
+import json
 from dataclasses import replace
 from datetime import date
 from hashlib import sha256
 from io import BytesIO
 
+import httpx
 import pytest
 from conftest import PASSWORD, login
 from fastapi.testclient import TestClient
@@ -82,8 +84,22 @@ def report(rows, month=11, number="200"):
 
 
 @pytest.fixture
-def service(setup_orders, db):
-    _, catalog, connections, _, _ = setup_orders
+def service(setup_orders, db, monkeypatch):
+    _, catalog, connections, _, remote = setup_orders
+    handle = remote.handle
+    remote.return_calls = []
+    remote.return_status = 200
+    remote.returns = []
+
+    def transport(request):
+        if request.url.path != "/v1/returns/list":
+            return handle(request)
+        assert db.engine.pool.checkedout() == 0
+        payload = json.loads(request.content)
+        remote.return_calls.append(payload)
+        return httpx.Response(remote.return_status, json={"returns": remote.returns, "has_next": False})
+
+    monkeypatch.setattr(remote, "handle", transport)
     return Reconciliation(db, connections, catalog)
 
 
@@ -264,6 +280,7 @@ def test_upload_and_deletion_in_browser(order_page, workspace, client, service, 
     assert len(remote.calls) == calls
     assert service.status(owner, account) is None
     remote.postings = [posting(NUMBER, status="delivered", in_process_at="2025-10-27T08:00:00Z")]
+    remote.returns = [client_return(NUMBER)]
     page.locator("[data-pick-day]").click()
     page.locator("[data-load-orders] button[type=submit]").click()
     expect(page.locator("[data-sync-summary]")).to_contain_text("В очереди")
@@ -271,6 +288,10 @@ def test_upload_and_deletion_in_browser(order_page, workspace, client, service, 
     expect(page.locator("[data-sync-summary]")).to_contain_text("Загружено", timeout=10000)
     expect(page.locator(".rc-results")).to_contain_text("Доставлен")
     expect(page.locator(".rc-results time")).to_have_text(["02.11.2025"])
+    expect(page.locator(".rc-return .badge")).to_have_text("Возврат")
+    expect(page.locator(".rc-return")).to_contain_text("В пункте выдачи")
+    expect(page.locator(".rc-results tr").filter(has_text="PF-F02").locator(".rc-return")).to_have_count(0)
+    assert len(remote.return_calls) == 1
     assert len(remote.calls) == calls + 1
 
 
@@ -369,3 +390,175 @@ def test_status_per_movement_same_report_and_stale_edits(service, setup_orders, 
     assert save(version=str(last["sales"][0]["version"])) == 409
     assert movements()["sales"][0]["label"] is None
     assert not remote.calls
+
+
+def client_return(number, *, id_=101, sku=SKU, status="ArrivedAtReturnPlace", kind="ClientReturn"):
+    return dict(
+        id=id_,
+        schema="Fbs",
+        posting_number=number,
+        type=kind,
+        product=dict(sku=sku),
+        visual={"status": {"sys_name": status, "display_name": "В пункте выдачи"}},
+        logistic={"return_date": "2026-03-25T11:00:00Z"},
+    )
+
+
+def test_platform_returns_are_separate_from_spreadsheet_and_scoped_by_sku(service, setup_orders, db, owner):
+    _, _, _, account, remote = setup_orders
+    remote.postings = [
+        posting(n, status="delivered", in_process_at="2025-10-27T08:00:00Z") for n in [NUMBER, OTHER]
+    ]
+    remote.returns = [
+        client_return(NUMBER),
+        client_return(NUMBER, id_=102, sku="6225436164", status="Cancelled"),
+        client_return(OTHER, id_=103, status="Rejected"),
+        client_return(OTHER, id_=104, kind="FullReturn"),
+        client_return(OTHER, id_=105, sku="0000001"),
+        client_return(OTHER, id_=106, kind="Cancellation"),
+        client_return(OTHER, id_=107, status="CrmRejected"),
+    ]
+
+    def sync():
+        service.request(owner, account, DAY, DAY)
+        service.perform(Queue(db).claim())
+        return service.status(owner, account)
+
+    assert sync()["status"] == "succeeded"
+    assert remote.return_calls == [dict(filter=dict(posting_numbers=[NUMBER, OTHER]), limit=500, last_id=0)]
+    service.upload(owner, account, report([(NUMBER, SKU, 1, None), (OTHER, SKU, None, 1)]))
+
+    def matched():
+        return service.listing(owner, account, state="returned", since=DAY, until=DAY)
+
+    assert matched()["counts"] == dict(all=1, sold=1, both=0, returned=0, missing=0, report_only=0)
+    row = matched()["rows"][0]
+    assert row["state"] == "delivered" and row["number"] == NUMBER
+    assert [(x["sku"], x["ozon_returns"]) for x in row["products"] if x.get("ozon_returns")] == [
+        (SKU, ["В пункте выдачи"])
+    ]
+    assert service.listing(owner, account, state="delivered")["counts"]["all"] == 2
+    assert len(remote.return_calls) == 1
+    remote.return_status = 403
+    failed = sync()
+    assert failed["status"] == "failed" and "возвратов" in failed["error"] and "403" in failed["error"]
+    assert not matched()["rows"][0]["products"][0]["returns_checked"]
+    remote.return_status = 200
+    remote.returns = [{"posting_number": NUMBER, "id": 101}]
+    failed = sync()
+    assert failed["status"] == "failed" and "Повторите загрузку" in failed["error"]
+    assert matched()["counts"]["all"] == 1
+    remote.returns = [client_return(NUMBER, status="Cancelled")]
+    assert sync()["status"] == "succeeded"
+    assert not matched()["rows"]
+    assert service.listing(owner, account)["counts"]["returned"] == 1
+
+
+def test_period_changes_which_operations_are_matched_and_all_counts(service, setup_orders, owner, db):
+    _, _, _, account, remote = setup_orders
+    service.upload(owner, account, report([(NUMBER, SKU, 1, None)], 10, "100"))
+    service.upload(owner, account, report([(NUMBER, SKU, None, 1), (OTHER, SKU, 1, 1)]))
+    remote.postings = [
+        posting(NUMBER, in_process_at="2025-10-27T08:00:00Z"),
+        posting("001-01-1", in_process_at="2025-11-01T20:59:59Z"),
+        posting("002-01-1", in_process_at="2025-11-01T21:00:00Z"),
+        posting("003-01-1", in_process_at="2025-11-02T20:59:59Z"),
+        posting("004-01-1", in_process_at="2025-11-02T21:00:00Z"),
+    ]
+    service.request(owner, account, DAY, date(2025, 11, 3))
+    service.perform(Queue(db).claim())
+    calls = len(remote.calls)
+
+    def show(**filters):
+        return service.listing(owner, account, **filters)
+
+    assert show(since=DAY, until=DAY)["counts"] == dict(
+        all=2, sold=0, both=2, returned=0, missing=0, report_only=1
+    )
+    date_a, date_b = date(2025, 11, 2), date(2025, 12, 2)
+    return_day = show(basis="report", since=date_b, until=date_b)
+    assert return_day["counts"] == dict(all=2, sold=0, both=1, returned=1, missing=0, report_only=1)
+    assert not return_day["rows"][0]["products"][0]["sales"]
+    filters = dict(basis="report", since=date_a, until=date_a)
+    for tab in ("all", "sold", "both", "returned", "missing", "report_only"):
+        result = show(tab=tab, **filters)
+        assert result["counts"] == dict(all=3, sold=1, both=0, returned=0, missing=2, report_only=0)
+        assert len(result["rows"]) == result["counts"][tab]
+    assert {r["number"] for r in show(tab="missing", **filters)["rows"]} == {"002-01-1", "003-01-1"}
+    assert not show(tab="sold", **filters)["rows"][0]["products"][0]["returns"]
+    assert not show(report="200", **filters)["rows"]
+    assert show(state="awaiting_assembly", q="002-01", **filters)["counts"]["missing"] == 1
+    assert show(basis="report", since=date_a, until=date_b)["counts"]["both"] == 2
+    assert show(basis="report", until=date_a)["counts"]["sold"] == 1
+    assert show(basis="report", since=date_b)["counts"]["returned"] == 1
+    with pytest.raises(DomainError):
+        show(since=date_b, until=date_a)
+    with pytest.raises(DomainError):
+        show(basis="unexpected")
+    assert len(remote.calls) == calls and not remote.return_calls
+
+
+def test_period_in_browser_preserves_tab_and_refreshes_counts_without_ozon(
+    order_page, workspace, service, owner, db, client
+):
+    _, account, other, remote = workspace
+    client.app.state.reconciliation = service
+    service.upload(owner, account, report([(NUMBER, SKU, 1, None)]))
+    remote.postings = [posting(OTHER, in_process_at="2025-11-01T09:00:00Z")]
+    service.request(owner, account, date(2025, 11, 1), date(2025, 11, 1))
+    service.perform(Queue(db).claim())
+    calls = len(remote.calls)
+    page = order_page
+    page.goto(f"http://testserver{PAGE}?account_id={account}&tab=missing")
+
+    def counter(key, value):
+        expect(page.locator(f"[data-rc-count={key}]")).to_have_text(str(value))
+
+    counter("all", 2)
+    counter("missing", 1)
+    page.get_by_role("link", name="Период загрузки").click()
+    counter("all", 1)
+    counter("sold", 0)
+    counter("missing", 1)
+    expect(page.locator(".rc-results .shipment-number")).to_have_text(OTHER)
+    page.locator(".rc-period [name=since]").fill("2025-10-27")
+    counter("all", 2)
+    page.locator(".rc-period [name=until]").fill("2025-10-27")
+    counter("missing", 0)
+    counter("report_only", 1)
+    counter("sold", 1)
+    expect(page.locator(".rc-results .shipment-number")).to_have_count(0)
+    page.locator("[data-rc-count=sold]").click()
+    expect(page.locator(".rc-results .shipment-number")).to_have_text(NUMBER)
+    page.locator(".rc-period [name=basis]").select_option("report")
+    counter("sold", 0)
+    page.get_by_role("link", name="Все даты").click()
+    counter("sold", 1)
+    page.locator(".rc-period [name=since]").fill("2025-12-02")
+    counter("missing", 0)
+    page.locator(".rc [name=account_id]:is(select)").select_option(str(other))
+    counter("all", 0)
+    expect(page.locator(".rc-period [name=since]")).to_have_value("2025-12-02")
+    expect(page.locator(".rc-period [name=basis]")).to_have_value("report")
+    assert len(remote.calls) == calls and not remote.return_calls
+
+
+def test_filtered_total_precedes_pagination_and_cabinet_scope(service, setup_orders, owner):
+    _, _, connections, account, _ = setup_orders
+    other = connections.create(owner, "Second", "4321", SecretStr("synthetic-key"))
+    data = report([(f"0001-02-{i}", SKU, 1, None) for i in range(51)])
+    service.upload(owner, account, data)
+    service.upload(owner, other, report([(NUMBER, SKU, 1, 1)]))
+    filtered = service.listing(
+        owner,
+        account,
+        basis="report",
+        since=date(2025, 12, 2),
+        until=date(2025, 12, 2),
+        page=2,
+        tab="report_only",
+    )
+    assert len(filtered["rows"]) == 1 and filtered["pages"] == 2
+    assert filtered["counts"] == dict(all=51, sold=51, returned=0, both=0, missing=0, report_only=51)
+    none = service.listing(owner, account, basis="report", until=date(2025, 12, 1), page=2)
+    assert none["page"] == 1 and not any(none["counts"].values())

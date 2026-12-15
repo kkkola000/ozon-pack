@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from pack_v2.integrations.reading import ReadError, ReadPage
 from pack_v2.integrations.returns import ReturnSnapshot, moment, quantity, text
 
+from .normalize import numeric_identifier
 from .transport import body_of
 
 
@@ -76,33 +77,77 @@ def iterate(
         },
     ]
     for selected in filters:
-        seen, last = set(), 0
-        for _ in range(1000):
-            data = body_of(
-                client.http.read("/v1/returns/list", {"limit": 500, "last_id": last, "filter": selected})
-            )
-            values, more = data.get("returns"), data.get("has_next")
-            if not isinstance(values, list) or type(more) is not bool:
-                raise ReadError("invalid_response")
+        for values, cursor in _pages(client, selected):
             snapshots = tuple(
                 normalize(
                     client.source, value, pickup_statuses=pickup_statuses, received_statuses=received_statuses
                 )
                 for value in values
             )
-            keys = [s.source_id for s in snapshots]
-            if any(key in seen for key in keys) or len(set(keys)) != len(keys) or more and not keys:
-                raise ReadError("pagination")
-            seen.update(keys)
-            yield ReadPage(client.source, "returns", snapshots, keys[-1] if more else None, not more)
-            if not more:
-                break
-            try:
-                following = int(keys[-1])
-                if following <= last:
-                    raise ValueError()
-            except ValueError:
-                raise ReadError("pagination") from None
-            last = following
-        else:
-            raise ReadError("incomplete")
+            yield ReadPage(client.source, "returns", snapshots, cursor, cursor is None)
+
+
+def _pages(client, selected):
+    seen, last = set(), 0
+    for _ in range(1000):
+        data = body_of(
+            client.http.read("/v1/returns/list", {"limit": 500, "last_id": last, "filter": selected})
+        )
+        values, more = data.get("returns"), data.get("has_next")
+        if not isinstance(values, list) or type(more) is not bool:
+            raise ReadError("invalid_response")
+        try:
+            keys = [text(value["id"]) for value in values]
+        except (TypeError, KeyError, ValueError):
+            raise ReadError("invalid_response") from None
+        if not all(keys):
+            raise ReadError("invalid_response")
+        if seen.intersection(keys) or len(set(keys)) != len(keys) or more and not keys:
+            raise ReadError("pagination")
+        seen.update(keys)
+        yield values, keys[-1] if more else None
+        if not more:
+            return
+        try:
+            following = int(keys[-1])
+            if following <= last:
+                raise ValueError()
+        except ValueError:
+            raise ReadError("pagination") from None
+        last = following
+    raise ReadError("incomplete")
+
+
+# ClientReturn is a post-delivery return. An abandoned or rejected application is not a return.
+DECLINED = {"CancelledDisputeNotOpen", "Rejected", "CrmRejected", "Cancelled", "NotAccepted"}
+
+
+def client_return_statuses(client, posting_numbers):
+    """Return only per-product status labels for the requested delivered FBS postings."""
+    result = {}
+    for offset in range(0, len(posting_numbers), 50):
+        batch = posting_numbers[offset : offset + 50]
+        for values, _ in _pages(client, {"posting_numbers": batch}):
+            for raw in values:
+                number = raw.get("posting_number")
+                if not number or not raw.get("type"):
+                    raise ReadError("invalid_response")
+                if number not in batch or raw["type"] != "ClientReturn":
+                    continue
+                if str(raw.get("schema") or "FBS").upper() != "FBS":
+                    continue
+                try:
+                    status = raw["visual"]["status"]
+                    code = text(status["sys_name"])
+                    if not code:
+                        raise ValueError()
+                    if code in DECLINED:
+                        continue
+                    sku = numeric_identifier(raw["product"]["sku"])
+                    label = text(status.get("display_name"), 200) or code
+                except (AttributeError, TypeError, ValueError, KeyError):
+                    raise ReadError("invalid_response") from None
+                labels = result.setdefault((number, sku), [])
+                if label not in labels:
+                    labels.append(label)
+    return result

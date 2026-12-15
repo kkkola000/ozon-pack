@@ -2,8 +2,8 @@
 
 from collections import defaultdict
 
-from sqlalchemy import and_, column, func, or_, select
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import and_, cast, column, func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 
 from pack_v2.integrations.public import ExternalReference
 from pack_v2.shared.errors import DomainError
@@ -21,7 +21,31 @@ TABS = {
 PAGE_SIZE = 50
 
 
-def listing(tx, catalog, account_id, *, tab="all", report="", state="", since=None, until=None, q="", page=1):
+def _within(day, since, until):
+    conditions = []
+    if since:
+        conditions.append(day >= since)
+    if until:
+        conditions.append(day <= until)
+    return conditions
+
+
+def listing(
+    tx,
+    catalog,
+    account_id,
+    *,
+    tab="all",
+    report="",
+    state="",
+    basis="shipment",
+    since=None,
+    until=None,
+    q="",
+    page=1,
+):
+    if basis not in ("shipment", "report"):
+        raise DomainError("Выберите дату отправления или дату отчёта")
     if tab not in TABS or (since and until and since > until) or not 1 <= page <= 10000 or len(q) > 256:
         raise DomainError("Проверьте фильтры сверки")
     reports = list(
@@ -36,6 +60,15 @@ def listing(tx, catalog, account_id, *, tab="all", report="", state="", since=No
     scope = [StatementLine.account_id == account_id]
     if selected:
         scope.append(StatementLine.statement == selected.number)
+    by_report = basis == "report" and (since is not None or until is not None)
+    if by_report:
+        # Restrict the evidence before grouping so a later return cannot turn a sale into "both".
+        in_period = [
+            s.number
+            for s in reports
+            if (not since or s.issued_on >= since) and (not until or s.issued_on <= until)
+        ]
+        scope.append(StatementLine.statement.in_(in_period))
     q = q.strip()
     sales = select(
         StatementLine.number,
@@ -80,11 +113,16 @@ def listing(tx, catalog, account_id, *, tab="all", report="", state="", since=No
         joined = joined.where(
             or_(sales.c.number.is_not(None), api.c.sent_on.between(selected.since, selected.until))
         )
-    if since:
-        joined = joined.where(day >= since)
-    if until:
-        joined = joined.where(day <= until)
-    if state:
+    if by_report:
+        # Always keep shipments from the matched statements. Unmatched orders have only an Ozon date.
+        joined = joined.where(or_(sales.c.number.is_not(None), and_(*_within(api.c.sent_on, since, until))))
+        if selected and selected.number not in in_period:
+            joined = joined.where(False)
+    else:
+        joined = joined.where(*_within(day, since, until))
+    if state == "returned":
+        joined = joined.where(api.c.products.path_exists(cast("$[*].ozon_returns[0]", JSONPATH)))
+    elif state:
         joined = joined.where(api.c.state.is_(None) if state == "absent" else api.c.state == state)
     if q:
         product = func.jsonb_array_elements(api.c.products).table_valued(column("value", JSONB))

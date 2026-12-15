@@ -87,6 +87,11 @@ class OzonReadAdapter:
 
         yield from iterate(self, since, until, **policy)
 
+    def client_return_statuses(self, posting_numbers: list[str]) -> dict[tuple[str, str], list[str]]:
+        from .returns import client_return_statuses
+
+        return client_return_statuses(self, posting_numbers)
+
     def __enter__(self):
         return self
 

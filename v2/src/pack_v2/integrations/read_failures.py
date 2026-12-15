@@ -17,6 +17,7 @@ OPERATIONS = {
     "/v3/posting/fbs/get": "Получение отправления",
     "/v2/posting/fbs/get-by-barcode": "Поиск отправления по стикеру",
     "/v4/posting/fbs/list": "Получение списка заказов",
+    "/v1/returns/list": "Получение возвратов Ozon",
     "/v6/fbs/posting/product/exemplar/create-or-get": "Получение требований Честного знака и ГТД",
     "/v5/fbs/posting/product/exemplar/validate": "Проверка данных экземпляров",
     "/v6/fbs/posting/product/exemplar/set": "Передача данных экземпляров",
@@ -139,6 +140,8 @@ def explain(default, kind, marketplace, status, operation, reason, field):
             message = f"Некорректное поле «{FIELDS[field]}» ({field}). Проверьте данные в кабинете WB."
         elif marketplace == "wildberries" and kind in ("incomplete", "pagination"):
             message = "Получены неполные данные. Повторите загрузку позже."
+        elif operation == "/v1/returns/list" and kind in ("invalid_response", "incomplete", "pagination"):
+            message = "Не удалось проверить все возвраты. Повторите загрузку позже."
         elif not reason:
             message = BRIEF.get(kind, BRIEF["invalid_response"]).format(market=market)
             message += ". " + ACTIONS.get(kind, ACTIONS["invalid_response"])

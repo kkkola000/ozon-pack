@@ -138,9 +138,7 @@
         }
         const url = new URL(location.href);
         url.searchParams.set('account_id', account);
-        if (dialog === upload) {
-          url.search = new URLSearchParams({account_id:account});
-        } else if (url.searchParams.get('report') === form.elements.number.value) {
+        if (dialog === clear && url.searchParams.get('report') === form.elements.number.value) {
           url.searchParams.delete('report');
         }
         url.searchParams.delete('page');

@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Annotated
 from urllib.parse import urlencode
 from uuid import UUID
@@ -28,6 +28,7 @@ def build_router():
         tab: str = "all",
         report: str = "",
         state: str = "",
+        basis: str = "shipment",
         since: DayFilter = None,
         until: DayFilter = None,
         q: Annotated[str, Query(max_length=256)] = "",
@@ -41,9 +42,11 @@ def build_router():
         account = next((a for a in accounts if a.id == account_id), None)
         if state == "all":
             state = ""
-        if state == "review" or (state and state not in (*SHIPMENT_STATES, "absent")):
+        if state == "review" or (state and state not in (*SHIPMENT_STATES, "absent", "returned")):
             raise DomainError("Выберите статус Ozon")
-        filters = dict(tab=tab, report=report, state=state, since=since, until=until, q=q, page=page)
+        filters = dict(
+            tab=tab, report=report, state=state, basis=basis, since=since, until=until, q=q, page=page
+        )
 
         def url(**changes):
             params = {**filters, "account_id": account_id, **changes}
@@ -55,6 +58,14 @@ def build_router():
 
         result = service.listing(saved.user, account_id, **filters) if account_id else None
         sync = service.status(saved.user, account_id) if account_id else None
+        today = datetime.now(MSK).date()
+        first = today.replace(day=1)
+        last = first - timedelta(days=1)
+        periods = [
+            ("Все даты", None, None),
+            ("Этот месяц", first, today),
+            ("Прошлый месяц", last.replace(day=1), last),
+        ]
         return render(
             request,
             "reconciliation.html",
@@ -71,7 +82,8 @@ def build_router():
             states=SHIPMENT_STATES,
             sync_statuses=SYNC_STATUSES,
             msk=msk,
-            today=datetime.now(MSK).date(),
+            today=today,
+            periods=periods,
         )
 
     @router.get(API + "/sync")

@@ -20,7 +20,16 @@
 .rc-history-item { padding:12px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
 .rc-history-item button { margin-left:auto; }
 .rc .rc-danger { color:var(--err); }
-.rc .tabs { gap:22px; }
+.rc-period { flex:1 0 100%; display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; border-bottom:1px solid var(--line); padding-bottom:16px; margin-bottom:4px; }
+.rc-period>label { min-width:177px; }
+.rc-presets { display:flex; flex-wrap:wrap; align-items:center; min-height:40px; gap:6px; }
+.rc-presets a { display:inline-flex; align-items:center; min-height:34px; border-radius:9px; padding:6px 12px; font-size:12px; background:var(--surface); color:var(--text); text-decoration:none; }
+.rc-presets a:hover { background:var(--line); }
+.rc-presets a[aria-current] { background:var(--text); color:var(--bg); }
+.rc-period>span { flex-basis:100%; }
+.rc-invalid { display:none; color:var(--err); }
+.rc-period:has(input:invalid) .rc-invalid { display:block; }
+.rc .tabs { gap:22px; margin:20px 0 0; }
 .rc .tab { flex:none; gap:8px; }
 .rc-count { background:var(--bg); padding:2px 6px; border-radius:6px; font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; }
 .rc .active .rc-count { background:var(--text); color:var(--bg); }
@@ -31,7 +40,7 @@
 .rc-results td .small, .rc-movement time { display:block; margin-top:5px; }
 .rc-results .shipment-number { white-space:nowrap; font-variant-numeric:tabular-nums; }
 .rc-day { font:inherit; color:var(--info); padding:2px 0; border:0; background:none; cursor:pointer; text-decoration:underline dotted; text-underline-offset:3px; }
-.rc-movement+.rc-movement { margin-top:8px; }
+.rc-movement+.rc-movement, .rc-return { margin-top:8px; }
 .rc dialog { width:min(460px,94vw); padding:26px; border-radius:18px; border:1px solid var(--line); color:var(--text); overflow-wrap:anywhere; }
 .rc dialog::backdrop { background:rgb(13 20 33 / 40%); backdrop-filter:blur(3px); }
 .rc dialog .rc-actions { margin-top:22px; justify-content:flex-end; }
@@ -42,6 +51,8 @@
   .rc .rc-actions select { width:100%; }
   .rc .rc-range input[type=date] { flex:1; width:0; }
   .rc .rc-load,.rc .rc-filters { padding:16px; }
+  .rc-period { display:grid; grid-template-columns:minmax(0,1fr); }
+  .rc-presets a { flex:auto; justify-content:center; }
   .rc-history-item { gap:8px; }
   .rc-history-item button { margin-left:0; }
 }

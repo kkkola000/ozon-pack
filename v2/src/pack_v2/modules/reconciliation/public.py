@@ -1,6 +1,7 @@
 """Manual Ozon list reads, isolated from shipping, stock and warehouse orders."""
 
 from datetime import UTC, datetime, time, timedelta
+from functools import partial
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -93,6 +94,7 @@ class Reconciliation:
         if context.source.marketplace != "ozon":
             raise DomainError("Сверка поддерживается только для Ozon")
         start, end = context.values["since"], context.values["until"]
+        returns_error = None
         # Millisecond-precise contiguous windows; never request an individual posting per Excel row.
         while start <= end:
             stop = min(start + timedelta(days=30) - timedelta(milliseconds=1), end)
@@ -100,11 +102,22 @@ class Reconciliation:
             for page in reader.iter_shipments(start, stop, states=None):
                 if final:
                     raise ReadError("invalid_response")
-                context.page(page, _save_page)
+                delivered = [item.source_id for item in page.items if item.state == "delivered"]
+                returns = None
+                if delivered and not returns_error:
+                    try:
+                        # The return can occur months after shipment. Query by full posting number.
+                        returns = reader.client_return_statuses(delivered)
+                    except ReadError as exc:
+                        # Finish the shipment read even if the key cannot read returns.
+                        returns_error = exc.at("/v1/returns/list")
+                context.page(page, partial(_save_page, returns=returns))
                 final = page.is_last
             if not final:
                 raise ReadError("incomplete")
             start = stop + timedelta(milliseconds=1)
+        if returns_error:
+            raise returns_error
 
     def upload(self, actor, account_id, data):
         self._account(actor, account_id)
@@ -214,20 +227,37 @@ class Reconciliation:
             return queries.listing(tx, self.catalog, account_id, **filters)
 
 
-def _save_page(tx, run, snapshots):
+def _save_page(tx, run, snapshots, *, returns):
+    # An unsuccessful lookup must not erase a previously confirmed Ozon return.
+    previous = {}
+    if returns is None:
+        delivered = [s.source_id for s in snapshots if s.state == "delivered"]
+        if delivered:
+            for number, products in tx.execute(
+                select(Posting.number, Posting.products).where(
+                    Posting.account_id == run.account_id, Posting.number.in_(delivered)
+                )
+            ):
+                for product in products:
+                    if product.get("ozon_returns"):
+                        previous[number, product["sku"]] = product["ozon_returns"]
     rows = []
     for saved in snapshots:
         products = []
         for item in saved.items:
             refs = {r.kind: r.value for r in item.product_references}
-            products.append(
-                dict(
-                    sku=refs["sku"],
-                    article=refs.get("offer_id", ""),
-                    name=item.name or "",
-                    quantity=item.quantity,
-                )
+            product = dict(
+                sku=refs["sku"],
+                article=refs.get("offer_id", ""),
+                name=item.name or "",
+                quantity=item.quantity,
             )
+            if saved.state == "delivered":
+                product["returns_checked"] = returns is not None
+                statuses = (returns if returns is not None else previous).get((saved.source_id, refs["sku"]))
+                if statuses:
+                    product["ozon_returns"] = statuses
+            products.append(product)
         day = saved.processing_started_at
         rows.append(
             dict(

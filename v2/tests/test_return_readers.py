@@ -107,3 +107,32 @@ def test_yandex_campaign_scope_page_token_and_current_date_parameters():
     assert snapshots[0].received_at == datetime(2026, 11, 28, 10, tzinfo=UTC)
     assert snapshots[0].barcodes == ("90000000001", "TRACK-YANDEX")
     assert not any(path.startswith("/v2/campaigns/888") for _, path, _ in calls)
+
+
+def test_ozon_post_delivery_returns_use_batches_of_50_and_separate_cursors():
+    import json
+
+    postings = [f"00000001-0001-{i}" for i in range(1, 52)]
+    calls = []
+
+    def handle(request):
+        assert request.url.path == "/v1/returns/list"
+        payload = json.loads(request.content)
+        assert payload["limit"] == 500 and set(payload["filter"]) == {"posting_numbers"}
+        batch = payload["filter"]["posting_numbers"]
+        cursor = payload["last_id"]
+        calls.append((batch, cursor))
+        value = return_raw(str(101 + cursor), posting=batch[-1] if cursor else batch[0])
+        value.update(type="ClientReturn", schema="Fbs")
+        return httpx.Response(200, json={"returns": [value], "has_next": len(batch) > 1 and cursor == 0})
+
+    source = AccountSource(uuid4(), "ozon", 1)
+    with OzonReadAdapter(
+        source,
+        OzonCredentials("000123", SecretStr("private-test-key")),
+        transport=httpx.MockTransport(handle),
+    ) as reader:
+        assert reader.client_return_statuses([]) == {}
+        result = reader.client_return_statuses(postings)
+    assert calls == [(postings[:50], 0), (postings[:50], 101), (postings[50:], 0)]
+    assert result == {(postings[i], "634662543"): ["ReceivedBySeller"] for i in (0, 49, 50)}
