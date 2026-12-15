@@ -7,6 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 from test_system_update import available
 from test_system_update import updater as updater  # noqa: F401
 
+from pack_v2 import __version__
 from pack_v2.modules.system_update import protocol
 
 
@@ -39,6 +40,10 @@ def test_owner_checks_updates_runs_and_recovers_progress_after_reload(update_pag
     check = page.get_by_role("button", name="Проверить обновления", exact=True)
     install = page.locator("[data-update-install]")
     expect(check).to_be_enabled()
+    current = page.locator("[data-current-sha] code")
+    candidate = page.locator("[data-available-sha] code")
+    expect(current).to_be_hidden()
+    expect(candidate).to_be_hidden()
     selected = page.locator(".tabs .tab.active").bounding_box()
     assert selected["x"] >= 0 and selected["x"] + selected["width"] <= 390
     expect(install).to_be_disabled()
@@ -47,10 +52,16 @@ def test_owner_checks_updates_runs_and_recovers_progress_after_reload(update_pag
     available(directory)
     state = protocol.read(directory)
     state.update(
-        message="Доступна новая версия", log=[{"at": protocol.now(), "text": "<img src=x onerror=alert(1)>"}]
+        current_version=__version__,
+        message="Доступна новая версия",
+        log=[{"at": protocol.now(), "text": "<img src=x onerror=alert(1)>"}],
     )
     protocol.write(directory / "status.json", state)
     expect(install).to_be_enabled()
+    expect(current).to_have_text("a" * 40)
+    expect(candidate).to_have_text("b" * 40)
+    expect(candidate).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     expect(page.locator("[data-update-log] img")).to_have_count(0)
     expect(page.locator("[data-update-log]")).to_contain_text("<img src=x")
     page.on("dialog", lambda dialog: dialog.accept())
@@ -58,7 +69,12 @@ def test_owner_checks_updates_runs_and_recovers_progress_after_reload(update_pag
     expect(page.locator("[data-update-badge]")).to_have_text("Ожидает запуска")
     request = json.loads((directory / "update-request.json").read_text())
     assert request["target"] == "b" * 40
+    state = protocol.read(directory)
+    state.update(status="running", phase="restarting", current_version="2.0.0a1")
+    protocol.write(directory / "status.json", state)
     page.reload()
+    expect(page.locator("[data-update-badge]")).to_have_text("Выполняется")
+    expect(current).to_be_hidden()
     expect(check).to_be_disabled()
     expect(install).to_be_disabled()
     assert protocol.read(directory)["id"] == request["id"]
@@ -67,12 +83,16 @@ def test_owner_checks_updates_runs_and_recovers_progress_after_reload(update_pag
     state.update(
         status="succeeded",
         current_commit="b" * 40,
+        current_version=__version__,
         maintenance=False,
         message="Панель успешно обновлена",
         safe_to_resume=True,
     )
     protocol.write(directory / "status.json", state)
     expect(page.locator("[data-update-message]")).to_have_text("Панель успешно обновлена")
+    expect(current).to_be_visible()
+    expect(current).to_have_text(request["target"])
+    expect(page.locator("[data-update-candidate]")).to_be_hidden()
     expect(check).to_be_enabled()
     expect(install).to_be_disabled()
 

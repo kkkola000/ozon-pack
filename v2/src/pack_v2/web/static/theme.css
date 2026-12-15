@@ -58,6 +58,7 @@ input::placeholder, textarea::placeholder { color:var(--neutral); opacity:1; }
 input:disabled, select:disabled, textarea:disabled { background:var(--surface); color:var(--muted); }
 input[type=checkbox], input[type=radio] { accent-color:var(--accent); width:16px; height:16px; margin:0; vertical-align:middle; flex:0 0 16px; cursor:pointer; }
 .updates-panel { max-width:1100px; }
+.updates-panel code { overflow-wrap:anywhere; -webkit-user-select:all; user-select:all; }
 .updates-setup-command { overflow-wrap:anywhere; white-space:pre-wrap; font-size:12px; padding:14px; border-radius:10px; background:var(--surface-2); }
 .updates-log { padding:0; list-style:none; font-size:12px; }
 .updates-log li { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 16px; padding:9px 0; border-bottom:1px solid var(--line); }

@@ -19,6 +19,13 @@
     retry.hidden = !pending; retry.disabled = sending || busy;
     window.PackUI.button(install, busy && state?.action==='update' ? 'Обновляем…' : 'Обновить', 'download');
   }
+  function showCommit(selector, commit) {
+    const label = root.querySelector(selector);
+    const sha = /^[0-9a-f]{40}$/.test(commit) ? commit : '';
+    label.hidden = !sha;
+    const code = label.querySelector('code');
+    if (code.textContent !== sha) code.textContent = sha;
+  }
   function draw(data) {
     value=data;
     root.querySelector('[data-update-setup]').hidden=data.enabled;
@@ -29,6 +36,11 @@
     badge.className='badge '+(state?.status==='failed'?'err':state?.status==='succeeded'?'ok':'');
     if(pending && data.request_ids?.includes(pending.command_id))persist(null);
     root.querySelector('[data-update-available]').textContent=state?.available?.version||'Проверка ещё не выполнялась';
+    // The new web process may start before the updater records its commit.
+    showCommit('[data-current-sha]', state?.current_version === data.version ? state.current_commit : null);
+    showCommit('[data-available-sha]', state?.available?.commit);
+    root.querySelector('[data-update-candidate]').hidden =
+      !!state?.available && state.available.commit === state.current_commit && !state.maintenance;
     root.querySelector('[data-update-assemblies]').textContent=data.active_assemblies===null?'Не удалось проверить активные сборки':`Активных сборок: ${data.active_assemblies}`;
     const list=root.querySelector('[data-update-log]');list.replaceChildren();
     for(const item of state?.log||[]) {
