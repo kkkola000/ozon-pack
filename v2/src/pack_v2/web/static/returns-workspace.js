@@ -66,7 +66,7 @@
     try {
       const record=await request('/scan',{code,account_id:account});
       if (!record.act_id) {
-        message('Для возврата '+record.posting_number+' ещё не составлен акт. Выберите дату получения и нажмите «Составить акт».',true);
+        message('Для возврата '+record.posting_number+' ещё не составлен акт.',true);
         window.PackScanFeedback?.play(false);
         return;
       }
@@ -98,12 +98,12 @@
     const current=++generation;
     if (!day.validity.valid) {if(create)create.disabled=!pending;previewMessage('Выберите дату');return;}
     keepDay();
-    if(create)create.disabled=true;previewMessage('Проверяем возвраты…');
+    if(create)create.disabled=true;previewMessage('');
     try {
       const query=new URLSearchParams({day:day.value});if(account)query.set('account_id',account);
       const result=await request('/daily-preview?'+query);
       if(current!==generation)return;
-      previewMessage(result.count?`Возвратов: ${result.count} · можно составить актов: ${result.acts}`:'За этот день полученных возвратов без акта нет');
+      previewMessage(`Возвратов: ${result.count} · Актов: ${result.acts}`);
       root.querySelectorAll('[data-return-counter]').forEach(node=>{node.textContent=result.counters[node.dataset.returnCounter];});
       root.querySelectorAll('[data-return-account-count]').forEach(node=>{
         const aid=node.dataset.returnAccountCount;

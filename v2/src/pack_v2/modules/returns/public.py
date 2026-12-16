@@ -19,6 +19,7 @@ from pack_v2.integrations.public import AccountSync, ReadError
 from pack_v2.integrations.reading import ExternalReference
 from pack_v2.modules.identity.public import Identity
 from pack_v2.shared import gs1
+from pack_v2.shared.document_basis import document_basis
 from pack_v2.shared.errors import Conflict, DomainError, NotFound
 
 from .models import (
@@ -391,9 +392,10 @@ class Returns:
                 )
                 .offset((page - 1) * 50)
                 .limit(50)
-            )
+            ).all()
+            codes = self._barcodes(tx, accounts, rows)
             return {
-                "items": [self._record(r, accounts) for r in rows],
+                "items": [dict(self._record(r, accounts), **codes[r.id]) for r in rows],
                 "total": total,
                 "page": page,
                 "pages": max(1, (total + 49) // 50),
@@ -486,8 +488,6 @@ class Returns:
         return self.trip_pdf_rows(self.trip(actor, account_id))
 
     def trip_snapshot(self, actor, account_id=None):
-        from pack_v2.shared.document_basis import document_basis
-
         rows = self.trip(actor, account_id)
         visible = [
             [
@@ -537,7 +537,16 @@ class Returns:
             ["Отправление", "Товар", "Кол-во / Принято", "Отметка / Комментарий"],
             [
                 [
-                    r["posting_number"],
+                    "\n".join(
+                        filter(
+                            None,
+                            (
+                                r["posting_number"],
+                                r.get("shipment_barcode"),
+                                r.get("return_barcode"),
+                            ),
+                        )
+                    ),
                     r["name"] + "\n" + (r["article"] or ""),
                     f"{r['quantity']} / {r['scanned']}",
                     (
@@ -681,6 +690,28 @@ class Returns:
             record = self._record(row, accounts)
         return {"act": act, "lines": lines, "record": record}
 
+    def _barcodes(self, tx, accounts, records):
+        labels = self.orders.return_label_barcodes(
+            tx, accounts, {record.shipment_id for record in records if record.shipment_id}
+        )
+        codes = {}
+        for record in records:
+            # ReturnRecord.barcodes can also contain aliases for order and posting numbers.
+            aliases = {
+                record.posting_number,
+                record.order_number,
+                record.external_order_id,
+                record.external_id,
+            }
+            if record.posting_number:
+                aliases.add("WB-" + record.posting_number)
+            label = labels.get(record.shipment_id)
+            if label in aliases:
+                label = None
+            sticker = next((v for v in record.barcodes if v and v != label and v not in aliases), None)
+            codes[record.id] = {"shipment_barcode": label, "return_barcode": sticker}
+        return codes
+
     @staticmethod
     def _record(row, accounts):
         return {
@@ -810,6 +841,14 @@ class Returns:
             ],
         }
         if details:
+            records = tx.scalars(
+                select(ReturnRecord).where(
+                    ReturnRecord.account_id == row.account_id,
+                    ReturnRecord.id.in_({line.return_id for line in lines}),
+                )
+            ).all()
+            codes = self._barcodes(tx, accounts, records)
+            result["print_basis"] = document_basis([row.id, row.revision])
             result["lines"] = [
                 {
                     "id": str(line.id),
@@ -821,6 +860,7 @@ class Returns:
                     "decision": line.decision,
                     "note": line.note,
                     "posting_number": line.posting_number,
+                    **codes.get(line.return_id, {}),
                     "marked_at": line.marked_at,
                     "marked_by": names.get(line.marked_by, ""),
                 }
@@ -1139,8 +1179,10 @@ class Returns:
                         raise NotFound("Строка акта не найдена")
                     if decision == "rejected" and not note.strip():
                         raise DomainError("Укажите причину, почему возврат не принят")
+                    # A comment on a partially scanned line must preserve the scanned units.
+                    if decision != line.decision:
+                        line.scanned = line.quantity if decision == "accepted" else 0
                     line.decision, line.note = decision, note.strip()
-                    line.scanned = line.quantity if decision == "accepted" else 0
                     if return_id is not None and decision == "rejected":
                         message = "Товар не принят"
                 line.marked_at, line.marked_by = datetime.now(UTC), actor.id

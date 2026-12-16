@@ -337,9 +337,15 @@ def test_return_act_qz_uses_own_a4_profile(printing, operations, owner, print_pa
     page, calls = print_page
     page.goto(f"/returns/acts/{aid}")
     assert not calls
+    page.locator("[data-return-note]").first.fill("Актуальный комментарий")
     page.locator("[data-a4-button]").click()
     expect(page.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
     assert len(calls) == 1 and calls[0][1][0]["format"] == "pdf"
+    import base64
+
+    document = PdfReader(io.BytesIO(base64.b64decode(calls[0][1][0]["data"])))
+    text = document.pages[0].extract_text()
+    assert "Актуальный комментарий" in text and "RETURN-100" in text and "ii50082908916" in text
 
 
 def test_multipage_return_trip_uses_separate_printer(printing, operations, owner, print_page):

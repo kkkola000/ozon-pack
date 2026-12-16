@@ -7,9 +7,12 @@
     const spec = JSON.parse(root.dataset.a4Print);
     const button = root.querySelector('[data-a4-button], [data-print-sheet]');
     const status = root.querySelector('[data-a4-status]');
-    const key = 'pack-v2:a4:' + location.pathname + ':' + JSON.stringify(spec);
+    const storageKey = () => 'pack-v2:a4:' + location.pathname + ':' + JSON.stringify(spec);
+    if (spec.kind === 'returns:act') {
+      root.addEventListener('return-act-updated', ({detail}) => { spec.basis = detail.print_basis; });
+    }
     let busy = false, requestId, storageReady = true;
-    try { requestId = sessionStorage.getItem(key); } catch (_) { storageReady = false; }
+    try { requestId = sessionStorage.getItem(storageKey()); } catch (_) { storageReady = false; }
     if (requestId && !/^[a-f0-9-]{36}$/i.test(requestId)) requestId = null;
     const report = (message, state='') => {
       status.hidden = false; status.textContent = message; status.className = 'notice no-print ' + state;
@@ -20,7 +23,7 @@
       busy = true; button.disabled = true;
       if (manual || !requestId) {
         requestId = window.PackPrinting.uuid();
-        try { sessionStorage.setItem(key, requestId); } catch (_) {
+        try { sessionStorage.setItem(storageKey(), requestId); } catch (_) {
           storageReady = false;
           if (!manual) { busy = false; button.disabled = false; report('Не удалось сохранить защиту от повторов. Нажмите «Печать А4» вручную.'); return; }
         }

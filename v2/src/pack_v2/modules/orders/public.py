@@ -171,6 +171,26 @@ class Orders:
         return (next(iter(matches)), shipment) if len(matches) == 1 else (None, None)
 
     @staticmethod
+    def return_label_barcodes(tx, account_ids, shipment_ids):
+        """Only linked shipment labels, with Ozon's ii alias first."""
+        from .models import ShipmentRef
+
+        if not shipment_ids:
+            return {}
+        labels = {}
+        for shipment_id, code in tx.execute(
+            select(ShipmentRef.shipment_id, ShipmentRef.value)
+            .where(
+                ShipmentRef.account_id.in_(account_ids),
+                ShipmentRef.shipment_id.in_(shipment_ids),
+                ShipmentRef.kind == "label_barcode",
+            )
+            .order_by(ShipmentRef.value.ilike("ii%").desc(), ShipmentRef.value)
+        ):
+            labels.setdefault(shipment_id, code)
+        return labels
+
+    @staticmethod
     def return_scan_targets(tx, code, account_ids):
         """Exact shipment sticker aliases for return receipt; no marketplace request."""
         from .models import Shipment, ShipmentRef

@@ -163,7 +163,7 @@ def test_tab_and_account_counters_have_space_and_share_vertical_center(operation
     browser, _ = page
     browser.set_viewport_size({"width": width, "height": 950})
     browser.goto("http://testserver/returns?tab=acceptance&day=2026-11-28")
-    expect(browser.locator("[data-return-preview]")).to_contain_text("можно составить актов: 1")
+    expect(browser.locator("[data-return-preview]")).to_contain_text("Актов: 1")
     counters = browser.evaluate("""() => [...document.querySelectorAll('.returns-tabs a,.returns-accounts a')].map(node => {
       const label=node.querySelector('.returns-label').getBoundingClientRect();
       const counter=node.querySelector('.returns-count').getBoundingClientRect();

@@ -7,6 +7,26 @@
     if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Проверьте данные');
     return result;
   }
+  document.addEventListener('click', async event => {
+    const button = event.target.closest('[data-copy-posting]');
+    if (!button) return;
+    const number = button.dataset.copyPosting;
+    try {
+      await navigator.clipboard.writeText(number);
+    } catch (_) {
+      const selection = window.getSelection();
+      selection.selectAllChildren(button.previousElementSibling);
+      if (!document.execCommand('copy')) return;
+      selection.removeAllRanges();
+    }
+    const icon = button.querySelector('use');
+    icon.setAttribute('href','#ui-check');
+    button.classList.add('copied');
+    setTimeout(() => {
+      icon.setAttribute('href','#ui-copy');
+      button.classList.remove('copied');
+    }, 1300);
+  });
   function init(root) {
     if (!root || root.dataset.receiptBound) return;
     root.dataset.receiptBound='true';
@@ -49,13 +69,79 @@
   },0));
   const retry = document.createElement('button');retry.type='button';retry.className='btn small no-print';retry.textContent='Проверить сохранение';retry.hidden=true;
   notice.after(retry);
-  const dirty = row => {
-    const note=row.querySelector('[data-return-note]'),select=row.querySelector('[data-return-decision]');
-    return note && (note.value!==note.defaultValue || select.value!==([...select.options].find(option => option.defaultSelected)?.value || ''));
-  };
+  // Only one mutation may use an act revision. Materialize a draft when its turn arrives.
+  const drafts = new Map();
+  const confirm = root.querySelector('[data-return-confirm]');
+  const progress = root.querySelector('[data-act-progress]');
+  let afterSave = null;
+  const unsaved = () => drafts.size > 0 || pending?.action === 'mark';
+  function lineError(row, text) {
+    const error = row.querySelector('[data-line-error]');
+    error.textContent = text;
+    error.hidden = !text;
+    row.querySelector('[data-return-note]').setAttribute('aria-invalid', String(Boolean(text)));
+  }
+  function edit(row, changedDecision, delay = 0) {
+    const id = row.dataset.returnLine;
+    const previous = drafts.get(id);
+    clearTimeout(previous?.timer);
+    const decision = row.querySelector('[data-return-decision]');
+    const note = row.querySelector('[data-return-note]');
+    const invalid = decision.value === 'rejected' && !note.value.trim();
+    const draft = {row, decision, note, changedDecision: changedDecision || previous?.changedDecision, invalid};
+    drafts.set(id, draft);
+    lineError(row, invalid ? 'Укажите причину отказа' : '');
+    if (invalid) afterSave = null;
+    else if (delay) draft.timer = setTimeout(() => { draft.timer = null; drain(); }, delay);
+    controls();
+    if (!delay) drain();
+  }
+  function flush() {
+    for (const draft of drafts.values()) {
+      clearTimeout(draft.timer);
+      draft.timer = null;
+    }
+    drain();
+  }
+  if (confirm) {
+    confirm.dataset.ready = String(!confirm.disabled);
+    confirm.addEventListener('click', () => command({action:'confirm'}));
+    root.querySelectorAll('[data-return-line]').forEach(row => {
+      const note = row.querySelector('[data-return-note]');
+      const decision = row.querySelector('[data-return-decision]');
+      note.addEventListener('input', () => edit(row, false, 450));
+      note.addEventListener('blur', () => {
+        if (drafts.get(row.dataset.returnLine)?.timer) flush();
+      });
+      decision.addEventListener('change', () => edit(row, true));
+    });
+    // Wait for the saved revision before printing, navigating or finalizing the act.
+    document.addEventListener('click', event => {
+      const action = event.target.closest('a[href], [data-a4-button], [data-act-history-action], [data-return-confirm], [data-return-retry]');
+      if (!action || !unsaved() || action.target === '_blank') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const invalid = [...drafts.values()].find(draft => draft.invalid);
+      if (invalid) { invalid.note.focus(); return; }
+      if (paused) { retry.focus(); return; }
+      afterSave = action;
+      flush();
+    }, true);
+    window.addEventListener('beforeunload', event => {
+      if (!unsaved()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) flush();
+    });
+  }
   function controls() {
     retry.hidden=!paused;
-    root.querySelectorAll('[data-return-save], [data-return-confirm]').forEach(button => { button.disabled=busy || paused && !(pending?.needsNote && button.closest('[data-return-line]')?.dataset.returnLine===pending.line_id) || button.hasAttribute('data-return-confirm') && button.dataset.ready!=='true'; });
+    if (confirm) {
+      confirm.disabled = paused || (busy && pending?.action !== 'mark') ||
+        confirm.dataset.ready !== 'true' || [...drafts.values()].some(draft => draft.invalid || !draft.decision.value);
+    }
     let rejectionOffered=false;
     root.querySelectorAll('[data-return-reject]').forEach(button => {
       const row=button.closest('[data-return-line]');
@@ -95,15 +181,17 @@
         savedNote.textContent=line.note;savedNote.hidden=!line.note;
         continue;
       }
-      row.cells[2].textContent=`${line.quantity} / ${line.scanned}`;
-      const note=row.querySelector('[data-return-note]'),select=row.querySelector('[data-return-decision]');
-      if (!dirty(row) || note.value===line.note && select.value===line.decision) {
-        note.value=note.defaultValue=line.note;select.value=line.decision;
-        for (const option of select.options) option.defaultSelected=option.value===line.decision;
-      }
+      row.querySelector('[data-line-scanned]').textContent = line.scanned;
+      const draft = drafts.get(line.id);
+      const note = row.querySelector('[data-return-note]');
+      // A scan can finish while the operator is typing on the same row.
+      if (!draft?.changedDecision) row.querySelector('[data-return-decision]').value = line.decision;
+      if (!draft && note.value.trim() !== line.note) note.value = line.note;
     }
-    const confirm=root.querySelector('[data-return-confirm]');if(confirm) confirm.dataset.ready=String(act.can_confirm);
-    message(result.message || 'Запрос сохранён');
+    if (confirm) confirm.dataset.ready = String(act.can_confirm);
+    if (progress) progress.textContent = `Отмечено ${act.marked} из ${act.total}`;
+    if (!root.dataset.returnId && request?.action === 'mark') message('');
+    else message(result.message || 'Запрос сохранён');
     root.dispatchEvent(new CustomEvent('return-act-updated',{bubbles:true,detail:act}));
   }
   async function transmit(request) {
@@ -112,7 +200,18 @@
       const response=await fetch('/api/v2/returns/acts/'+root.dataset.id,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(request),signal:AbortSignal.timeout(20000)});
       const result=await response.json();
       if (!response.ok) {
-        if(response.status>=500)paused=true;else clear();
+        afterSave = null;
+        if (response.status >= 500) paused = true;
+        else {
+          clear();
+          if (confirm && request.action === 'mark') {
+            const row = root.querySelector(`[data-return-line="${request.line_id}"]`);
+            const draft = drafts.get(request.line_id);
+            clearTimeout(draft?.timer);
+            drafts.set(request.line_id, {row, note:row.querySelector('[data-return-note]'), changedDecision:true, invalid:true});
+            lineError(row, typeof result.detail === 'string' ? result.detail : 'Изменения не сохранены');
+          }
+        }
         const barcodeMismatch=result.code==='return_barcode_mismatch';
         if (root.dataset.returnId && request.action==='scan') mismatch=barcodeMismatch;
         queue=[];
@@ -122,6 +221,7 @@
       }
       clear();apply(result,request);
     } catch (_) {
+      afterSave = null;
       paused=true;
       message('Не удалось подтвердить сохранение. Проверьте результат перед повторной приёмкой.',true);
       scanSound(request, false);
@@ -129,14 +229,28 @@
     finally { busy=false;controls();drain();focusScanner(); }
   }
   function drain() {
-    if (busy || paused || !queue.length) return;
-    const next=queue.shift();transmit({command_id:uuid(),revision:Number(root.dataset.revision),...next});
+    if (busy || paused) return;
+    let next;
+    for (const [id, draft] of drafts) {
+      if (draft.invalid || draft.timer) continue;
+      drafts.delete(id);
+      next = {action:'mark', line_id:id, decision:draft.decision.value, note:draft.note.value.trim()};
+      break;
+    }
+    if (!next) next = queue.shift();
+    if (next) {
+      transmit({command_id:uuid(), revision:Number(root.dataset.revision), ...next});
+    } else if (afterSave && !drafts.size) {
+      const action = afterSave;
+      afterSave = null;
+      action.click();
+    }
   }
   function command(payload) {
     if (root.dataset.returnId) payload={...payload,return_id:root.dataset.returnId};
-    const draft=[...root.querySelectorAll('[data-return-line]')].some(row => dirty(row) && row.dataset.returnLine!==payload.line_id);
-    if (draft) {
-      message('Сначала сохраните изменённые отметки и комментарии',true);
+    const invalid = [...drafts.values()].find(draft => draft.invalid);
+    if (invalid) {
+      invalid.note.focus();
       scanSound(payload, false);
       return;
     }
@@ -160,7 +274,7 @@
       scanSound(payload, false);
       return;
     }
-    queue.push(payload);drain();
+    queue.push(payload);flush();
   }
   async function recover() {
     if (busy) return;
@@ -175,6 +289,10 @@
           const request={...pending};delete request.needsCode;delete request.needsNote;paused=false;transmit(request);
         } else if (pending.needsCode) {
           message(pending.needsNote ? 'Восстановите комментарий и повторите последний скан.' : 'Повторите последний скан — он будет отправлен с прежним номером запроса.',true);
+        } else if (confirm && pending.action === 'mark') {
+          clear();
+          message('Последнее изменение не сохранено. Повторите его.',true);
+          drain();
         } else message('Последняя отметка не подтверждена. Восстановите её данные и повторите сохранение.',true);
       } else message('Не удалось проверить сохранение. Проверьте вход и доступ к приёмке.',true);
     } catch (_) { message('Связь недоступна. Сохранение пока не подтверждено.',true); }
@@ -192,18 +310,12 @@
       command(payload);
     }
   }
-  root.querySelectorAll('[data-return-save]').forEach(button => button.addEventListener('click',() => {
-    const row=button.closest('[data-return-line]');
-    saveMark({action:'mark',line_id:row.dataset.returnLine,decision:row.querySelector('[data-return-decision]').value,note:row.querySelector('[data-return-note]').value});
-  }));
   root.querySelectorAll('[data-return-reject]').forEach(button => button.addEventListener('click',() => {
     if (button.hidden || button.disabled) return;
     const note=receiptNote.value.trim();
     if (!note) {message('Укажите причину, почему товар не принят.',true);receiptNote.focus();return;}
     saveMark({action:'mark',line_id:button.closest('[data-return-line]').dataset.returnLine,decision:'rejected',note});
   }));
-  const confirm=root.querySelector('[data-return-confirm]');
-  if(confirm) { confirm.dataset.ready=String(!confirm.disabled);confirm.addEventListener('click',() => command({action:'confirm'})); }
   retry.addEventListener('click',recover);
   root.querySelector('[data-return-retry]')?.addEventListener('click',async () => { try { await send('/acts/'+root.dataset.id+'/retry-release',{});location.reload(); } catch(error) { message(error.message,true); } });
   controls();recover();

@@ -7,3 +7,15 @@
 </div>
 {% endfor %}
 {% endmacro %}
+
+{% macro return_posting(item) %}
+{% from '_icons.html' import icon %}
+<div class="return-posting">
+  <b class="shipment-number">{{ item.posting_number }}</b>
+  {% if item.posting_number and item.posting_number != '—' %}
+  <button type="button" class="return-copy no-print" data-copy-posting="{{ item.posting_number }}" aria-label="Копировать номер отправления {{ item.posting_number }}">{{ icon('copy') }}</button>
+  {% endif %}
+</div>
+{% if item.shipment_barcode %}<div class="muted small code-value" data-shipment-secondary>{{ item.shipment_barcode }}</div>{% endif %}
+{% if item.return_barcode %}<div class="muted small" data-return-barcode><span class="code-value">{{ item.return_barcode }}</span></div>{% endif %}
+{% endmacro %}

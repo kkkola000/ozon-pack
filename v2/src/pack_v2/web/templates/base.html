@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static-v2/theme.css?v={{ version }}">
   <link rel="stylesheet" href="/static-v2/controls.css?v={{ version }}">
   {% if active_tab=='orders' %}<link rel="stylesheet" href="/static-v2/orders.css?v={{ version }}">{% endif %}
-  {% if active_tab=='returns' %}<link rel="stylesheet" href="/static-v2/returns.css?v={{ version }}">{% endif %}
+  {% if active_tab=='returns' or act is defined %}<link rel="stylesheet" href="/static-v2/returns.css?v={{ version }}">{% endif %}
   {% if active_tab=='products' %}<link rel="stylesheet" href="/static-v2/products.css?v={{ version }}">{% endif %}
   {% if active_tab=='reconciliation' %}
   <link rel="stylesheet" href="/static-v2/reconciliation.css?v={{ version }}">

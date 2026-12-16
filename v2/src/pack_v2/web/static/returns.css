@@ -24,16 +24,14 @@
 .returns-empty { padding:24px; }
 .returns-scanner-panel { margin:0 0 20px; padding:24px; }
 .returns-scanner-heading { display:flex; align-items:center; justify-content:space-between; gap:14px; margin-bottom:18px; }
-.returns-scanner-heading>b { display:flex; align-items:center; gap:10px; }
+.returns-scanner-heading>label { font-weight:600; display:flex; align-items:center; gap:10px; }
 .returns-scanner-heading .scanner-ready { display:flex; gap:8px; align-items:center; color:var(--ok); font-size:12px; }
 .returns-scanner-heading i { width:6px; height:6px; border-radius:50%; background:currentColor; }
 .returns-scanner-field { display:flex; align-items:center; gap:14px; min-width:0; border:2px solid var(--text); border-radius:13px; padding:12px 16px; }
 .returns-scanner-field:focus-within { box-shadow:0 0 0 3px #0000000a; }
 .returns-scanner-field input { flex:1; width:0; min-width:0; min-height:46px; border:0!important; padding:0!important; font-size:19px!important; outline:0; }
-.returns-scanner-field kbd { flex:0 0 auto; padding:5px 8px; border:1px solid var(--line); border-radius:5px; font:11px inherit; color:var(--muted); }
 .returns-create { padding:24px; margin:0 0 28px; }
-.returns-create h2 { margin:0 0 8px; font-size:18px; }
-.returns-create-controls { display:flex; align-items:flex-end; flex-wrap:wrap; gap:16px; margin-top:22px; }
+.returns-create-controls { display:flex; align-items:flex-end; flex-wrap:wrap; gap:16px; }
 .returns-create-controls label { color:var(--muted); font-size:12px; }
 .returns-create-controls input { display:block; width:190px; margin-top:7px; }
 .returns-create-controls>span { display:flex; align-items:center; min-height:40px; }
@@ -66,3 +64,37 @@
  .returns-receipt-dialog [data-return-note] { min-width:0; }
  .returns-receipt-dialog tbody td:nth-child(3)::before { content:'Принято: '; color:var(--muted); }
 }
+.return-scan-label { display:block; margin-bottom:7px; font-size:12px; color:var(--muted); }
+.return-act-heading p { margin:8px 0 0; }
+.return-act-actions, .return-act-footer { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
+.return-act-actions .btn { min-height:40px; margin:0; white-space:nowrap; }
+.return-act-actions .return-act-void { color:var(--err); }
+.return-act-footer { justify-content:space-between; margin:20px 0; }
+.return-act-lines { padding:0; overflow:hidden; }
+.return-act-lines td { vertical-align:middle; }
+.return-act-lines :is(th,td):nth-child(3) { text-align:center; font-variant-numeric:tabular-nums; }
+.return-act-lines th:last-child { width:26%; }
+.return-act-lines :is(select,textarea) { display:block; width:100%; min-width:130px; height:42px; }
+.return-act-lines textarea { min-width:185px; }
+.return-line-error { display:block; color:var(--err); margin-top:6px; overflow-wrap:anywhere; }
+.return-act-lines textarea[aria-invalid=true] { border-color:var(--err); }
+@media screen and (max-width:760px) {
+  .return-act-heading, .return-act-footer { flex-direction:column; align-items:stretch; }
+  .return-act-actions { gap:8px; }
+  .return-act-actions .btn { flex:1 1 auto; padding-inline:8px; font-size:12px; }
+  .return-act-lines table { min-width:0; }
+  .return-act-lines thead { display:none; }
+  .return-act-lines tbody tr { display:grid; grid-template-columns:1fr auto; gap:10px; padding:16px; border-bottom:1px solid var(--line); }
+  .return-act-lines tbody tr:last-child { border-bottom:0; }
+  .return-act-lines tbody td { display:block; grid-column:1/-1; min-width:0; overflow-wrap:anywhere; padding:0; border:0; }
+  .return-act-lines tbody td:first-child { grid-column:1; }
+  .return-act-lines tbody td:nth-child(3) { grid-column:2; grid-row:1; }
+  .return-act-lines :is(select,textarea) { min-width:0; }
+}
+.return-posting { display:flex; align-items:center; gap:6px; }
+.return-posting .shipment-number { white-space:normal; overflow-wrap:anywhere; }
+.return-copy { flex:none; display:inline-grid; place-items:center; width:28px; height:28px; border:0; padding:0; border-radius:7px; background:none; cursor:pointer; color:var(--muted); }
+.return-copy .ui-icon { width:16px; height:16px; }
+.return-copy:is(:hover,:focus-visible) { background:var(--surface); color:var(--text); }
+.return-copy.copied { color:var(--ok); }
+.return-posting ~ .small { overflow-wrap:anywhere; }

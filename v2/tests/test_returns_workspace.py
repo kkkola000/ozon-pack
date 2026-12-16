@@ -148,6 +148,8 @@ def test_pickup_lists_are_grouped_and_account_filter_is_preserved(operations, ow
     browser.goto("http://testserver/returns")
     expect(browser.get_by_role("navigation", name="Разделы возвратов").get_by_role("link")).to_have_count(2)
     expect(browser.locator("[data-return-group]")).to_have_count(2)
+    expect(browser.locator("[data-shipment-secondary]")).to_have_text("ii50082908916")
+    expect(browser.locator("[data-return-barcode]")).to_have_count(2)
     expect(browser.locator("[data-return-sticker]")).to_have_count(0)
     expect(browser.get_by_role("link", name="Все возвраты", exact=True)).to_have_count(0)
     browser.get_by_role("navigation", name="Кабинеты возвратов").get_by_role("link").filter(
@@ -155,6 +157,8 @@ def test_pickup_lists_are_grouped_and_account_filter_is_preserved(operations, ow
     ).click()
     expect(browser.locator("[data-return-group]")).to_have_count(1)
     expect(browser.locator("[data-return-group]")).to_have_attribute("data-return-group", str(other))
+    expect(browser.locator("[data-shipment-secondary]")).to_have_count(0)
+    expect(browser.locator("[data-return-barcode]")).to_have_text("RETURN-100")
     expect(browser.get_by_role("link", name="Лист для поездки А4", exact=True)).to_have_attribute(
         "href", f"/returns/trip/print?account_id={other}"
     )
@@ -348,3 +352,130 @@ def test_unknown_received_return_can_still_be_explicitly_confirmed(operations, o
     with db.transaction() as tx:
         assert tx.get(ReturnRecord, UUID(row["id"])).state == "received"
         assert tx.scalar(select(func.count()).select_from(ReturnAct)) == 0
+
+
+def test_act_autosaves_drafts_in_order_and_copies_only_posting(operations, owner, page):
+    service = operations[0]
+    two_records(operations, owner)
+    act_id = UUID(service.create_daily(owner, uuid4(), date(2026, 11, 28))["act_id"])
+    revision = service.detail(owner, act_id)["revision"]
+    browser, _ = page
+    browser.goto(f"http://testserver/returns/acts/{act_id}")
+    act = browser.locator("[data-return-act]")
+    rows = act.locator("[data-return-line]")
+    expect(act.locator("[data-return-save]")).to_have_count(0)
+    expect(rows.first.locator("[data-shipment-secondary]")).to_have_text("ii50082908916")
+    assert {node.strip() for node in rows.locator("[data-return-barcode]").all_text_contents()} == {
+        "RETURN-100",
+        "RETURN-101",
+    }
+    browser.evaluate("""() => {
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.copied=value}}});
+      const fetch = window.fetch;
+      window.calls=[];
+      window.fetch = async (url,opts) => {
+        if (!url.startsWith('/api/v2/returns/acts/') || opts?.method!=='POST') return fetch(url,opts);
+        window.calls.push(JSON.parse(opts.body));
+        document.documentElement.dataset.autosaves=window.calls.length;
+        if (window.calls.length===1) await new Promise(resolve=>window.resumeWrite=resolve);
+        return fetch(url,opts);
+      };
+    }""")
+    rows.first.locator("[data-copy-posting]").click()
+    assert browser.evaluate("window.copied") == "59511155-0034-1"
+    note = rows.first.locator("[data-return-note]")
+    decision = rows.first.locator("[data-return-decision]")
+    confirm = act.locator("[data-return-confirm]")
+    note.fill("Сначала текст")
+    expect(browser.locator("html")).to_have_attribute("data-autosaves", "1")
+    note.fill("Последний текст")
+    decision.select_option("accepted")
+    rows.last.locator("[data-return-decision]").select_option("rejected")
+    expect(rows.last.locator("[data-line-error]")).to_be_visible()
+    expect(confirm).to_be_disabled()
+    other_note = rows.last.locator("[data-return-note]")
+    other_note.fill("Другой товар")
+    browser.evaluate("window.resumeWrite()")
+    expect(act.locator("[data-act-progress]")).to_have_text("Отмечено 2 из 2")
+    expect(confirm).to_be_enabled()
+    expect(other_note).to_be_focused()
+    assert browser.evaluate("window.calls.map(item=>item.revision)") == list(range(revision, revision + 3))
+    assert "Другой товар" not in browser.evaluate("JSON.stringify(sessionStorage)")
+    browser.reload()
+    expect(note).to_have_value("Последний текст")
+    expect(decision).to_have_value("accepted")
+    expect(other_note).to_have_value("Другой товар")
+    expect(rows.last.locator("[data-return-decision]")).to_have_value("rejected")
+    positions = browser.locator(".return-act-footer .btn, [data-act-progress]").evaluate_all(
+        "nodes => nodes.map(el=>{const box=el.getBoundingClientRect();return box.y+box.height/2})"
+    )
+    assert len(positions) == 3 and max(positions) - min(positions) <= 1
+    browser.set_viewport_size({"width": 390, "height": 844})
+    assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    browser.screenshot(path="/tmp/pack-rc91-mobile.png", full_page=True)
+    other_note.fill("Причина уточнена")
+    confirm.click()
+    expect(act).to_have_attribute("data-readonly", "true")
+    expect(rows.last).to_contain_text("Причина уточнена")
+    expect(act.locator("[data-return-note]")).to_have_count(0)
+
+
+def test_partial_scan_kept_after_autosave_and_manual_reset(operations, owner, page):
+    raw = return_raw()
+    raw["product"]["quantity"] = 2
+    operations[2][2].return_rows = [raw]
+    sync_returns(operations, owner)
+    service = operations[0]
+    act_id = UUID(service.create_daily(owner, uuid4(), date(2026, 11, 28))["act_id"])
+    browser, _ = page
+    browser.goto(f"http://testserver/returns/acts/{act_id}")
+    scanner = browser.locator("#return-scan")
+    scanner.fill("OZN634662543")
+    scanner.press("Enter")
+    expect(browser.locator("[data-line-scanned]")).to_have_text("1")
+    note = browser.locator("[data-return-note]")
+    note.fill("Проверка количества")
+    browser.get_by_role("link", name="К списку").click()
+    expect(browser.locator("[data-returns-list]")).to_be_visible()
+    line = service.detail(owner, act_id)["lines"][0]
+    assert (line["note"], line["scanned"], line["decision"]) == ("Проверка количества", 1, "")
+    browser.goto(f"http://testserver/returns/acts/{act_id}")
+    decision = browser.locator("[data-return-decision]")
+    decision.select_option("accepted")
+    expect(browser.locator("[data-line-scanned]")).to_have_text("2")
+    decision.select_option("")
+    expect(browser.locator("[data-line-scanned]")).to_have_text("0")
+    expect(browser.locator("[data-return-confirm]")).to_be_disabled()
+    expect(note).to_have_value("Проверка количества")
+
+
+def test_act_recovers_lost_autosave_response_before_new_edits(operations, owner, client, page):
+    sync_returns(operations, owner)
+    service = operations[0]
+    act_id = UUID(service.create_daily(owner, uuid4(), date(2026, 11, 28))["act_id"])
+    browser, _ = page
+    browser.goto(f"http://testserver/returns/acts/{act_id}")
+    requests = []
+
+    def drop_first(route):
+        req = route.request
+        requests.append(req.post_data_json["revision"])
+        response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
+        if len(requests) == 1:
+            route.abort("failed")
+        else:
+            route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+
+    browser.route("http://testserver/api/v2/returns/acts/*", drop_first)
+    decision = browser.locator("[data-return-decision]")
+    note = browser.locator("[data-return-note]")
+    decision.select_option("accepted")
+    expect(browser.locator("[data-return-message]")).to_contain_text("Не удалось подтвердить сохранение")
+    note.fill("После разрыва связи")
+    expect(browser.locator("[data-return-confirm]")).to_be_disabled()
+    browser.get_by_role("button", name="Проверить сохранение").click()
+    expect(browser.locator("[data-return-act]")).to_have_attribute("data-revision", str(requests[0] + 2))
+    assert requests == [requests[0], requests[0] + 1]
+    browser.reload()
+    expect(decision).to_have_value("accepted")
+    expect(note).to_have_value("После разрыва связи")
