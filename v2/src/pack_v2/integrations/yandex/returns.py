@@ -77,13 +77,17 @@ def campaigns(client):
     raise error("incomplete")
 
 
-def iterate(client, since, until):
+def iterate(client, since, until, *, stream="all"):
     for campaign in campaigns(client):
-        # Read all available pickups, plus recent changes (including already received returns).
-        for params in (
-            {"shipmentStatuses": "READY_FOR_PICKUP"},
-            {"fromDate": since.date().isoformat(), "toDate": until.date().isoformat()},
-        ):
+        filters = []
+        if stream != "received":
+            filters.append({"shipmentStatuses": "READY_FOR_PICKUP"})
+        if stream != "pickup":
+            dates = {"fromDate": since.date().isoformat(), "toDate": until.date().isoformat()}
+            if stream == "received":
+                dates["shipmentStatuses"] = "PICKED"
+            filters.append(dates)
+        for params in filters:
             seen, token, ids = set(), None, set()
             for _ in range(1000):
                 query = dict(params, limit=100)

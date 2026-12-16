@@ -145,9 +145,10 @@
     const requestedDay=day.value;syncing=true;day.disabled=true;if(create)create.disabled=true;
     const button=event.currentTarget;button.disabled=true;window.PackUI.button(button,'Обновляем возвраты…','refresh');
     try {
-      const result=await request('/sync',{account_id:account,day:requestedDay});const ids=new Set(result.run_ids);
+      const pickup=root.dataset.tab==='pickup';
+      const result=await request('/sync',{account_id:account,stream:pickup?'pickup':'received',day:pickup?null:requestedDay});const ids=new Set(result.run_ids);
       if (!ids.size) {message(result.errors.join('. ')||'Нет активных кабинетов',true);return;}
-      message('Загружаем возвраты за '+requestedDay.split('-').reverse().join('.')+'…');
+      message(pickup?'Загружаем возвраты к выдаче…':'Загружаем возвраты за '+requestedDay.split('-').reverse().join('.')+'…');
       const query=new URLSearchParams();ids.forEach(id=>query.append('ids',id));
       for(let attempt=0;attempt<60;attempt++) {
         await new Promise(resolve=>setTimeout(resolve,1500));

@@ -64,6 +64,7 @@ class ScanReturn(BaseModel):
 
 
 class ReturnSyncRequest(SyncRequest):
+    stream: Literal["pickup", "received", "all"] = "all"
     day: date | None = None
 
 
@@ -175,7 +176,9 @@ def build_router():
     @router.post("/api/v2/returns/sync", status_code=202)
     def sync(request: Request, payload: ReturnSyncRequest):
         day = payload.day or datetime.now(ZoneInfo("Europe/Moscow")).date()
-        return request.app.state.returns.request_sync(actor(request, True).user, payload.account_id, day=day)
+        return request.app.state.returns.request_sync(
+            actor(request, True).user, payload.account_id, day=day, stream=payload.stream
+        )
 
     @router.post("/api/v2/returns/settings")
     def settings(request: Request, payload: ReturnPolicy):

@@ -400,25 +400,31 @@ class Orders:
             connections,
             OrderSync,
             **options,
-            scope=lambda model: model.mode.in_(("full", "working", *refresh.MODES)),
-            prepare_run=self._prepare,
+            scope=lambda model: model.mode != "point",
         )
-        self.background_sync = AccountSync(
-            db,
-            connections,
-            OrderSync,
-            **options,
-            scope=lambda model: model.mode.in_(("full", "working")),
-            prepare_run=self._prepare,
-        )
-        self.packing_sync = AccountSync(
-            db,
-            connections,
-            OrderSync,
-            **options,
-            scope=lambda model: model.mode == "assembly",
-            prepare_run=lambda tx, source, automatic, now: self._prepare_window(tx, source, now, "assembly"),
-        )
+
+        def stream(mode):
+            def scope(model):
+                selected = model.mode == mode
+                if mode == "full":
+                    # The unique index also covers pre-upgrade working jobs. Once drained,
+                    # their history must not delay the first daily run.
+                    active = model.status.in_(("queued", "running", "retrying"))
+                    selected = selected | ((model.mode == "working") & active)
+                return selected
+
+            return AccountSync(
+                db,
+                connections,
+                OrderSync,
+                **options,
+                scope=scope,
+                prepare_run=lambda tx, source, automatic, now: self._prepare_window(tx, source, now, mode),
+            )
+
+        self.background_sync = stream("full")
+        self.packing_sync = stream("assembly")
+        self.delivery_sync = stream("delivery")
 
     def wildberries_shipments(self, source, numbers):
         from .wildberries import saved_shipments
@@ -427,22 +433,12 @@ class Orders:
             self.connections.lock_source(tx, source)
             return saved_shipments(tx, source, numbers)
 
-    def _prepare(self, tx, source, prefer_incremental, now):
-        last_full = tx.scalar(
-            select(OrderSync.finished_at)
-            .where(
-                OrderSync.account_id == source.account_id,
-                OrderSync.credential_revision == source.credential_revision,
-                OrderSync.mode == "full",
-                OrderSync.status == "succeeded",
-            )
-            .order_by(OrderSync.finished_at.desc())
-            .limit(1)
-        )
-        mode = (
-            "working" if prefer_incremental and last_full and last_full > now - timedelta(days=1) else "full"
-        )
-        return self._prepare_window(tx, source, now, mode)
+    def _depth(self, mode):
+        if mode in ("full", "recent"):
+            return timedelta(days=7)
+        if mode == "delivery":
+            return timedelta(days=1)
+        return timedelta(days=self.lookback_days)
 
     @staticmethod
     def _retry_until(tx, account_id, credential_revision, now):
@@ -451,7 +447,7 @@ class Orders:
             .where(
                 OrderSync.account_id == account_id,
                 OrderSync.credential_revision == credential_revision,
-                OrderSync.mode.in_(("full", "working", "assembly", *refresh.MODES)),
+                OrderSync.mode != "point",
                 OrderSync.retry_at > now,
             )
             .order_by(OrderSync.retry_at.desc())
@@ -461,14 +457,14 @@ class Orders:
     def _prepare_window(self, tx, source, now, mode):
         if self._retry_until(tx, source.account_id, source.credential_revision, now):
             raise DomainError("Площадка попросила повторить загрузку позже")
-        return {"since": now - timedelta(days=self.lookback_days), "until": now, "mode": mode}
+        return {"since": now - self._depth(mode), "until": now, "mode": mode}
 
     def _begin(self, tx, run):
         # A command may have waited for a stopped/busy worker. Read a current window.
         # Explicit calendar periods are durable and stay unchanged on retries.
         if run.mode != "period":
             run.until = run.started_at
-            run.since = run.until - timedelta(days=7 if run.mode == "recent" else self.lookback_days)
+            run.since = run.until - self._depth(run.mode)
         if run.mode != "point":
             retry_at = self._retry_until(tx, run.account_id, run.credential_revision, run.started_at)
             if retry_at:
@@ -483,20 +479,6 @@ class Orders:
             if saved.account_id != run.account_id:
                 raise DomainError("Кабинет отправления не совпадает с заданием")
             run.expected_shipment_revision = saved.revision
-        if run.mode == "working":
-            recent = tx.scalar(
-                select(OrderSync.id)
-                .where(
-                    OrderSync.account_id == run.account_id,
-                    OrderSync.credential_revision == run.credential_revision,
-                    OrderSync.mode == "full",
-                    OrderSync.status == "succeeded",
-                    OrderSync.finished_at > run.until - timedelta(days=1),
-                )
-                .limit(1)
-            )
-            if recent is None:
-                run.mode = "full"
 
     @staticmethod
     def _complete(tx, run):
@@ -516,17 +498,6 @@ class Orders:
         from . import documents
 
         return documents.archive_info(tx, shipment_ids, self.catalog)
-
-    @staticmethod
-    def archive_candidates(tx, after=None, limit=50):
-        from .models import Shipment
-
-        query = select(Shipment.id, Shipment.account_id).where(
-            Shipment.state == "awaiting_dispatch", Shipment.needs_review.is_(False)
-        )
-        if after:
-            query = query.where(Shipment.id > after)
-        return tx.execute(query.order_by(Shipment.id).limit(limit)).all()
 
     @staticmethod
     def archive_search(query):
@@ -848,7 +819,11 @@ class Orders:
         return coordinator.request_sync(actor, account_id, section_access=True, strict=True)
 
     def schedule(self, minutes):
-        self.background_sync.schedule(minutes)
+        if minutes <= 0:
+            return
+        self.packing_sync.schedule(minutes)
+        self.delivery_sync.schedule(minutes)
+        self.background_sync.schedule(24 * 60)
 
     def perform(self, job: ClaimedJob):
         return self.sync.perform(job, self._read)
@@ -899,16 +874,13 @@ class Orders:
                     operation="/v3/posting/fbs/get" if context.source.marketplace == "ozon" else None,
                 )
             return observation
-        assembly_only = config["mode"] == "assembly"
-        states = (
-            None
-            if config["mode"] in ("full", *refresh.MODES)
-            else (
-                ("awaiting_assembly", "awaiting_dispatch")
-                if assembly_only
-                else ("awaiting_assembly", "awaiting_dispatch", "in_delivery")
-            )
-        )
+        # A pre-upgrade working job may still be queued. Keep it scoped to the waiting list.
+        mode = config["mode"]
+        states = {
+            "assembly": ("awaiting_assembly", "awaiting_dispatch"),
+            "working": ("awaiting_assembly", "awaiting_dispatch"),
+            "delivery": ("in_delivery",),
+        }.get(mode)
         windows = (
             refresh.chunks(config["since"], config["until"])
             if config["mode"] == "period"
@@ -931,8 +903,8 @@ class Orders:
                     run.account_id,
                     run.id,
                     after,
-                    states=states if assembly_only else None,
-                    period=(run.since, run.until) if run.mode in refresh.MODES else None,
+                    states=states,
+                    period=None if mode in ("assembly", "working") else (run.since, run.until),
                 )
             )
             if not pending:

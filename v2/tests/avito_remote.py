@@ -106,7 +106,7 @@ class AvitoRemote:
                 rows = [r for r in rows if r["id"] in ids]
             statuses = request.url.params.get_list("statuses")
             if statuses:
-                assert "dateFrom" not in request.url.params
+                assert ("dateFrom" in request.url.params) == (statuses == ["in_transit"])
                 rows = [r for r in rows if r["status"] in statuses]
             return httpx.Response(200, json={"orders": rows, "hasMore": False})
         if path == TRANSITION:

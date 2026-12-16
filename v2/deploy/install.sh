@@ -77,6 +77,22 @@ v2_check_port() {
     [[ -z $v2_listeners ]] || fail 'Порт 8001 занят. Ничего не перезаписано.'
 }
 
+v2_choose_endpoint() {
+    [[ -z $v2_domain || -z $v2_public_ip ]] || fail 'Выберите только один из параметров --domain и --public-ip.'
+    if [[ -n $v2_domain || -n $v2_public_ip ]]; then return; fi
+    local prompt='Домен панели без https:// (Enter для HTTPS по публичному IPv4): ' tty_fd
+    # bash -s and SSH wrappers can use stdin for the script, even with an interactive terminal.
+    if [[ -t 0 ]]; then
+        read -r -p "$prompt" v2_domain || fail 'Ввод адреса прерван. Установка остановлена.'
+    elif { exec {tty_fd}<>/dev/tty; } 2>/dev/null; then
+        printf '%s' "$prompt" >&"$tty_fd"
+        read -r -u "$tty_fd" v2_domain || fail 'Ввод адреса прерван. Установка остановлена.'
+        exec {tty_fd}>&-
+    else
+        fail 'Нет терминала для выбора адреса HTTPS. Откройте интерактивный SSH-сеанс или передайте --domain ДОМЕН либо --public-ip IPv4.'
+    fi
+}
+
 v2_access_address() {
     [[ -f $v2_access_helper ]] || fail 'Не найден модуль настройки HTTPS из проверенного выпуска.'
     if [[ -n $v2_domain ]]; then
@@ -124,8 +140,10 @@ v2_check_web() {
         rm -f -- "$v2_startup_errors"
         fail 'Панель не запустилась. Проверьте: sudo journalctl -u ozon-pack-v2-web -n 80 --no-pager'
     fi
-    curl --noproxy '*' --fail --silent --show-error --output /dev/null \
-        --connect-to "$v2_host:443:127.0.0.1:443" "https://$v2_host/login"
+    printf '\nПроверяем сертификат и страницу входа https://%s/login…\n' "$v2_host"
+    curl --noproxy '*' --fail --silent --show-error --output /dev/null --max-time 15 \
+        --connect-to "$v2_host:443:127.0.0.1:443" "https://$v2_host/login" || \
+        fail 'Локальная проверка HTTPS не пройдена. Проверьте конфигурацию Nginx и сертификат панели.'
     printf '\n'
 }
 
@@ -313,10 +331,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
             *) fail "Неизвестный параметр: $1" ;;
         esac
     done
-    [[ -z $v2_domain || -z $v2_public_ip ]] || fail 'Выберите только один из параметров --domain и --public-ip.'
-    if [[ -z $v2_domain && -z $v2_public_ip && -t 0 ]]; then
-        read -r -p 'Домен панели без https:// (Enter для автоматического выбора публичного IPv4): ' v2_domain
-    fi
+    v2_choose_endpoint
     if (( v2_configure_only )); then
         v2_configure_access
     else

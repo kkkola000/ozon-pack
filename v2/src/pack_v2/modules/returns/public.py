@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import re
+from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -145,17 +146,33 @@ class Returns:
                 "since": datetime.now(UTC) - timedelta(days=30),
                 "until": datetime.now(UTC),
                 "day": run.day,
+                "stream": run.stream,
             },
         )
         self._sync_options = options
         self.sync = AccountSync(db, connections, ReturnSync, **options, prepare_run=self._prepare_sync)
-        self.background_sync = AccountSync(
-            db,
-            connections,
+        self.pickup_sync = self._coordinator("pickup")
+        self.received_sync = self._coordinator("received")
+
+    def _coordinator(self, stream, day=None):
+        def prepare(tx, source, automatic, now):
+            self._prepare_sync(tx, source, automatic, now)
+            return {"day": day, "stream": stream}
+
+        def reuse(run):
+            if run.day != day or run.stream != stream:
+                raise Conflict("Уже загружается другой день. Дождитесь завершения загрузки")
+
+        return AccountSync(
+            self.db,
+            self.connections,
             ReturnSync,
-            **options,
-            prepare_run=self._prepare_sync,
-            scope=lambda model: model.day.is_(None),
+            **{**self._sync_options, "kind": "returns.sync_day" if day else "returns.sync"},
+            prepare_run=prepare,
+            validate_reuse=reuse,
+            scope=lambda model: (
+                model.day.is_not(None) if day else (model.day.is_(None) & (model.stream == stream))
+            ),
         )
 
     @staticmethod
@@ -194,40 +211,32 @@ class Returns:
             raise NotFound("Кабинет не найден")
         return values
 
-    def request_sync(self, actor, account_id=None, *, day=None):
+    def request_sync(self, actor, account_id=None, *, day=None, stream="all"):
         accounts = self.accounts(actor, account_id, active=True)
         if day is not None and day > datetime.now(ZoneInfo("Europe/Moscow")).date():
             raise DomainError("Дата загрузки не может быть в будущем")
-        coordinator = self.background_sync
-        if day is not None:
-
-            def prepare(tx, source, automatic, now):
-                self._prepare_sync(tx, source, automatic, now)
-                return {"day": day}
-
-            def reuse(run):
-                if run.day != day:
-                    raise Conflict("Уже загружается другой день. Дождитесь завершения загрузки")
-
-            coordinator = AccountSync(
-                self.db,
-                self.connections,
-                ReturnSync,
-                **{**self._sync_options, "kind": "returns.sync_day"},
-                prepare_run=prepare,
-                validate_reuse=reuse,
-                scope=lambda model: model.day.is_not(None),
-            )
+        if stream not in ("all", "pickup", "received"):
+            raise DomainError("Проверьте вид загрузки возвратов")
+        coordinator = self._coordinator(stream, None if stream == "pickup" else day)
         ids, errors = [], []
         for aid in [account_id] if account_id else accounts:
+            if stream == "received" and accounts[aid].marketplace == "avito":
+                if account_id or len(accounts) == 1:
+                    errors.append(
+                        "Авито не передаёт список полученных возвратов. Получение подтверждается в панели."
+                    )
+                continue
             try:
                 ids.append(str(coordinator._enqueue(aid, actor.id)))
             except DomainError as error:
                 errors.append(str(error))
         return {"run_ids": ids, "errors": errors}
 
-    def schedule(self, minutes):
-        self.background_sync.schedule(minutes)
+    def schedule(self, minutes, *, pickup_minutes=None):
+        if pickup_minutes is None:
+            pickup_minutes = 30 if minutes else 0
+        self.pickup_sync.schedule(pickup_minutes)
+        self.received_sync.schedule(minutes, exclude_markets=("avito",))
 
     def perform(self, job):
         if job.kind == "returns.release":
@@ -251,12 +260,20 @@ class Returns:
                 zone = ZoneInfo("Europe/Moscow")
                 since = datetime.combine(context.values["day"], time.min, zone)
                 until = datetime.combine(context.values["day"], time.max, zone)
+            stream = context.values["stream"]
+            if context.source.marketplace in ("ozon", "yandex"):
+                options["stream"] = stream
             for page in reader.iter_returns(since, until, **options):
+                # WB offers one period report. Ozon only accepts one filter field per request.
+                if stream != "all":
+                    page = replace(page, items=tuple(item for item in page.items if item.state == stream))
                 context.page(page, lambda tx, run, items: self._store(tx, run, items))
 
         self.sync.perform(job, process)
 
     def _complete(self, tx, run):
+        if run.stream == "received":
+            return
         # WB reports a bounded period, not the complete list of outstanding pickups.
         bounded = self.connections.account_label(tx, run.account_id).marketplace == "wildberries"
         changed = tx.execute(

@@ -74,7 +74,8 @@ def test_selected_day_reaches_ozon_and_stays_fixed_on_retry(operations, owner, d
     assert datetime.fromisoformat(window["time_to"]) == datetime(2026, 11, 28, 20, 59, 59, 999999, tzinfo=UTC)
 
 
-def test_yandex_return_day_uses_the_same_local_date_for_both_bounds():
+@pytest.mark.parametrize("stream", ["all", "received", "pickup"])
+def test_yandex_return_day_uses_the_same_local_date_for_both_bounds(stream):
     from datetime import time
     from zoneinfo import ZoneInfo
 
@@ -92,9 +93,15 @@ def test_yandex_return_day_uses_the_same_local_date_for_both_bounds():
             reader.iter_returns(
                 datetime.combine(date(2026, 11, 28), time.min, ZoneInfo("Europe/Moscow")),
                 datetime.combine(date(2026, 11, 28), time.max, ZoneInfo("Europe/Moscow")),
+                stream=stream,
             )
         )
-    # The dedicated return reader tests cover response pagination; inspect native date names here.
+    if stream == "pickup":
+        assert len(queries) == 1 and queries[0].get("shipmentStatuses") == "READY_FOR_PICKUP"
+        assert "fromDate" not in queries[0]
+        return
+    if stream == "received":
+        assert len(queries) == 1 and queries[0].get("shipmentStatuses") == "PICKED"
     assert any(query.get("fromDate") == query.get("toDate") == "2026-11-28" for query in queries)
 
 
@@ -152,22 +159,31 @@ def test_settings_move_and_save_without_returns_section(operations, owner, clien
 
 
 @pytest.mark.parametrize("tab", ["pickup", "acceptance"])
-def test_refresh_button_sends_selected_day_on_both_tabs(operations, owner, db, page, tab):
+def test_refresh_button_sends_only_active_return_stream(operations, owner, db, page, tab):
     sync_returns(operations, owner)
     browser, _ = page
     browser.goto(f"http://testserver/returns?tab={tab}")
     field = browser.locator("[data-return-day]")
-    field.fill("2026-11-28")
-    expect(browser).to_have_url(re.compile("day=2026-11-28"))
+    if tab == "acceptance":
+        field.fill("2026-11-28")
+        expect(browser).to_have_url(re.compile("day=2026-11-28"))
+    else:
+        expect(field).to_be_hidden()
     with browser.expect_request(
         lambda request: request.method == "POST" and request.url.endswith("/api/v2/returns/sync")
     ) as sent:
         browser.get_by_role("button", name="Обновить возвраты", exact=True).click()
-    assert sent.value.post_data_json == {"account_id": None, "day": "2026-11-28"}
-    expect(browser.locator("[data-returns-message]")).to_contain_text("28.11.2026")
+    pickup = tab == "pickup"
+    stream = "pickup" if pickup else "received"
+    assert sent.value.post_data_json == {
+        "account_id": None,
+        "day": None if pickup else "2026-11-28",
+        "stream": stream,
+    }
+    expect(browser.locator("[data-returns-message]")).to_contain_text("к выдаче" if pickup else "28.11.2026")
     with db.transaction() as tx:
-        run = tx.scalar(select(ReturnSync).where(ReturnSync.day.is_not(None)))
-        assert run is not None and run.day == date(2026, 11, 28)
+        run = tx.scalar(select(ReturnSync).where(ReturnSync.stream == stream))
+        assert run is not None and run.day == (None if pickup else date(2026, 11, 28))
 
 
 def test_settings_form_saves_without_reloading(operations, owner, page):
@@ -248,3 +264,50 @@ def test_worker_dispatches_selected_day_read(operations, owner, db, identity):
     worker(db, identity, once=True, returns=service, returns_minutes=0)
     run = saved(db, run_id)
     assert run.status == "succeeded" and run.day == date(2026, 11, 28)
+
+
+def test_pickup_and_received_have_separate_schedules_and_missing_checks(operations, owner, db, monkeypatch):
+    from test_operations import return_raw
+
+    service, _, flow = operations
+    remote = flow[2]
+    remote.return_rows = [return_raw("101", "ArrivedAtReturnPlace"), return_raw("102")]
+    handler, filters = remote.handle, []
+
+    def observe(request):
+        if request.url.path == "/v1/returns/list":
+            filters.append(json.loads(request.content)["filter"])
+        return handler(request)
+
+    monkeypatch.setattr(remote, "handle", observe)
+
+    def run_next(stream):
+        job = Queue(db).claim()
+        assert job.kind == "returns.sync"
+        service.perform(job)
+        run = saved(db, job.payload["run_id"])
+        assert run.stream == stream and run.status == "succeeded", run.error
+        return run
+
+    service.schedule(10)
+    service.schedule(10)
+    pickup = run_next("pickup")
+    assert filters == [{"visual_status_name": "ArrivedAtReturnPlace"}]
+    assert service.pickup_count(owner) == 1
+    assert service.listing(owner, state="received")["total"] == 0
+    remote.return_rows = [return_raw("102")]
+    received = run_next("received")
+    assert list(filters[1]) == ["visual_status_change_moment"]
+    assert service.pickup_count(owner) == 1
+    assert service.listing(owner, state="received")["total"] == 1
+    with db.transaction() as tx:
+        tx.get(ReturnSync, pickup.id).created_at -= timedelta(minutes=11)
+        tx.get(ReturnSync, received.id).created_at -= timedelta(minutes=11)
+    service.schedule(10)
+    run_next("received")
+    assert Queue(db).claim() is None and service.pickup_count(owner) == 1
+    with db.transaction() as tx:
+        tx.get(ReturnSync, pickup.id).created_at -= timedelta(minutes=20)
+    service.schedule(10)
+    run_next("pickup")
+    assert Queue(db).claim() is None and service.pickup_count(owner) == 0

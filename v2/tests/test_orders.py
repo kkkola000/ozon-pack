@@ -147,7 +147,7 @@ def test_request_deduplicated_without_http_and_records_scope(setup_orders, owner
         ids = list(pool.map(lambda _: orders.request_sync(owner, account)[0], range(4)))
     assert len(set(ids)) == 1 and remote.calls == []
     run = saved_run(db, ids[0])
-    assert run.mode == "full" and run.until - run.since == timedelta(days=30)
+    assert run.mode == "full" and run.until - run.since == timedelta(days=7)
     with db.transaction() as tx:
         assert tx.scalar(select(func.count()).select_from(OrderSync)) == 1
         assert tx.get(Job, run.job_id).payload == {"run_id": str(run.id)}
@@ -283,6 +283,7 @@ def test_composition_changes_retire_observations_without_deleting_or_allocating_
 
 def test_missing_list_entry_is_rechecked_and_only_confirmed_status_changes(setup_orders, owner, db):
     orders, _, _, account, remote = setup_orders
+    remote.postings[0]["in_process_at"] = datetime.now(UTC).isoformat()
     execute(orders, owner, account, db)
     remote.postings = []
     remote.details_by_number["59511155-0034-1"]["status"] = "cancelled"
@@ -299,6 +300,7 @@ def test_missing_list_entry_is_rechecked_and_only_confirmed_status_changes(setup
 
 def test_404_does_not_cancel_order_or_delete_composition(setup_orders, owner, db):
     orders, _, _, account, remote = setup_orders
+    remote.postings[0]["in_process_at"] = datetime.now(UTC).isoformat()
     execute(orders, owner, account, db)
     remote.postings = []
     remote.details_by_number = {}
@@ -437,26 +439,57 @@ def test_prices_outside_storage_precision_not_silently_rounded(setup_orders, own
     assert saved_run(db, run).status == "failed" and counts(db)["shipments"] == 0
 
 
-def test_automatic_sync_uses_working_list_then_periodic_full_refresh(setup_orders, owner, db):
-    orders, _, _, account, remote = setup_orders
-    run, _ = execute(orders, owner, account, db)
+def test_separate_order_schedules_and_native_filters(setup_orders, db):
+    orders, _, _, _, remote = setup_orders
+    remote.postings = []
+
+    def run_due():
+        orders.schedule(2)
+        orders.schedule(2)
+        modes = {}
+        while job := Queue(db).claim():
+            orders.perform(job)
+            with db.transaction() as tx:
+                run = tx.scalar(select(OrderSync).where(OrderSync.job_id == job.id))
+                assert run.status == "succeeded" and run.mode not in modes
+                modes[run.mode] = run.until - run.since
+        return modes
+
+    assert run_due() == {
+        "assembly": timedelta(days=30),
+        "delivery": timedelta(days=1),
+        "full": timedelta(days=7),
+    }
+    filters = [data["filter"] for path, data, _ in remote.calls if path == "/v4/posting/fbs/list"]
+    assert [item.get("statuses") for item in filters] == [
+        ["awaiting_deliver", "awaiting_packaging"],
+        ["acceptance_in_progress", "delivering", "driver_pickup"],
+        None,
+    ]
+    assert not run_due()
     with db.transaction() as tx:
-        tx.get(OrderSync, run).created_at -= timedelta(minutes=6)
-    orders.schedule(5)
-    job = Queue(db).claim()
-    orders.perform(job)
+        for run in tx.scalars(select(OrderSync)):
+            run.created_at -= timedelta(minutes=2)
+    assert set(run_due()) == {"assembly", "delivery"}
     with db.transaction() as tx:
-        current = tx.scalar(select(OrderSync).where(OrderSync.job_id == job.id))
-        assert current.mode == "working" and current.status == "succeeded"
-        current.created_at -= timedelta(minutes=6)
-        tx.get(OrderSync, run).finished_at -= timedelta(days=2)
-    orders.schedule(5)
-    next_job = Queue(db).claim()
-    orders.perform(next_job)
+        tx.scalar(select(OrderSync).where(OrderSync.mode == "full")).created_at -= timedelta(days=1)
+    assert set(run_due()) == {"full"}
+
+
+def test_pre_upgrade_working_run_does_not_conflict_with_daily_schedule(setup_orders, db):
+    orders, _, _, _, remote = setup_orders
+    remote.postings = []
+    orders.background_sync.schedule(1440)
     with db.transaction() as tx:
-        assert tx.scalar(select(OrderSync.mode).where(OrderSync.job_id == next_job.id)) == "full"
-    calls = [data for path, data, _ in remote.calls if path == "/v4/posting/fbs/list"]
-    assert "statuses" not in calls[0]["filter"] and "statuses" in calls[1]["filter"]
+        tx.scalar(select(OrderSync)).mode = "working"
+    orders.schedule(2)
+    with db.transaction() as tx:
+        assert set(tx.scalars(select(OrderSync.mode))) == {"working", "assembly", "delivery"}
+    orders.perform(Queue(db).claim())
+    orders.schedule(2)
+    with db.transaction() as tx:
+        assert tx.scalar(select(OrderSync).where(OrderSync.mode == "working")).status == "succeeded"
+        assert tx.scalar(select(OrderSync).where(OrderSync.mode == "full")).status == "queued"
 
 
 def test_assembly_refresh_is_scoped_and_does_not_postpone_background_full_sync(setup_orders, owner, db):
@@ -473,10 +506,12 @@ def test_assembly_refresh_is_scoped_and_does_not_postpone_background_full_sync(s
         third = tx.scalar(select(OrderSync.id).where(OrderSync.mode == "full"))
     assert third is not None
     orders.perform(Queue(db).claim())
+    orders.perform(Queue(db).claim())
     filters = [body["filter"] for path, body, _ in remote.calls if path == "/v4/posting/fbs/list"]
     assert [value.get("statuses") for value in filters] == [
         ["awaiting_deliver", "awaiting_packaging"],
         ["awaiting_deliver", "awaiting_packaging"],
+        ["acceptance_in_progress", "delivering", "driver_pickup"],
         None,
     ]
 
@@ -566,6 +601,7 @@ def test_web_api_authorization_csrf_and_database_only_reads(setup_orders, owner,
     )
     assert client.get("/api/v2/orders").status_code == 401
     login(client)
+    remote.postings[0]["in_process_at"] = datetime.now(UTC).isoformat()
     execute(orders, owner, account, db)
     before = len(remote.calls)
     response = client.get("/orders?account_id=&q=ii50082908916")
@@ -715,4 +751,4 @@ def test_queued_command_reads_window_current_at_execution_not_at_old_click(setup
     orders.perform(Queue(db).claim())
     saved = saved_run(db, run)
     assert saved.status == "succeeded" and saved.until >= before
-    assert saved.until - saved.since == timedelta(days=30)
+    assert saved.until - saved.since == timedelta(days=7)

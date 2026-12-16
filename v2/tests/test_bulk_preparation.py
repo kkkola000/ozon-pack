@@ -20,6 +20,7 @@ from test_yandex_fulfillment import flow as _yandex_flow
 
 from pack_v2.cli import migration_config
 from pack_v2.modules.assembly.models import AssemblySession
+from pack_v2.modules.documents.models import ShipmentLabel
 from pack_v2.modules.operations.public import Operations
 from pack_v2.modules.orders.models import OrderUnit, Shipment, ShipmentUnit
 from pack_v2.shared.errors import Conflict
@@ -78,6 +79,7 @@ def test_ozon_bulk_splits_each_unit_and_recovers_lost_ack(split_pipeline, labels
         )
         assert tx.scalar(select(func.count()).select_from(OrderUnit)) == 3
         assert tx.scalar(select(func.count()).select_from(AssemblySession)) == 0
+        assert tx.scalar(select(ShipmentLabel)) is None
     assert len(remote.split_calls) == 1
     assert all(not row["verified"] for row in s.assembly.queue(owner))
 

@@ -128,3 +128,27 @@ def test_already_queued_manual_run_waits_for_background_cooldown(setup_orders, o
     orders.perform(Queue(db).claim())
     assert saved_run(db, manual).status == "retrying"
     assert len(remote.calls) == calls
+
+
+@pytest.mark.parametrize("market,fixture_name", [("yandex", "pipeline"), ("avito", "flow")])
+def test_delivery_read_does_not_request_assembly_states(request, market, fixture_name, owner, db):
+    from datetime import timedelta
+
+    fixture = request.getfixturevalue(fixture_name)
+    orders, remote, account = fixture[0].orders, fixture[2], fixture[3]
+    remote.calls.clear()
+    run_id = orders.delivery_sync._enqueue(account, None)
+    orders.perform(Queue(db).claim())
+    run = saved_run(db, run_id)
+    assert run.status == "succeeded" and run.until - run.since == timedelta(days=1)
+    if market == "yandex":
+        payload = next(body for _, path, body, _ in remote.calls if path.startswith("/v1/businesses/"))
+        assert payload["statuses"] == ["DELIVERY", "PICKUP"]
+        assert payload["dates"] == {
+            "updateDateFrom": run.since.isoformat(),
+            "updateDateTo": run.until.isoformat(),
+        }
+    else:
+        query = next(params for _, path, _, params in remote.calls if path.endswith("/orders"))
+        assert query.get_list("statuses") == ["in_transit"]
+        assert int(query["dateFrom"]) == int(run.since.timestamp())

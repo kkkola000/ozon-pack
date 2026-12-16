@@ -87,31 +87,6 @@ class Documents:
             return "small"
         return self.configuration(tx)["ozon_size"] if market == "ozon" else self.label_size
 
-    def capture_archive(self, job):
-        """Capture ready shipments even when nobody opens an assembly window."""
-        after = UUID(job.payload["after"]) if job.payload.get("after") else None
-        with self.db.transaction() as tx:
-            Queue.owned(tx, job)
-            rows = self.orders.archive_candidates(tx, after, limit=50)
-            for shipment_id, account_id in sorted(rows, key=lambda pair: (pair[1], pair[0])):
-                label = self.connections.account_label(tx, account_id)
-                if not label.active:
-                    continue
-                source = self.connections.source_at_revision(tx, account_id, label.credential_revision)
-                self.connections.lock_source(tx, source)
-                self.orders.packing_lock(tx, shipment_id)
-                self.request(tx, source, shipment_id, retry=True)
-            Queue.finish_in(tx, job)
-            if len(rows) == 50:
-                enqueue(
-                    tx, "documents.archive", "documents.archive:" + str(uuid4()), {"after": str(rows[-1][0])}
-                )
-
-    def schedule(self, minutes=1):
-        bucket = int(datetime.now(UTC).timestamp()) // max(60, minutes * 60)
-        with self.db.transaction() as tx:
-            enqueue(tx, "documents.archive", "documents.archive:" + str(bucket))
-
     def request(self, tx, source, shipment_id, *, retry=False, defer=False, assembly_ready=False):
         """Called under the account/order locks, after an authorized assembly refresh."""
         target = self.orders.label_target(tx, shipment_id)
@@ -428,7 +403,8 @@ class Documents:
     def perform(self, job):
         try:
             if job.kind == "documents.archive":
-                return self.capture_archive(job)
+                # Drain any pre-upgrade sweep without triggering a label download.
+                return Queue(self.db).finish(job)
             self._perform(job)
         except LeaseLost:
             return

@@ -78,7 +78,7 @@ def test_bulk_ui_recovers_refusal_and_preserves_command_after_network_loss(page,
                 route.fulfill(json={"operation_ids": [operation_id]})
 
     browser.route("**/api/v2/order-operations**", intercept)
-    browser.goto("http://testserver/orders")
+    browser.goto("http://testserver/orders?since=2026-01-01&until=2026-12-31")
     browser.locator("[data-operation-shipment]").first.check()
     expect(browser.locator("[data-operation-action]")).to_have_count(0)
     run = browser.locator("[data-operation-run]")
@@ -125,7 +125,7 @@ def test_bulk_uncertain_result_keeps_reason_and_recovers_original_action(page):
     browser, _ = page
     command_id, operation_id = str(uuid4()), str(uuid4())
     pending = {"command_id": command_id, "action": "labels", "shipment_ids": [str(uuid4())]}
-    browser.goto("http://testserver/orders")
+    browser.goto("http://testserver/orders?since=2026-01-01&until=2026-12-31")
     browser.evaluate(
         """pending => sessionStorage.setItem(
       'pack-v2:order-operation:'+document.body.dataset.downloadUser, JSON.stringify(pending)

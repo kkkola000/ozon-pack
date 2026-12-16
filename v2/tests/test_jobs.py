@@ -119,3 +119,12 @@ def test_job_finish_in_same_transaction_rolls_back_with_business_changes(db):
     with db.transaction() as tx:
         assert tx.get(Job, job.id).status == "running"
         assert tx.scalar(select(func.count()).select_from(Product)) == 0
+
+
+def test_pending_assembly_verification_has_priority_over_catalog(db):
+    with db.transaction() as tx:
+        catalog = enqueue(tx, "catalog.sync", "catalog:old")
+        check = enqueue(tx, "orders.sync", "assembly:open", {"assembly": True})
+    queue = Queue(db)
+    assert queue.claim().id == check
+    assert queue.claim().id == catalog

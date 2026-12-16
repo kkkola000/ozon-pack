@@ -247,8 +247,9 @@ class AvitoReadAdapter:
 
     def iter_shipments(self, since, until, *, cursor="", states=WORKING_STATES):
         statuses = tuple(native for native, state in STATUSES.items() if state in states) if states else None
-        # dateFrom is CREATION time. Active orders must include old orders too.
-        for rows, following in self.order_pages(statuses, cursor=cursor, since=None if states else since):
+        # dateFrom is creation time. Keep older waiting orders, bound the dedicated delivery read.
+        start = since if states is None or states == ("in_delivery",) else None
+        for rows, following in self.order_pages(statuses, cursor=cursor, since=start):
             snapshots = tuple(self.shipment(row) for row in rows)
             if len({s.source_id for s in snapshots}) != len(snapshots):
                 raise error("pagination")

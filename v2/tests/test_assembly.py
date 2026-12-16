@@ -278,10 +278,12 @@ def test_changed_or_unconfirmed_source_invalidates_old_scans(assembly, owner, db
             "ship_failed": "awaiting_deliver",
         }[change]
         row["substatus"] = "ship_failed" if change == "ship_failed" else row["status"]
+        remote.details_by_number[row["posting_number"]] = row
     elif change == "missing":
         remote.postings = []
         remote.details_by_number.clear()
-    execute(assembly.orders, owner, UUID(view["account_id"]), db)
+    assembly.orders.packing_request_sync(owner, [UUID(view["account_id"])])
+    assembly.orders.perform(Queue(db).claim())
     stale = call(assembly, owner, view, "scan", KONVERT)
     assert not stale["ok"] and stale["session"]["status"] == "stale"
     assert stale["session"]["scanned"] == 1

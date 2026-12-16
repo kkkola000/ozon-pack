@@ -413,7 +413,11 @@ class WarehouseController(
     fun syncReturns() =
         scopedMutation(
             "/api/v2/returns/sync",
-            json("account_id" to account.ifEmpty { null }, "day" to day),
+            json(
+                "account_id" to account.ifEmpty { null },
+                "stream" to if (returnTab == "pickup") "pickup" else "received",
+                "day" to day.takeIf { returnTab == "acceptance" },
+            ),
             "sync",
         )
 

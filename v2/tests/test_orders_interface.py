@@ -3,7 +3,7 @@
 import re
 import shutil
 from copy import deepcopy
-from datetime import date
+from datetime import UTC, date, datetime
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -18,7 +18,13 @@ from pack_v2.modules.orders.models import Shipment, ShipmentRef
 
 
 @pytest.fixture
-def workspace(setup_orders, owner, client, db):
+def workspace(setup_orders, owner, client, db, monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 12, 12, tzinfo=tz)
+
+    monkeypatch.setattr("pack_v2.modules.orders.api.datetime", Clock)
     orders, catalog, connections, account, remote = setup_orders
     client.app.state.orders, client.app.state.catalog, client.app.state.connections = (
         orders,
@@ -76,6 +82,8 @@ def test_default_tab_counts_and_api_default_remain_independent(workspace, client
     calls = len(remote.calls)
     response = client.get("/orders")
     assert response.status_code == 200
+    assert 'name="since" aria-label="Дата с" value="2026-12-06"' in response.text
+    assert 'name="until" aria-label="Дата по" value="2026-12-12"' in response.text
     assert re.search(r'aria-current="page">Ожидает сборки', response.text)
     assert 'data-order-state-count="awaiting_assembly">3<' in response.text
     assert 'data-order-state-count="awaiting_dispatch">2<' in response.text
@@ -86,6 +94,22 @@ def test_default_tab_counts_and_api_default_remain_independent(workspace, client
     assert client.get("/orders?state=all").text.count("data-shipment-id=") == 7
     assert client.get("/orders?state=review").text.count("data-shipment-id=") == 1
     assert client.get("/orders?state=split").status_code == 200
+    assert len(remote.calls) == calls
+
+
+def test_default_week_excludes_previous_moscow_day_until_period_is_changed(workspace, client, db):
+    _, _, _, remote = workspace
+    calls = len(remote.calls)
+    with db.transaction() as tx:
+        older = tx.scalar(select(Shipment).join(ShipmentRef).where(ShipmentRef.value == "11000000-0001-1"))
+        older.processing_started_at = datetime(2026, 12, 5, 20, 59, 59, tzinfo=UTC)
+    assert client.get("/api/v2/orders").json()["total"] == 6
+    text = client.get("/orders").text
+    assert "11000000-0001-1</a>" not in text
+    assert 'data-order-state-count="awaiting_assembly">2<' in text
+    period = {"since": "2026-12-05", "until": "2026-12-05"}
+    assert "11000000-0001-1</a>" in client.get("/orders", params=period).text
+    assert client.get("/api/v2/orders", params=period).json()["total"] == 1
     assert len(remote.calls) == calls
 
 

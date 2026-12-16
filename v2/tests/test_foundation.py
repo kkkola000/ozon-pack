@@ -143,3 +143,34 @@ def test_module_dependencies_do_not_import_legacy_or_private_neighbors():
                 if own[0] == "modules" and module and module.startswith("pack_v2.modules."):
                     target = module.split(".")
                     assert target[2] == own[1] or target[3:] == ["public"], str(path)
+
+
+def test_schedule_upgrade_works_with_existing_env_without_rewriting_it(tmp_path):
+    path = tmp_path / ".env.v2"
+    generate_env(path)
+    fresh = Settings(_env_file=path)
+    assert (
+        fresh.orders_sync_minutes,
+        fresh.catalog_sync_minutes,
+        fresh.returns_pickup_sync_minutes,
+        fresh.returns_sync_minutes,
+    ) == (2, 720, 30, 10)
+    old = (
+        path.read_text()
+        .replace("ORDERS_SYNC_MINUTES=2", "ORDERS_SYNC_MINUTES=5")
+        .replace("CATALOG_SYNC_MINUTES=720", "CATALOG_SYNC_MINUTES=15")
+        .replace("RETURNS_SYNC_MINUTES=10", "RETURNS_SYNC_MINUTES=5")
+        .replace("PACK_V2_RETURNS_PICKUP_SYNC_MINUTES=30\n", "")
+    )
+    path.write_text(old)
+    assert Settings(_env_file=path) == fresh
+    assert path.read_text() == old
+    disabled = Settings(_env_file=path, orders_sync_minutes=0, catalog_sync_minutes=0, returns_sync_minutes=0)
+    assert not any(
+        (
+            disabled.orders_sync_minutes,
+            disabled.catalog_sync_minutes,
+            disabled.returns_sync_minutes,
+            disabled.returns_pickup_sync_minutes,
+        )
+    )

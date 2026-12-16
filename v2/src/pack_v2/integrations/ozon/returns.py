@@ -63,19 +63,23 @@ def iterate(
     since,
     until,
     *,
+    stream="all",
     pickup_statuses=("ArrivedAtReturnPlace",),
     received_statuses=("ReceivedBySeller",),
 ):
     # One documented filter field per request: all pickups and recent status changes.
-    filters = [
-        *({"visual_status_name": value} for value in pickup_statuses),
-        {
-            "visual_status_change_moment": {
-                "time_from": since.astimezone(UTC).isoformat(),
-                "time_to": until.astimezone(UTC).isoformat(),
+    filters = []
+    if stream != "received":
+        filters.extend({"visual_status_name": value} for value in pickup_statuses)
+    if stream != "pickup":
+        filters.append(
+            {
+                "visual_status_change_moment": {
+                    "time_from": since.astimezone(UTC).isoformat(),
+                    "time_to": until.astimezone(UTC).isoformat(),
+                }
             }
-        },
-    ]
+        )
     for selected in filters:
         for values, cursor in _pages(client, selected):
             snapshots = tuple(

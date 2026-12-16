@@ -319,8 +319,7 @@ class Operations:
 
             def accept(tx, row, actor, source, *_):
                 self.orders.packing_observe(tx, source, observed)
-                if observed.state == "awaiting_dispatch":
-                    self.documents.request(tx, source, row.shipment_id, retry=True)
+                # Bulk preparation confirms marketplace state, not physical scans.
                 self._success(tx, job, row)
 
             self.write(job, accept)

@@ -286,8 +286,8 @@ class WildberriesReadAdapter:
             nonlocal first_failure
             first_failure = first_failure or failure
 
-        rows = self.new_orders(on_invalid) if not cursor else {}
         if states is None or "awaiting_assembly" in states:
+            rows = self.new_orders(on_invalid) if not cursor else {}
             numbers = tuple(rows)
             for start in range(0, len(numbers), 100):
                 chunk = numbers[start : start + 100]

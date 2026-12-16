@@ -86,9 +86,10 @@ def generate_env(path: Path, *, native_postgres: bool = False, database_port: in
         f"PACK_V2_ENCRYPTION_KEY={Fernet.generate_key().decode()}\n"
         'PACK_V2_ALLOWED_HOSTS=["localhost","127.0.0.1"]\n'
         "PACK_V2_SECURE_COOKIES=false\n"
-        "PACK_V2_CATALOG_SYNC_MINUTES=15\n"
-        "PACK_V2_ORDERS_SYNC_MINUTES=5\n"
-        "PACK_V2_RETURNS_SYNC_MINUTES=5\n"
+        "PACK_V2_CATALOG_SYNC_MINUTES=720\n"
+        "PACK_V2_ORDERS_SYNC_MINUTES=2\n"
+        "PACK_V2_RETURNS_SYNC_MINUTES=10\n"
+        "PACK_V2_RETURNS_PICKUP_SYNC_MINUTES=30\n"
         "PACK_V2_ORDERS_LOOKBACK_DAYS=30\n"
         "PACK_V2_SPLIT_ORDERS_ON_PACK=true\n"
     )
@@ -103,20 +104,21 @@ def worker(
     identity: Identity,
     once: bool,
     catalog: Catalog | None = None,
-    catalog_minutes: int = 15,
+    catalog_minutes: int = 720,
     orders: Orders | None = None,
-    orders_minutes: int = 5,
+    orders_minutes: int = 2,
     instance_data: InstanceData | None = None,
     readiness: Readiness | None = None,
     documents: Documents | None = None,
     archive: StickerArchive | None = None,
     returns: Returns | None = None,
-    returns_minutes: int = 5,
+    returns_minutes: int = 10,
     reports: Reports | None = None,
     operations: Operations | None = None,
     assembly: Assembly | None = None,
     updates_state_dir: Path | None = None,
     reconciliation: Reconciliation | None = None,
+    pickup_minutes: int | None = None,
 ) -> None:
     # Instance writes use durable dispatch intents and reconcile ambiguous outcomes.
     queue, stopped = Queue(db), threading.Event()
@@ -142,14 +144,16 @@ def worker(
                     reports.schedule()
                 scheduled_date = today
             for service, minutes, kind in (
-                (catalog, catalog_minutes, "catalog.sync"),
                 (orders, orders_minutes, "orders.sync"),
                 (returns, returns_minutes, "returns.sync"),
-                (documents, 1, "documents.archive"),
+                (catalog, catalog_minutes, "catalog.sync"),
             ):
                 if service and (kind not in scheduled_at or time.monotonic() - scheduled_at[kind] >= 60):
                     try:
-                        service.schedule(minutes)
+                        if service is returns and pickup_minutes is not None:
+                            service.schedule(minutes, pickup_minutes=pickup_minutes)
+                        else:
+                            service.schedule(minutes)
                     except SQLAlchemyError:
                         logging.warning("%s scheduler delayed", kind)
                     else:
@@ -438,6 +442,7 @@ def main(argv: list[str] | None = None) -> int:
                     archive,
                     returns=returns,
                     returns_minutes=settings.returns_sync_minutes,
+                    pickup_minutes=settings.returns_pickup_sync_minutes,
                     reports=reports,
                     reconciliation=Reconciliation(db, connections, catalog),
                     operations=operations,

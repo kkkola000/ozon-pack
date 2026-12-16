@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, case, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -58,7 +58,25 @@ class Queue:
             job = tx.scalar(
                 select(Job)
                 .where(due, Job.attempts < Job.max_attempts, Job.id == job_id if job_id else True)
-                .order_by(Job.available_at, Job.created_at)
+                .order_by(
+                    case(
+                        (
+                            Job.kind.in_(
+                                (
+                                    "instances.discover",
+                                    "instances.submit",
+                                    "assembly.ready",
+                                    "documents.label",
+                                )
+                            ),
+                            0,
+                        ),
+                        (Job.payload["assembly"].as_boolean().is_(True), 0),
+                        else_=1,
+                    ),
+                    Job.available_at,
+                    Job.created_at,
+                )
                 .with_for_update(skip_locked=True)
                 .limit(1)
             )

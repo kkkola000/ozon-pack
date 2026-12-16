@@ -104,7 +104,7 @@ def test_changed_period_is_not_silently_reused_and_background_schedule_stays_ind
         orders.request_refresh(owner)
     orders.schedule(5)
     with db.transaction() as tx:
-        assert set(tx.scalars(select(OrderSync.mode))) == {"period", "full"}
+        assert set(tx.scalars(select(OrderSync.mode))) == {"period", "full", "assembly", "delivery"}
     orders.perform(Queue(db).claim())
     assert saved_run(db, first).mode == "period"
     assert orders.sync_status(owner)[0].account_id == account

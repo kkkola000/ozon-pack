@@ -197,7 +197,9 @@ def views(tx: Session, rows) -> tuple[OfferView, ...]:
         select(OfferRef).where(OfferRef.offer_id.in_(ids)).order_by(OfferRef.kind, OfferRef.value)
     ):
         refs.setdefault(r.offer_id, []).append((r.kind, r.value))
-    for r in tx.scalars(select(OfferCode).where(OfferCode.offer_id.in_(ids)).order_by(OfferCode.value)):
+    for r in tx.scalars(
+        select(OfferCode).where(OfferCode.offer_id.in_(ids)).order_by(OfferCode.value.collate("C"))
+    ):
         codes.setdefault(r.offer_id, []).append(r.value)
     return tuple(
         OfferView(

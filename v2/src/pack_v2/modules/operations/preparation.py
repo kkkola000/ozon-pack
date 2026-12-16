@@ -61,8 +61,6 @@ class Preparation:
             )
             self.o.instances.accept_split(tx, children, proofs, source)
             self.o.documents.invalidate(tx, row.shipment_id)
-            for child, *_ in children:
-                self.o.documents.request(tx, source, child.id, retry=True)
             self.o._success(tx, job, row)
 
         self.o.write(job, accept)

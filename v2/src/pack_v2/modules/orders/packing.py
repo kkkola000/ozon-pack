@@ -158,7 +158,9 @@ def queue_refresh(tx, source, shipment_id, actor_id=None):
         running.status, running.finished_at = "stale", now
         tx.flush()
     run_id = uuid4()
-    job_id = enqueue(tx, "orders.sync", "orders.sync:" + str(run_id), {"run_id": str(run_id)})
+    job_id = enqueue(
+        tx, "orders.sync", "orders.sync:" + str(run_id), {"run_id": str(run_id), "assembly": True}
+    )
     tx.add(
         OrderSync(
             id=run_id,

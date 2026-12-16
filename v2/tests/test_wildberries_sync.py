@@ -276,10 +276,14 @@ def test_report_workflow_and_variant_scan(workflow, owner, db, client):
             row = tx.get(ReturnSync, run_id)
             assert row.status == "succeeded", row.error
 
-    app.returns.schedule(5)
-    job = Queue(db).claim(120)
-    assert job.kind == "returns.sync"
-    app.returns.perform(job)
+    app.returns.schedule(10)
+    for stream in ("pickup", "received"):
+        job = Queue(db).claim(120)
+        assert job.kind == "returns.sync"
+        app.returns.perform(job)
+        with db.transaction() as tx:
+            run = tx.get(ReturnSync, UUID(job.payload["run_id"]))
+            assert run.stream == stream and run.status == "succeeded"
     assert app.returns.pickup_count(owner) == 1
     assert "Муфты Wildberries" in client.get(f"/returns?account_id={account}").text
     for code in (REPORT["stickerId"], str(REPORT["shkId"]), STICKER):

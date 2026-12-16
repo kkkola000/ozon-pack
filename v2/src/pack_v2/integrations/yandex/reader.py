@@ -78,10 +78,10 @@ class YandexReadAdapter:
         self.source = source
         self.http = YandexTransport(credentials, transport=transport)
 
-    def iter_returns(self, since, until):
+    def iter_returns(self, since, until, *, stream="all"):
         from .returns import iterate
 
-        yield from iterate(self, since, until)
+        yield from iterate(self, since, until, stream=stream)
 
     def __enter__(self):
         return self
@@ -340,9 +340,13 @@ class YandexReadAdapter:
             "dates": {"updateDateFrom": since.isoformat(), "updateDateTo": until.isoformat()},
         }
         if states is not None:
-            request["statuses"] = sorted(
-                set(["PROCESSING"] + ["DELIVERY", "PICKUP"] if "in_delivery" in states else ["PROCESSING"])
+            # Both waiting states are substatuses of PROCESSING in Market.
+            statuses = (
+                ["PROCESSING"] if {"awaiting_assembly", "awaiting_dispatch"}.intersection(states) else []
             )
+            if "in_delivery" in states:
+                statuses.extend(["DELIVERY", "PICKUP"])
+            request["statuses"] = sorted(statuses)
         seen = set()
         for data, next_token in self.pages(
             self.http.orders_path, request, limit=50, cursor=cursor, envelope=False

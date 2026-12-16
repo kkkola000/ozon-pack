@@ -29,14 +29,33 @@ class Settings(BaseSettings):
     session_hours: int = Field(default=12, ge=1, le=168)
     login_limit: int = Field(default=10, ge=1, le=100)
     login_window_seconds: int = Field(default=300, ge=10, le=3600)
-    catalog_sync_minutes: int = Field(default=15, ge=0, le=1440)
-    orders_sync_minutes: int = Field(default=5, ge=0, le=1440)
-    returns_sync_minutes: int = Field(default=5, ge=0, le=1440)
+    catalog_sync_minutes: int = Field(default=720, ge=0, le=1440)
+    orders_sync_minutes: int = Field(default=2, ge=0, le=1440)
+    returns_pickup_sync_minutes: int = Field(default=30, ge=0, le=1440)
+    returns_sync_minutes: int = Field(default=10, ge=0, le=1440)
     orders_lookback_days: int = Field(default=30, ge=1, le=90)
     split_orders_on_pack: bool = True
     ozon_label_size: Literal["small", "big"] = "small"
     updates_enabled: bool = False
     updates_state_dir: Path = Path("/var/lib/ozon-pack-v2/update/requests")
+
+    @model_validator(mode="before")
+    @classmethod
+    def upgrade_schedule(cls, values):
+        # a91 wrote the old defaults into .env.v2, which is retained by the updater.
+        # Presence of the new pickup setting indicates an explicitly configured split schedule.
+        if isinstance(values, dict) and "returns_pickup_sync_minutes" not in values:
+            values = dict(values)
+            for name, old, new in (
+                ("catalog_sync_minutes", 15, 720),
+                ("orders_sync_minutes", 5, 2),
+                ("returns_sync_minutes", 5, 10),
+            ):
+                if str(values.get(name)) == str(old):
+                    values[name] = new
+            if str(values.get("returns_sync_minutes")) == "0":
+                values["returns_pickup_sync_minutes"] = 0
+        return values
 
     @model_validator(mode="after")
     def validate_separation(self) -> Self:

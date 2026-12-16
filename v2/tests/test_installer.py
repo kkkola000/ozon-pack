@@ -482,3 +482,44 @@ def test_only_the_previous_global_http_rule_is_removed(tmp_path, case, remove):
     result, trace = run_installer(tmp_path, case)
     assert result.returncode == 0, result.stderr
     assert ("ufw --force delete allow 8001/tcp" in trace) is remove
+
+
+def test_interactive_endpoint_prompt_uses_controlling_terminal_with_piped_stdin():
+    import pty
+    import select
+
+    # Keep the installer script input separate from the SSH user's terminal.
+    pid, master = pty.fork()
+    if pid == 0:
+        os.execlp(
+            "bash",
+            "bash",
+            "-c",
+            'source "$1"; v2_choose_endpoint </dev/null; printf "chosen=[%s]" "$v2_domain"',
+            "tty-test",
+            str(INSTALLER),
+        )
+    try:
+        assert select.select([master], [], [], 5)[0]
+        assert "Домен панели" in os.read(master, 4096).decode()
+        os.write(master, b"pack.example.org\n")
+        output = b""
+        while b"chosen=" not in output:
+            assert select.select([master], [], [], 5)[0]
+            output += os.read(master, 4096)
+        assert b"chosen=[pack.example.org]" in output
+    finally:
+        os.close(master)
+        os.waitpid(pid, 0)
+
+
+def test_no_terminal_never_silently_selects_an_ip():
+    result = subprocess.run(
+        ["bash", "-c", 'source "$1"; v2_choose_endpoint', "no-tty", str(INSTALLER)],
+        input="ignored.example.org\n",
+        text=True,
+        capture_output=True,
+        start_new_session=True,
+        timeout=5,
+    )
+    assert result.returncode and "--domain" in result.stderr and "--public-ip" in result.stderr

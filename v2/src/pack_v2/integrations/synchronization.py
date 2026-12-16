@@ -154,10 +154,12 @@ class AccountSync:
                     raise
         return result
 
-    def schedule(self, minutes: int) -> None:
+    def schedule(self, minutes: int, *, exclude_markets=()) -> None:
         if minutes <= 0:
             return
         for source in self.connections.sync_accounts():
+            if source.marketplace in exclude_markets:
+                continue
             try:
                 self._enqueue(source.account_id, None, interval=timedelta(minutes=minutes))
             except DomainError:

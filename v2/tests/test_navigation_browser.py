@@ -60,7 +60,7 @@ def test_navigation_shows_global_counts_and_refreshes_without_touching_scanner(
         expect(badge).to_have_text("0")
     expect(scanner).to_have_value("unfinished-scan")
     expect(scanner).to_be_focused()
-    page.goto("http://testserver/orders?state=all")
+    page.goto("http://testserver/orders?state=all&since=2026-01-01&until=2026-12-31")
     delivered = page.locator(".orders-table .shipment-status")
     expect(delivered).to_have_text("Доставлен")
     expect(delivered).to_have_css("background-color", GREEN)

@@ -10,10 +10,9 @@ from sqlalchemy import select
 from test_orders import execute
 from test_yandex import CREDS, SOURCE
 from test_yandex_fulfillment import flow as flow
-from test_yandex_fulfillment import work
 from yandex_remote import ORDER, order
 
-from pack_v2.infrastructure.jobs import Queue
+from pack_v2.infrastructure.jobs import Queue, enqueue
 from pack_v2.integrations.ozon.documents import OzonLabelAdapter
 from pack_v2.integrations.yandex.documents import YandexLabelAdapter
 from pack_v2.modules.documents.models import ShipmentLabel
@@ -77,24 +76,21 @@ def test_zip_rejects_duplicate_names_and_path_traversal():
         zip_files([("file.pdf", b"data"), ("file.pdf", b"data")])
 
 
-def test_background_archive_saves_ready_yandex_label_without_opening_assembly(flow, owner, db):
+def test_pre_upgrade_archive_sweep_does_not_request_yandex_label_before_assembly(flow, owner, db):
     assembly, _, remote, account, _ = flow
     remote.unmarked()
     remote.raw["substatus"] = "READY_TO_SHIP"
     execute(assembly.orders.catalog, owner, account, db)
     execute(assembly.orders, owner, account, db)
     assert assembly.current(owner) is None
-    assembly.documents.schedule()
+    with db.transaction() as tx:
+        enqueue(tx, "documents.archive", "documents.archive:legacy")
+    before = len(remote.calls)
     job = Queue(db).claim(120)
     assert job and job.kind == "documents.archive"
     assembly.documents.perform(job)
-    for _ in range(4):
-        with db.transaction() as tx:
-            row = tx.scalar(select(ShipmentLabel))
-            if row and row.status == "ready":
-                assert row.encrypted_pdf and row.archive_snapshot["box_units"] == []
-                break
-        work(flow)
-    else:
-        pytest.fail("Ready Yandex label was not archived")
+    assert Queue(db).claim() is None
+    with db.transaction() as tx:
+        assert tx.scalar(select(ShipmentLabel)) is None
+    assert len(remote.calls) == before
     assert assembly.current(owner) is None

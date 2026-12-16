@@ -43,6 +43,7 @@ class ReturnSync(Record, Base):
     job_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.jobs.id"), unique=True)
     requested_by: Mapped[UUID | None]
     day: Mapped[date | None] = mapped_column(Date)
+    stream: Mapped[str] = mapped_column(String(10), default="all", server_default="all")
     status: Mapped[str] = mapped_column(String(20), default="queued", server_default="queued")
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -56,9 +57,11 @@ class ReturnSync(Record, Base):
             "status IN ('queued','running','retrying','succeeded','failed','stale')", name="status"
         ),
         CheckConstraint("pages >= 0 AND items >= 0 AND credential_revision >= 0", name="progress"),
+        CheckConstraint("stream IN ('all','pickup','received')", name="stream"),
         Index(
             "uq_return_syncs_active",
             "account_id",
+            "stream",
             unique=True,
             postgresql_where=text("status IN ('queued','running','retrying') AND day IS NULL"),
         ),

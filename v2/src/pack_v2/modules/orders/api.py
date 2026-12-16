@@ -1,7 +1,9 @@
 from dataclasses import asdict
+from datetime import datetime, timedelta
 from typing import Annotated
 from urllib.parse import urlencode
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -28,6 +30,13 @@ class OrderSyncRequest(SyncRequest):
     until: DayFilter = None
 
 
+def _list_period(since, until):
+    if since is None and until is None:
+        today = datetime.now(ZoneInfo("Europe/Moscow")).date()
+        return today - timedelta(days=6), today
+    return since, until
+
+
 def build_router():
     router = APIRouter()
 
@@ -44,6 +53,8 @@ def build_router():
         saved = current(request)
         saved.user.require("orders")
         service = request.app.state.orders
+        default_period = since is None and until is None
+        since, until = _list_period(since, until)
         result = service.list_shipments(
             saved.user, account_id=account_id, query=q, state=state, page=page, since=since, until=until
         )
@@ -75,6 +86,7 @@ def build_router():
             state=state,
             since=since,
             until=until,
+            default_period=default_period,
             state_counts=counts,
             url=url,
             latest_sync=latest,
@@ -123,6 +135,7 @@ def build_router():
         since: DayFilter = None,
         until: DayFilter = None,
     ):
+        since, until = _list_period(since, until)
         return asdict(
             request.app.state.orders.list_shipments(
                 current(request).user,
