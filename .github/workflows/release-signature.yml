@@ -2,18 +2,55 @@ name: Pack release signature
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   verify:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    outputs:
+      unsigned: ${{ steps.check.outputs.unsigned }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Check the SSH signature used by the panel
+      - id: check
         run: |
-          git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$PWD/v2/deploy/release_signers" verify-commit "$GITHUB_SHA"
+          git cat-file commit HEAD > "$RUNNER_TEMP/commit"
+          if sed '/^$/,$d' "$RUNNER_TEMP/commit" | grep -q '^gpgsig'; then
+            git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$PWD/v2/deploy/release_signers" verify-commit HEAD
+          else
+            echo unsigned=true >> "$GITHUB_OUTPUT"
+          fi
+
+  sign:
+    needs: verify
+    if: needs.verify.outputs.unsigned == 'true' && github.actor == github.repository_owner
+    environment: pack-release
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Sign the unchanged release tree and fast-forward main
+        env:
+          SIGNING_KEY: ${{ secrets.PACK_RELEASE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/pack-key.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "${SIGNING_KEY:?Missing PACK_RELEASE_KEY}" > "$key"
+          unset SIGNING_KEY
+          git config user.name 'Pack release'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git config gpg.format ssh
+          git config user.signingkey "$key"
+          signed=$(git commit-tree -S "$GITHUB_SHA^{tree}" -p "$GITHUB_SHA" -m "Sign Pack release $GITHUB_SHA")
+          git -c gpg.ssh.allowedSignersFile="$PWD/v2/deploy/release_signers" verify-commit "$signed"
+          git push origin "$signed:refs/heads/main"
