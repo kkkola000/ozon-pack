@@ -36,6 +36,23 @@ Web и worker работают под `ozon-v2-app`, обновлятор под
 Из проверенной копии он сохраняет ключ в `/etc/ozon-pack-v2/allowed_signers`.
 Существующую конфигурацию доверия установщик сохраняет и останавливает установку.
 
+### Переход с a93 на новый ключ
+
+Перед обновлением действующей панели добавьте открытый ключ a94 один раз.
+Команда сохраняет прежнее доверие. Сначала сверьте ключ с издателем.
+
+```bash
+(
+set -eu
+file=/etc/ozon-pack-v2/allowed_signers
+key='pack-v2 namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFXiFX7/mGK+AOgjmUnwhW+VfuNnpQp5Ybub3vfmHQZm'
+sudo test -f "$file"
+sudo test ! -L "$file"
+sudo grep -Fxq "$key" "$file" || printf '\n%s\n' "$key" | sudo tee -a "$file" >/dev/null
+sudo grep -Fx "$key" "$file"
+)
+```
+
 ### Действующий сервер с ручным подтверждением SHA
 
 Для службы обновления из a85 или a86 достаточно один раз добавить **открытый**
@@ -44,7 +61,7 @@ Web и worker работают под `ozon-v2-app`, обновлятор под
 Сверьте отпечаток с полученным от издателя по доверенному каналу.
 
 ```text
-SHA256:12/6q2P/Y+yM006Rg8GkwbA390FK4RdGdwO6mNM3Az8
+SHA256:1aA6ZCqsBe9Q+V0+6fkXQHVIJysioVB5WpvAyg3lvuw
 ```
 
 ```bash
@@ -52,7 +69,7 @@ sudo python3 -I - <<'PY'
 import os
 os.umask(0o022)
 with open('/etc/ozon-pack-v2/allowed_signers', 'x') as f:
-    f.write('pack-v2 namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINYZnMPIXSABUcdFqssfOtfbAbYe1U67Tg4t6xb8P0ii\n')
+    f.write('pack-v2 namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFXiFX7/mGK+AOgjmUnwhW+VfuNnpQp5Ybub3vfmHQZm\n')
 print('Ключ выпусков сохранён')
 PY
 ```
@@ -71,6 +88,16 @@ root, исключать запись для группы и остальных 
 На старой установке без `allowed_signers` сохраняется ручное подтверждение каждого
 отдельного выпуска. Для этого в `/etc/ozon-pack-v2/approved-commit` должна быть
 одна строка с проверенным 40-символьным SHA коммита из доверенного источника.
+
+### Автоматическая подпись
+
+В GitHub Settings → Environments создайте pack-release, разрешите только ветку main
+и добавьте закрытый ключ выпуска как секрет окружения PACK_RELEASE_KEY.
+Ограничьте запись в main доверенными издателями и проверяйте изменения workflows.
+После отправки владельцем неподписанного коммита в main Pack release signature
+создаёт подписанный коммит с тем же содержимым и проверяет его перед отправкой.
+Для ручного запуска владелец выбирает Run workflow на main. Перед обновлением
+дождитесь успешной подписи. Уже подписанные выпуски проходят только проверку.
 
 ### Публикация
 

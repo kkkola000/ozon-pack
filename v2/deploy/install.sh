@@ -215,7 +215,7 @@ v2_database_preflight() {
 v2_check_release() {
     local repo=$v2_stage/repo signers=$v2_stage/release_signers
     git -C "$repo" show "$v2_commit:v2/deploy/release_signers" > "$signers" || fail 'Нет ключа выпуска.'
-    printf '%s  %s\n' 393d1f3fdf40cbce99035a9595d69c0c0a56e2d26cad2d9a184c71658d4bc4cf "$signers" | \
+    printf '%s  %s\n' b7eb262a21153704307b5271e40f18bb5ae0edc1de661fb76cd4ca5cab32f070 "$signers" | \
         sha256sum --check --status || fail 'Открытый ключ выпуска не совпал с ключом установщика.'
     git -C "$repo" cat-file commit "$v2_commit" | sed '/^$/,$d' | grep -Fx 'gpgsig -----BEGIN SSH SIGNATURE-----' >/dev/null &&
         git -C "$repo" -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen \
