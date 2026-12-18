@@ -466,7 +466,8 @@ class Readiness:
 
             self.write(job, allow_retry)
         if started and not failed:
-            self.fail(job, WAITING, retry=True)
+            elapsed = datetime.now(UTC) - started
+            self.fail(job, WAITING, retry=True, quick_check=elapsed < timedelta(seconds=4))
             return
         payload = {"posting_number": manifest.posting_number, "packages": [{"products": products}]}
         with self.connections.shipping_client(source) as client:
@@ -500,9 +501,10 @@ class Readiness:
 
                     self.write(job, refused)
                 raise
-        self.fail(job, WAITING, retry=True)
+        # Check the first acknowledged single-package shipment promptly.
+        self.fail(job, WAITING, retry=True, quick_check=True)
 
-    def fail(self, job, message, *, retry=False, stale=False, delay=None):
+    def fail(self, job, message, *, retry=False, stale=False, delay=None, quick_check=False):
         try:
             with self.db.transaction() as tx:
                 Queue.owned(tx, job)
@@ -526,7 +528,8 @@ class Readiness:
                     job,
                     retry=retry and not stale and recent,
                     failed=True,
-                    retry_at=datetime.now(UTC) + timedelta(seconds=max(10, delay or 0)),
+                    retry_at=datetime.now(UTC)
+                    + timedelta(seconds=max(1 if quick_check else 10, delay or 0)),
                 )
                 row.error = message
                 row.status = (

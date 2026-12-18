@@ -104,6 +104,9 @@ def test_ready_is_confirmed_by_get_and_preserves_one_package(ready_pipeline, own
     run_ready(ready_pipeline)
     current = state(ready_pipeline, owner, view)
     assert current["status"] == "preparing" and current["readiness"]["status"] == "checking"
+    with db.transaction() as tx:
+        job = tx.get(Job, tx.scalar(select(AssemblyDispatch.job_id)))
+        assert job.available_at <= datetime.now(UTC) + timedelta(seconds=2)
     assert remote.ship_calls == [
         {
             "posting_number": view["posting_number"],
