@@ -347,7 +347,8 @@
   }
   function apply(next) {
     if (next && session?.id === next.id && next.revision < session.revision) return;
-    if (next?.status === 'cancelled') {
+    const finishedByScan = next?.status === 'ready' && next.sticker_verified;
+    if (finishedByScan || next?.status === 'cancelled') {
       closedSessions.add(next.id);
       if (session && session.id !== next.id) return;
       next = null;
@@ -366,7 +367,8 @@
     render();
     // A background read can unblock the scanner without send() restoring focus.
     // Preserve intentional focus in GTD, other fields and keyboard controls.
-    if (scannerWasReadOnly) focus(true);
+    if (finishedByScan) focus();
+    else if (scannerWasReadOnly) focus(true);
     window.PackPrinting?.sync(session, printNotice);
     const shouldPrepare = session?.data?.can_verify || session?.data?.can_complete_sticker && !session.labels?.length;
     if (session?.status === 'scanning' && session.need > 0 && session.scanned === session.need && shouldPrepare && !session.readiness && !layoutDraft && !hasUnsavedGtd() && !queue.some(task => task.action === 'prepare')) {

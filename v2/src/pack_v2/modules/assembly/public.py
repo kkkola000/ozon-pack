@@ -378,6 +378,7 @@ class Assembly:
             "shipping_supported": label.marketplace in ("ozon", "yandex", "avito", "wildberries"),
             "posting_number": row.posting_number,
             "status": status,
+            "sticker_verified": row.sticker_verified_at is not None,
             "revision": row.revision,
             "lease_token": str(row.lease_token),
             "lease_until": row.lease_until.isoformat(),

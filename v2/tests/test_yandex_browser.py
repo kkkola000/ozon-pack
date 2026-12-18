@@ -86,7 +86,8 @@ def test_yandex_scanner_gtd_status_ready_and_archive(flow, owner, browser_page):
     scanner.press("Enter")
     expect(page.locator("[data-assembly-message]")).to_contain_text("обрабатывает сборку")
     until(flow, owner, session, lambda s: s["status"] == "ready")
-    expect(page.locator("[data-assembly-message]")).to_have_text("Сборка завершена.", timeout=12000)
+    expect(page.locator("[data-assembly-modal]")).to_be_hidden(timeout=12000)
+    expect(page.locator("#assembly-home-code")).to_be_focused()
     assert not errors
     page.screenshot(path="/tmp/ozon-pack-v2-yandex-fulfillment.png", full_page=True)
     page.goto("http://testserver/reports/stickers")

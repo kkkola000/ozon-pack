@@ -483,7 +483,8 @@ def test_omission_checkbox_and_final_label_scan_keep_working(ready_pipeline, lab
         scanner.press("Enter")
         expect(page.locator("[data-assembly-message]")).to_contain_text("Ozon обрабатывает сборку")
         run_ready(ready_pipeline)
-        expect(page.locator("[data-assembly-message]")).to_have_text("Сборка завершена.", timeout=12000)
+        expect(page.locator("[data-assembly-modal]")).to_be_hidden(timeout=12000)
+        expect(page.locator("#assembly-home-code")).to_be_focused()
         assert assembly.session(owner, UUID(view["id"]))["status"] == "ready"
         assert not errors
         assert len(remote.ship_calls) == 1

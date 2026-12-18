@@ -150,14 +150,15 @@ def test_automatic_download_once_does_not_interrupt_chz_gtd_or_final_scan(
         page.reload()
         expect(page.get_by_role("link", name="Открыть PDF", exact=True)).to_be_visible()
     assert len(downloads) == 1
+    with page.expect_download() as manual:
+        page.get_by_role("button", name="Скачать стикер", exact=True).click()
+    assert Path(manual.value.path()).read_bytes() == labels.file
     scanner.fill("ii50082908916")
     scanner.press("Enter")
     expect(page.locator("[data-assembly-message]")).to_contain_text("Ozon обрабатывает сборку")
     run_ready(ready_pipeline)
-    expect(page.locator("[data-assembly-message]")).to_contain_text("Сборка завершена.", timeout=12000)
-    with page.expect_download() as manual:
-        page.get_by_role("button", name="Скачать стикер", exact=True).click()
-    assert Path(manual.value.path()).read_bytes() == labels.file
+    expect(page.locator("[data-assembly-modal]")).to_be_hidden(timeout=12000)
+    expect(page.locator("#assembly-home-code")).to_be_focused()
     assert len(downloads) == 2 and not errors
     assert len(labels.tasks) == 1 and not ready_pipeline[2].ship_calls
     assert ready_pipeline[0].session(owner, UUID(view["id"]))["status"] == "ready"
