@@ -479,6 +479,12 @@ def test_omission_checkbox_and_final_label_scan_keep_working(ready_pipeline, lab
             "Наклейте и отсканируйте стикер", timeout=12000
         )
         assert assembly.session(owner, UUID(view["id"]))["status"] == "scanning"
+        scanner.fill("ii99999999999")
+        scanner.press("Enter")
+        expect(page.locator("[data-assembly-message].error")).to_have_text(
+            "Стикер не соответствует открытому отправлению."
+        )
+        expect(scanner).to_be_focused()
         scanner.fill("ii50082908916")
         scanner.press("Enter")
         expect(page.locator("[data-assembly-message]")).to_contain_text("Ozon обрабатывает сборку")

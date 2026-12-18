@@ -189,6 +189,14 @@ def test_daily_act_and_two_stage_scanner_keep_focus_and_scope(operations, owner,
     expect(rejection).to_have_count(0)
     product = dialog.locator("[data-return-scan] input")
     expect(product).to_be_focused()
+    for sticker in ("RETURN-100", "ii99999999999"):
+        product.fill(sticker)
+        product.press("Enter")
+        expect(dialog.locator("[data-return-message].error")).to_have_text(
+            "Отсканирован стикер. Отсканируйте штрихкод товара."
+        )
+        expect(rejection).to_have_count(0)
+        expect(product).to_be_focused()
     product.fill("wrong-product")
     product.press("Enter")
     expect(dialog.locator("[data-return-message]")).to_have_text("Товар не соответствует возврату.")

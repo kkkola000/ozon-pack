@@ -1,4 +1,5 @@
 import json
+import re
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -189,6 +190,13 @@ class Orders:
         ):
             labels.setdefault(shipment_id, code)
         return labels
+
+    @staticmethod
+    def is_shipment_sticker(tx, code, account_id):
+        return bool(
+            re.fullmatch(r"ii[0-9]+|WB-[0-9]+", code, re.IGNORECASE)
+            or Orders.return_scan_targets(tx, code, [account_id])
+        )
 
     @staticmethod
     def return_scan_targets(tx, code, account_ids):

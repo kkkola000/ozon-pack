@@ -663,10 +663,10 @@ class Returns:
                     .limit(2)
                 )
             )
+            if not rows:
+                raise Conflict("По этому стикеру возврат не найден. Проверьте стикер и кабинет.")
             if len(rows) != 1:
-                raise Conflict(
-                    "Возврат не найден либо найдено несколько возвратов. Выберите кабинет и выполните поиск"
-                )
+                raise Conflict("Найдено несколько возвратов. Выберите кабинет и выполните поиск")
             row = rows[0]
             record = self._record(row, accounts)
             act = tx.get(ReturnAct, row.act_id) if row.act_id else None
@@ -1177,6 +1177,22 @@ class Returns:
                         None,
                     )
                     if line is None:
+                        if not matches and (
+                            self.orders.is_shipment_sticker(tx, barcode, act.account_id)
+                            or tx.scalar(
+                                select(ReturnRecord.id)
+                                .where(
+                                    ReturnRecord.account_id == act.account_id,
+                                    or_(
+                                        ReturnRecord.barcodes.contains([barcode]),
+                                        ReturnRecord.external_id == barcode,
+                                        ReturnRecord.posting_number == barcode,
+                                    ),
+                                )
+                                .limit(1)
+                            )
+                        ):
+                            raise Conflict("Отсканирован стикер. Отсканируйте штрихкод товара.")
                         if return_id is not None:
                             if not matches:
                                 raise ReturnBarcodeMismatch("Товар не соответствует возврату.")

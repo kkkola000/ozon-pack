@@ -264,13 +264,13 @@
     const labelReady = (session.labels || []).some(label => label.status === 'ready');
     if (!paused) {
       if (session.status === 'opening') notice(session.refresh_status === 'retrying' ? session.refresh_message || 'Площадка временно недоступна. Повторяем проверку…' : session.refresh_status === 'succeeded' ? session.data?.message || 'Завершаем проверку отправления…' : 'Получаем актуальный состав и состояние отправления…');
+      else if (lastIssue && session.status === 'scanning') notice(lastIssue, true);
       else if (session.data?.can_complete_sticker && session.need > 0 && session.scanned === session.need) notice(session.data.message);
       else if (session.status === 'ready') notice('Сборка завершена.');
       else if (session.readiness?.status !== 'accepted' && session.readiness?.message) notice(session.readiness.message, ['rejected', 'stale'].includes(session.readiness.status));
       else if (labelReady && session.status === 'scanning') notice('Наклейте и отсканируйте стикер отправления');
       else if (session.readiness?.status === 'accepted') notice('Получаем стикер отправления…');
       else if (session.status === 'verified') notice(session.shipping_supported === false ? 'Товары и дополнительные данные проверены. Готовность и ярлыки Яндекс Маркета будут подключены следующим этапом.' : `Товары проверены. Завершите сборку для подтверждения готовности ${session.market_title}.`);
-      else if (lastIssue) notice(lastIssue, true);
       else if (session.data?.message) notice(session.data.message, ['rejected', 'uncertain', 'blocked'].includes(session.data.status));
       else if (session.message) notice(session.message, session.status === 'stale');
       else if (session.data?.status === 'accepted') notice('');
@@ -363,6 +363,7 @@
     const scannerWasReadOnly = input()?.readOnly ?? true;
     const previous = session;
     session = next;
+    if (previous?.id !== next?.id) lastIssue = null;
     if (previous?.id !== next?.id || previous?.status !== next?.status) root.dispatchEvent(new Event('assembly-board-change'));
     render();
     // A background read can unblock the scanner without send() restoring focus.

@@ -1144,6 +1144,8 @@ class Assembly:
             lines, checked, {i.item_id: i.codes for i in manifest.items}, code
         )
         if error:
+            if error == "wrong_product" and self.orders.is_shipment_sticker(tx, code, row.account_id):
+                return _result(False, "Стикер не соответствует открытому отправлению.", "wrong_sticker")
             return _result(False, message, error)
         row.last_unit_id = unit.unit_id
         row.lease_until = self._until()
