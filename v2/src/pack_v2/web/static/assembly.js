@@ -255,7 +255,7 @@
     const verify = root.querySelector('[data-assembly-action=complete], [data-assembly-action=verify]');
     verify.dataset.assemblyAction = session.shipping_supported === false ? 'verify' : 'complete';
     verify.textContent = session.shipping_supported === false ? 'Проверить товары' : 'Завершить сборку';
-    verify.hidden = session.marketplace === 'wildberries' || Boolean(session.readiness?.children?.length) || !['scanning', ...(session.shipping_supported === false ? [] : ['verified'])].includes(session.status);
+    verify.hidden = session.shipping_supported !== false || Boolean(session.readiness?.children?.length) || !['scanning', ...(session.shipping_supported === false ? [] : ['verified'])].includes(session.status);
     verify.disabled = busy || paused || Boolean(layoutDraft) || queue.length > 0 || session.need === 0 || session.scanned !== session.need || session.data?.can_verify === false;
     root.querySelector('[data-assembly-action=check_data]').hidden = !['uncertain', 'rejected'].includes(session.data?.status);
     root.querySelector('[data-assembly-action=cancel]').disabled = busy || paused || queue.length > 0;
@@ -263,8 +263,8 @@
     find('assembly-queue').hidden = !['ready', 'cancelled', ...(session.shipping_supported === false || session.readiness?.children?.length ? ['verified'] : [])].includes(session.status) && !['uncertain', 'rejected', 'stale'].includes(session.readiness?.status);
     const labelReady = (session.labels || []).some(label => label.status === 'ready');
     if (!paused) {
-      if (session.status === 'opening') notice(session.refresh_status === 'retrying' ? session.refresh_message || 'Площадка временно недоступна. Повторяем проверку…' : session.refresh_status === 'succeeded' ? session.data?.message || 'Завершаем проверку отправления…' : 'Получаем актуальный состав и состояние отправления…');
-      else if (lastIssue && session.status === 'scanning') notice(lastIssue, true);
+      if (lastIssue && ['opening', 'preparing', 'scanning'].includes(session.status)) notice(lastIssue, true);
+      else if (session.status === 'opening') notice(session.refresh_status === 'retrying' ? session.refresh_message || 'Площадка временно недоступна. Повторяем проверку…' : session.refresh_status === 'succeeded' ? session.data?.message || 'Завершаем проверку отправления…' : 'Получаем актуальный состав и состояние отправления…');
       else if (session.data?.can_complete_sticker && session.need > 0 && session.scanned === session.need) notice(session.data.message);
       else if (session.status === 'ready') notice('Сборка завершена.');
       else if (session.readiness?.status !== 'accepted' && session.readiness?.message) notice(session.readiness.message, ['rejected', 'stale'].includes(session.readiness.status));
@@ -414,7 +414,9 @@
       const result = await decode(response);
       if (request.action === 'activate') waitingForRequirements = result.pending && result.code === 'waiting_data' ? session?.id : null;
       sessionStorage.removeItem(storageKey); pending = recovery = null;
-      lastIssue = result.ok === false && !result.pending ? result.message || result.detail : null;
+      const failed = !result.pending && (!response.ok || result.ok === false);
+      const message = result.message || (typeof result.detail === 'string' && result.detail) || (failed ? 'Не удалось выполнить действие. Повторите попытку.' : '');
+      lastIssue = failed ? message : null;
       if (request.action === 'gtd') {
         queuedValues.delete(request.payload.unit_id);
         if (result.ok) { drafts.delete(request.payload.unit_id); omissionDrafts.delete(request.payload.unit_id); }
@@ -422,7 +424,7 @@
       if (request.action === 'layout' && result.ok) layoutDraft = null;
       scanOutcome(request, result);
       if (result.session) apply(result.session);
-      notice(result.message || result.detail || '', result.ok === false && !result.pending);
+      notice(message, failed);
       if (!response.ok && !result.session) {
         const current = await fetch('/api/v2/assembly/current');
         if (current.ok) apply((await current.json()).session);
@@ -573,6 +575,28 @@
     moveUnit(card.dataset.layoutUnit, Number(card.closest('[data-layout-group]').dataset.layoutGroup) + (event.key === 'ArrowRight' ? 1 : -1), event.altKey);
     root.querySelector(`[data-layout-unit="${card.dataset.layoutUnit}"] .assembly-layout-handle`)?.focus();
   });
+  // Keyboard scanners can send a full code while the server is still opening the order.
+  // Discard that scan through Enter, even if the field becomes editable midway.
+  let blockedScanAt = 0;
+  document.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.metaKey || event.altKey || document.querySelector('dialog[open]')) return;
+    const now = Date.now();
+    if (now - blockedScanAt > 1000) blockedScanAt = 0;
+    if (!blockedScanAt && (!session || paused || !input().readOnly ||
+        !['opening', 'preparing'].includes(session.status) ||
+        event.target.closest('textarea, select, input:not([data-scan-input]), [contenteditable]'))) return;
+    if (event.key.length === 1 && event.key !== ' ') {
+      blockedScanAt = now;
+      event.preventDefault();
+    } else if (event.key === 'Enter' && blockedScanAt) {
+      blockedScanAt = 0;
+      event.preventDefault();
+      event.stopPropagation();
+      lastIssue = 'Скан не засчитан. Дождитесь окончания проверки и повторите скан.';
+      notice(lastIssue, true);
+      window.PackScanFeedback?.play(false);
+    }
+  }, true);
   root.querySelectorAll('[data-scan-form]').forEach(form => form.addEventListener('submit', event => {
     event.preventDefault();
     const field = form.querySelector('input');
@@ -584,7 +608,8 @@
     }
     if (session?.status === 'blocked') { queue.push({ action:'retry', scanFeedback:true }); drain(); return; }
     if (hasUnsavedGtd()) {
-      notice('Укажите ГТД или выберите «Не указывать»', true);
+      lastIssue = 'Укажите ГТД или выберите «Не указывать»';
+      notice(lastIssue, true);
       window.PackScanFeedback?.play(false);
       return;
     }

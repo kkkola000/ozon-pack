@@ -311,6 +311,37 @@ def test_new_completion_routes_require_csrf_and_owner(ready_pipeline, owner, set
             assert client.post(f"/api/v2/assembly/{view['id']}/{action}", json=body).status_code == 403
 
 
+def test_sticker_before_gtd_does_not_finish_or_request_shipping(ready_pipeline, owner):
+    from test_instance_parity import gtd_only
+
+    assembly, _, remote, _ = ready_pipeline
+    gtd_only(remote)
+    view = open_window(ready_pipeline, owner, code=MUFT)
+    for _ in range(2):
+        view = call(assembly, owner, view, "scan", KONVERT)["session"]
+    assert view["scanned"] == view["need"]
+    early = call(assembly, owner, view, "scan", "ii50082908916")
+    assert not early["ok"] and early["code"] == "gtd_required"
+    assert early["session"]["status"] == "scanning"
+    assert not early["session"]["sticker_verified"]
+    assert not remote.ship_calls
+
+
+def test_web_completion_requires_final_sticker(ready_pipeline, owner, client):
+    view = all_scans(ready_pipeline, owner)
+    client.app.state.assembly = ready_pipeline[0]
+    login(client)
+    response = client.post(
+        f"/api/v2/assembly/{view['id']}/complete",
+        headers={"X-CSRF-Token": client.get("/api/v2/me").json()["csrf"]},
+        json={"command_id": str(uuid4()), "lease_token": view["lease_token"], "revision": view["revision"]},
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "sticker_required"
+    assert not response.json()["session"]["sticker_verified"]
+    assert not ready_pipeline[2].ship_calls
+
+
 def test_preparing_session_survives_scanner_lease_expiry(ready_pipeline, owner, db):
     view = complete(ready_pipeline, owner)
     with db.transaction() as tx:
@@ -386,6 +417,9 @@ def test_all_scans_without_provider_confirmation_cannot_ship(ready_pipeline, own
     for _ in range(2):
         view = call(assembly, owner, view, "scan", KONVERT)["session"]
     assert view["scanned"] == view["need"] and not view["data"]["can_verify"]
+    early = call(assembly, owner, view, "scan", "ii50082908916")
+    assert not early["ok"] and early["code"] == "data_required"
+    assert not early["session"]["sticker_verified"]
     with pytest.raises(Conflict):
         call(assembly, owner, view, "complete")
     assert not ready_pipeline[2].ship_calls

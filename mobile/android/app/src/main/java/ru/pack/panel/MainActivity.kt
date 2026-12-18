@@ -972,15 +972,13 @@ class MainActivity : ComponentActivity() {
         else {
             parent.addView(
                 button(
-                    "Завершить без скана стикера",
+                    "Получить стикер",
                     enabled =
                         editable &&
                             data.optBoolean("can_verify") &&
                             s.optInt("scanned") == s.optInt("need"),
                 ) {
-                    confirm("Завершить сборку без скана стикера?") {
-                        controller.assemblyAction("complete")
-                    }
+                    controller.assemblyAction("prepare")
                 }
             )
             parent.addView(

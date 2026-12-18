@@ -294,26 +294,19 @@ def check_assembly(page, context, url: str, output: Path) -> None:
     scanner.fill("OZN6225436164")
     scanner.press("Enter")
     expect(page.locator("[data-assembly-count]")).to_have_text("3 из 3")
+    expect(page.locator("[data-assembly-message]")).to_contain_text("отсканируйте стикер", timeout=45000)
     discarded.clear()
-    complete_pattern = "**/api/v2/assembly/*/complete"
-    page.route(complete_pattern, lose_response)
-    page.locator("[data-assembly-action=complete]").click()
+    page.route(pattern, lose_response)
+    scanner.fill(number)
+    scanner.press("Enter")
     expect(retry).to_be_visible()
     retry.click()
-    expect(retry).to_be_hidden()
-    page.unroute(complete_pattern, lose_response)
-    expect(page.locator("[data-assembly-message]")).to_contain_text("Ozon обрабатывает сборку")
-    assert "error" not in page.locator("[data-assembly-message]").get_attribute("class")
-    page.screenshot(path=str(output / "assembly-waiting-mobile.png"), full_page=True)
-    page.reload()
-    expect(page.locator("[data-assembly-message]")).to_contain_text(
-        "подтвердил готовность отправления к отгрузке", timeout=45000
-    )
+    page.unroute(pattern, lose_response)
+    expect(page.locator("[data-assembly-modal]")).to_be_hidden(timeout=45000)
+    expect(home).to_be_focused()
     page.screenshot(path=str(output / "assembly-ready-mobile.png"), full_page=True)
     after = context.request.get(url + "/api/v2/orders/" + shipment["id"]).json()["shipment"]
     assert after["state"] == "awaiting_dispatch" and not after["requirements_complete"]
-    page.locator("[data-assembly-queue]").click()
-    expect(page.locator("[data-assembly-modal]")).to_be_hidden()
     page.set_viewport_size({"width": 1440, "height": 1000})
 
     # Rapid repeated Enter events for two units are queued with successive revisions.
@@ -338,11 +331,11 @@ def check_assembly(page, context, url: str, output: Path) -> None:
         "() => !Object.values(sessionStorage).some(value => { try { return JSON.parse(value).needsCode; } catch (_) { return false; } })"
     )
     complete_instance_data(page, context, url)
-    page.locator("[data-assembly-action=complete]").click()
-    expect(page.locator("[data-assembly-message]")).to_contain_text(
-        "подтвердил готовность отправления к отгрузке", timeout=45000
-    )
-    page.locator("[data-assembly-queue]").click()
+    expect(page.locator("[data-assembly-message]")).to_contain_text("отсканируйте стикер", timeout=45000)
+    scanner.fill(other["posting_number"])
+    scanner.press("Enter")
+    expect(page.locator("[data-assembly-modal]")).to_be_hidden(timeout=45000)
+    expect(home).to_be_focused()
 
 
 def check(

@@ -252,7 +252,12 @@ def build_router():
         saved = _actor(request, write=True)
         return _response(
             request.app.state.assembly.complete(
-                saved.user, payload.command_id, session_id, payload.lease_token, payload.revision
+                saved.user,
+                payload.command_id,
+                session_id,
+                payload.lease_token,
+                payload.revision,
+                require_sticker=True,
             )
         )
 

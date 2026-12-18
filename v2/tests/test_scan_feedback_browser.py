@@ -49,21 +49,32 @@ def test_assembly_scan_sounds_wait_for_the_first_check_and_follow_product_result
     expect(home).to_be_editable()
     scan(home, "ii50082908916")
     expect(browser.locator("[data-assembly-message]")).to_contain_text("Получаем актуальный состав")
+    browser.keyboard.type("ii50082908916")
+    browser.keyboard.press("Enter")
+    expect(browser.locator("[data-assembly-message].error")).to_contain_text("Скан не засчитан")
+    sounds(browser, 308, 308)
     with browser.expect_response(
         lambda response: response.url.endswith("/activate") and response.status == 202
     ):
         job(pipeline)
-    assert browser.evaluate("window.scanSounds") == [308]
+    assert browser.evaluate("window.scanSounds") == [308, 308]
     job(pipeline)
     product = browser.locator("#assembly-code")
     expect(product).to_be_editable()
-    sounds(browser, 308, 241)
+    sounds(browser, 308, 308, 241)
 
+    scan(product, "ii50082908916")
+    expect(browser.locator("[data-assembly-message].error")).to_contain_text(
+        "Сначала отсканируйте все товары"
+    )
+    expect(browser.locator("[data-assembly-count]")).to_have_text("0 из 3")
+    expect(product).to_be_focused()
+    sounds(browser, 308, 308, 241, 308)
     scan(product, "SYNTHETIC-WRONG-PRODUCT")
-    sounds(browser, 308, 241, 308)
+    sounds(browser, 308, 308, 241, 308, 308)
     scan(product, MUFT)
     expect(browser.locator("[data-assembly-count]")).to_have_text("1 из 3")
-    sounds(browser, 308, 241, 308, 241)
+    sounds(browser, 308, 308, 241, 308, 308, 241)
 
     browser.get_by_role("button", name="Отменить сборку").click()
     expect(product).not_to_be_visible()

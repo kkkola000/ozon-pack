@@ -385,6 +385,13 @@ def test_real_browser_refresh_row_scanning_and_a4_print(assembly, owner, client)
         expect(scanner).to_be_focused()
         page.mouse.click(2, 500)
         expect(scanner).to_be_focused()
+        scanner.fill("ii50082908916")
+        scanner.press("Enter")
+        expect(page.locator("[data-assembly-message].error")).to_contain_text(
+            "Сначала отсканируйте все товары"
+        )
+        expect(page.locator("[data-assembly-count]")).to_have_text("0 из 3")
+        expect(scanner).to_be_focused()
         page.keyboard.type(MUFT)
         page.keyboard.press("Enter")
         expect(page.locator("[data-assembly-count]")).to_have_text("1 из 3")

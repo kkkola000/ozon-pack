@@ -1183,10 +1183,10 @@ class Assembly:
                 return row, _result(False, "Дождитесь проверки отправления", "not_scanning")
             market = self.connections.account_label(tx, row.account_id).marketplace
             if (
-                self.readiness
-                and (market != "wildberries" or code == "WB-" + row.posting_number)
-                and self.orders.packing_label_matches(tx, row.shipment_id, code)
-            ):
+                market != "wildberries" or code == "WB-" + row.posting_number
+            ) and self.orders.packing_label_matches(tx, row.shipment_id, code):
+                if not self.readiness:
+                    return row, _result(False, "Сначала отсканируйте все товары", "incomplete")
                 return self._begin_ready(tx, row, sticker=True)
             return row, self._count(tx, actor, row, manifest, code)
 
@@ -1255,7 +1255,10 @@ class Assembly:
                 False, "Состав или состояние отправления изменились. Повторите проверку", "stale"
             )
         if not self._all_products_scanned(tx, row, manifest):
-            return row, _result(False, "Сначала отсканируйте все товары", "incomplete")
+            message = "Сначала отсканируйте все товары"
+            if sticker:
+                message = "Стикер отсканирован слишком рано. Сначала отсканируйте все товары."
+            return row, _result(False, message, "incomplete")
         if self.readiness is None:
             raise DomainError("Операция готовности не настроена")
         market = self.connections.account_label(tx, row.account_id).marketplace
@@ -1274,6 +1277,18 @@ class Assembly:
         data = self.instances.view(tx, row.instance_context_id, manifest)
         if data.get("can_complete_sticker") and not sticker:
             return row, _result(False, data["message"], "sticker_required")
+        if sticker and not (data["can_verify"] or data.get("can_complete_sticker")):
+            message = data.get("message") or "Заполните обязательные данные товара перед сканом стикера."
+            if data["status"] == "needs_data":
+                for item in data["items"].values():
+                    for unit in item["units"]:
+                        if item["cis"] and unit["cis_status"] == "empty":
+                            return row, _result(
+                                False, "Сначала отсканируйте код Честного знака.", "mark_required"
+                            )
+                        if unit["gtd_required"] and unit["gtd_status"] == "empty":
+                            return row, _result(False, "Сначала заполните ГТД.", "gtd_required")
+            return row, _result(False, message, "data_required")
         if sticker:
             row.sticker_verified_at = datetime.now(UTC)
         row.finish_requested = finish
@@ -1354,7 +1369,7 @@ class Assembly:
                 )
             )
 
-    def complete(self, actor, command_id, session_id, token, revision):
+    def complete(self, actor, command_id, session_id, token, revision, *, require_sticker=False):
         def operation(tx):
             row = self._owned(tx, actor, session_id)
             self.connections.lock_source(
@@ -1370,6 +1385,10 @@ class Assembly:
                 return row, _result(True, "Проверяем результат сборки", "readiness_existing")
             if row.status == "scanning" and row.lease_until <= datetime.now(UTC):
                 return row, _result(False, "Время сборки истекло. Откройте отправление заново", "expired")
+            if require_sticker:
+                return row, _result(
+                    False, "Для завершения отсканируйте стикер отправления.", "sticker_required"
+                )
             return self._begin_ready(tx, row)
 
         return self._execute(
