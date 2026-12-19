@@ -5,6 +5,11 @@
     <span class="muted small" id="scan-success-description">Настройка действует для вашей учётной записи в этом браузере. Сигнал ошибки всегда включён.</span>
   </label>
   <p class="notice error" data-scan-success-notice role="status" hidden>Браузер не смог сохранить настройку звука.</p>
+  <div class="scan-audio-tests">
+    <button type="button" class="btn" data-scan-audio-test="success">Проверить звук успеха</button>
+    <button type="button" class="btn" data-scan-audio-test="error">Проверить звук ошибки</button>
+  </div>
+  <p class="notice error" data-scan-audio-status role="alert" hidden>Не удалось воспроизвести звук. Проверьте разрешение на звук для сайта.</p>
 </section>
 <div data-printing-settings data-setup='{{ printing|tojson }}'>
 <section class="panel printing-policy">

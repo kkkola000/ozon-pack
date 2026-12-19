@@ -186,3 +186,35 @@ def test_packer_can_mute_success_without_muting_errors(operations, owner, client
     scan(browser.locator("#return-sticker"), "RETURN-101")
     expect(dialog).to_be_visible()
     sounds(browser, 241)
+
+
+@pytest.mark.parametrize("failure", ["slow_resume", "missing_wav", "closed_context"])
+def test_sound_preview_recovers_without_changing_preferences(audio_page, failure):
+    browser = audio_page
+    if failure == "missing_wav":
+        browser.route("**/scan-*.wav*", lambda route: route.abort())
+    browser.add_init_script(
+        """window.AudioContext = class extends AudioContext {
+          constructor() {
+            super();
+            window.testContext = this;
+            if (%s) this.suspend();
+          }
+          async resume() {
+            await new Promise(resolve => setTimeout(resolve, 200));
+            return super.resume();
+          }
+        };"""
+        % ("true" if failure == "slow_resume" else "false")
+    )
+    browser.goto("http://testserver/settings/printing")
+    toggle = browser.get_by_role("checkbox", name="Звук при успешном скане")
+    expect(toggle).to_be_checked()
+    browser.get_by_role("button", name="Проверить звук ошибки").click()
+    sounds(browser, 308)
+    if failure == "closed_context":
+        browser.evaluate("window.testContext.close()")
+    browser.get_by_role("button", name="Проверить звук успеха").click()
+    sounds(browser, 308, 241)
+    expect(toggle).to_be_checked()
+    assert browser.evaluate("window.testContext.state") == "running"

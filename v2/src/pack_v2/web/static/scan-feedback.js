@@ -27,28 +27,50 @@
         notice.hidden = false;
       }
     });
-    return;
   }
 
   const AudioContext = window.AudioContext || window.webkitAudioContext;
-  if (!AudioContext) return;
+
 
   const script = new URL(document.currentScript.src);
   const clips = new Map();
-  let context, resuming, current, sequence = 0;
+  let context, current, player, sequence = 0;
+  const status = document.querySelector('[data-scan-audio-status]');
+
+  function clipUrl(name) {
+    const url = new URL(name, script);
+    url.search = script.search;
+    return url;
+  }
+
+  // Local fallback for a missing file or a browser that cannot decode WAV.
+  function fallback(accepted) {
+    const rate = context.sampleRate;
+    const buffer = context.createBuffer(1, Math.round(rate * (accepted ? .241 : .308)), rate);
+    const samples = buffer.getChannelData(0);
+    const period = accepted ? .137 : .17;
+    const length = buffer.duration - period;
+    for (let i = 0; i < samples.length; i++) {
+      const t = i / rate % period;
+      if (t >= length) continue;
+      const phase = 2 * Math.PI * t * (accepted ? (i / rate < period ? 440 : 880) : 170);
+      const envelope = Math.min(1, t * 250, (length - t) * 150);
+      samples[i] = .35 * envelope * (accepted ? Math.sin(phase) :
+        Math.tanh(4 * Math.sin(phase + 2 * Math.sin(phase * 2.3))));
+    }
+    return buffer;
+  }
 
   function load(name) {
     if (!clips.has(name)) {
-      const url = new URL(name, script);
-      url.search = script.search;
-      const buffer = fetch(url)
+      const buffer = fetch(clipUrl(name))
         .then(response => {
           if (!response.ok) throw new Error('Scan sound unavailable');
           return response.arrayBuffer();
         })
         .then(data => context.decodeAudioData(data))
         .catch(() => {
-          clips.delete(name);
+          setTimeout(() => clips.delete(name), 30000);
           return null;
         });
       clips.set(name, buffer);
@@ -56,40 +78,69 @@
     return clips.get(name);
   }
 
+  function activate() {
+    if (!AudioContext) return null;
+    try {
+      if (!context || context.state === 'closed') context = new AudioContext();
+      // Retry on each gesture. A previous resume() may still be waiting for permission.
+      if (context.state !== 'running') return context.resume().catch(() => {});
+    } catch (_) { return null; }
+    return null;
+  }
+
   function unlock(event) {
     if (!event.isTrusted) return;
-    try {
-      context ??= new AudioContext();
-      if (context.state !== 'running' && !resuming) {
-        resuming = context.resume().catch(() => {}).finally(() => { resuming = null; });
-      }
-      if (successEnabled()) load('scan-success.wav');
-      load('scan-error.wav');
-    } catch (_) { /* Scanner controls also work when the browser blocks audio. */ }
+    activate();
+    if (!context) return;
+    if (successEnabled()) load('scan-success.wav');
+    load('scan-error.wav');
   }
 
-  async function play(accepted) {
-    if (accepted && !successEnabled()) return;
+  async function play(accepted, preview = false) {
+    if (accepted && !preview && !successEnabled()) return;
     const request = ++sequence;
-    if (!context || document.hidden) return;
+    const name = accepted ? 'scan-success.wav' : 'scan-error.wav';
+    const stale = () => request !== sequence || document.hidden || (accepted && !preview && !successEnabled());
+    if (stale()) return;
+    if (status) status.hidden = true;
+    player?.pause();
     try {
-      const buffer = await load(accepted ? 'scan-success.wav' : 'scan-error.wav');
-      if (!buffer || request !== sequence || context.state !== 'running' || document.hidden) return;
-      if (accepted && !successEnabled()) return;
-      const source = context.createBufferSource();
-      source.buffer = buffer;
-      source.connect(context.destination);
-      source.onended = () => {
-        source.disconnect();
-        if (current === source) current = null;
-      };
-      current?.stop();
-      source.start();
-      current = source;
-    } catch (_) { /* An audio failure does not change the scan result. */ }
+      const resume = activate();
+      if (context && context.state !== 'closed') {
+        const clip = load(name);
+        if (resume) await Promise.race([resume, new Promise(resolve => setTimeout(resolve, 800))]);
+        if (stale()) return;
+        if (context.state === 'running') {
+          const buffer = await Promise.race([clip, new Promise(resolve => setTimeout(resolve, 700))]);
+          if (stale()) return;
+          const source = context.createBufferSource();
+          source.buffer = buffer || fallback(accepted);
+          source.connect(context.destination);
+          source.onended = () => {
+            source.disconnect();
+            if (current === source) current = null;
+          };
+          current?.stop();
+          source.start();
+          current = source;
+          return;
+        }
+      }
+    } catch (_) { /* Try the browser's media player below. */ }
+    if (stale()) return;
+    try {
+      player = new Audio(clipUrl(name).href);
+      await player.play();
+    } catch (_) {
+      if (!stale() && status) status.hidden = false;
+    }
   }
 
-  document.addEventListener('keydown', unlock, true);
-  document.addEventListener('pointerdown', unlock, {capture:true, passive:true});
+  document.querySelectorAll('[data-scan-audio-test]').forEach(button => {
+    button.addEventListener('click', () => play(button.dataset.scanAudioTest === 'success', true));
+  });
+  for (const event of ['keydown', 'pointerdown', 'click', 'touchend', 'input']) {
+    document.addEventListener(event, unlock, {capture:true, passive:true});
+  }
   window.PackScanFeedback = {play};
 })();

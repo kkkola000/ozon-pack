@@ -557,6 +557,7 @@ body.assembly-is-open { overflow: hidden; }
 
 .stickers-filters { align-items: flex-end; margin-bottom: 16px; }
 .printing-policy { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; margin-bottom: 20px; }
+.scan-audio-tests { display: flex; flex-wrap: wrap; gap: 8px; }
 .printing-policy > label { flex: 1; min-width: 260px; }
 .printing-policy label span { display: block; padding: 10px 0 0 32px; }
 .printing-policy input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; vertical-align: middle; margin-right: 8px; }
