@@ -67,6 +67,8 @@ def prepare(service, actor, request_id, kind, basis, *, account_id=None, act_id=
             data = service.returns.act_pdf_data(act)
             source = {"act_id": str(act_id), "revision": act["revision"]}
         file_format = "pdf"
+    if actor.warehouse_ids is not None:
+        source["warehouses"] = sorted(actor.warehouse_ids)
     if actor.account_ids is not None:
         source["accounts"] = sorted(map(str, actor.account_ids))
     if not 1 <= len(data) <= MAX_DOCUMENT:
@@ -88,6 +90,9 @@ def prepare(service, actor, request_id, kind, basis, *, account_id=None, act_id=
 
 def guard(service, tx, actor, row):
     accounts = None if actor.account_ids is None else sorted(map(str, actor.account_ids))
+    warehouses = None if actor.warehouse_ids is None else sorted(actor.warehouse_ids)
+    if row.document_source.get("warehouses") != warehouses:
+        raise Conflict("Доступ к складам изменился. Сформируйте документ заново")
     if row.document_source.get("accounts") != accounts:
         raise Conflict("Доступ к кабинетам изменился. Сформируйте документ заново")
     if row.document_source.get("act_id"):

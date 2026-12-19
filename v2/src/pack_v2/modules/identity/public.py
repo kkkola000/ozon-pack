@@ -107,6 +107,11 @@ class Identity:
 
         return dict(tx.execute(select(User.id, User.login).where(User.id.in_(ids))).all())
 
+    def warehouse_choices(self, actor):
+        actor.require("settings")
+        with self.db.transaction(actor) as tx:
+            return store.warehouse_choices(tx)
+
     def list_users(self, actor):
         from .staff import listing
 
@@ -141,6 +146,7 @@ class Identity:
         role: str,
         sections: frozenset[str],
         account_ids=None,
+        warehouse_ids=None,
     ) -> Principal:
         actor.require("settings")
         if actor.role != "owner" and not sections & MARK_RIGHTS <= actor.sections:
@@ -160,6 +166,7 @@ class Identity:
                     role,
                     SECTIONS if role == "owner" else sections,
                     account_ids,
+                    warehouse_ids,
                 )
                 store.audit(tx, "user_created", actor.id, result.id)
                 return result

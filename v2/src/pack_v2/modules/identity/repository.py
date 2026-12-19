@@ -21,7 +21,14 @@ def principal(session: Session, user: User) -> Principal:
         else frozenset(session.scalars(select(UserAccount.account_id).where(UserAccount.user_id == user.id)))
     )
     return Principal(
-        user.id, user.login, user.role, SECTIONS if user.role == "owner" else frozenset(sections), accounts
+        user.id,
+        user.login,
+        user.role,
+        SECTIONS if user.role == "owner" else frozenset(sections),
+        accounts,
+        None
+        if user.role in ("owner", "admin") or user.warehouse_ids is None
+        else frozenset(user.warehouse_ids),
     )
 
 
@@ -42,6 +49,45 @@ def set_accounts(session, user, account_ids):
     session.add_all(UserAccount(user_id=user.id, account_id=a) for a in account_ids or ())
 
 
+def warehouse_choices(session):
+    shipments = Base.metadata.tables["pack_v2.shipments"].c
+    directory = Base.metadata.tables["pack_v2.market_warehouses"].c
+    choices = {}
+    for aid, wid, name in session.execute(
+        select(shipments.account_id, shipments.warehouse_id, shipments.warehouse_name).distinct()
+    ):
+        if not wid:
+            continue
+        key = f"{aid}:id:{wid}"
+        if key not in choices or name and name != wid:
+            choices[key] = (aid, name or wid)
+    for aid, wid, name in session.execute(
+        select(directory.account_id, directory.warehouse_id, directory.name)
+    ):
+        choices[f"{aid}:id:{wid}"] = (aid, name)
+    grouped = {}
+    for key, (aid, name) in sorted(choices.items(), key=lambda entry: (entry[1][1].casefold(), entry[0])):
+        grouped.setdefault(aid, []).append({"key": key, "name": name})
+    return grouped
+
+
+def set_warehouses(session, user, values):
+    if user.role in ("owner", "admin") or values is None:
+        user.warehouse_ids = None
+        return
+    session.flush()
+    allowed = principal(session, user).account_ids
+    choices = {
+        item["key"]
+        for aid, rows in warehouse_choices(session).items()
+        if allowed is None or aid in allowed
+        for item in rows
+    }
+    if not set(values) <= choices or len(values) != len(set(values)):
+        raise DomainError("Проверьте выбранные склады и кабинеты")
+    user.warehouse_ids = sorted(values)
+
+
 def find_user(session: Session, normalized: str) -> User | None:
     return session.scalar(select(User).where(User.normalized_login == normalized))
 
@@ -59,11 +105,13 @@ def add_user(
     role: str,
     sections: frozenset[str],
     account_ids=None,
+    warehouse_ids=None,
 ) -> Principal:
     user = User(login=login, normalized_login=normalized, password_hash=password_hash, role=role)
     session.add(user)
     session.flush()
     set_accounts(session, user, account_ids)
+    set_warehouses(session, user, warehouse_ids)
     session.add_all(UserSection(user_id=user.id, section=s) for s in sorted(sections))
     session.flush()
     return principal(session, user)

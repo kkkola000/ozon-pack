@@ -662,3 +662,32 @@ def test_old_substatus_never_authorizes_write_after_status_change(pipeline, owne
     view = settle(pipeline, owner, view)
     assert not view["data"]["can_verify"]
     assert not any(c[0] == "PUT" for c in remote.calls)
+
+
+def test_yandex_warehouse_directory_includes_unused_warehouses(pipeline, owner, identity, db):
+    from pack_v2.modules.orders.models import Shipment
+
+    assembly, _, remote, account = pipeline
+    choices = identity.warehouse_choices(owner)[account]
+    assert {item["key"]: item["name"] for item in choices} == {
+        f"{account}:id:99": "Реутов",
+        f"{account}:id:100": "Москва",
+    }
+    with db.transaction() as tx:
+        assert tx.scalar(select(Shipment.warehouse_name)) == "Реутов"
+    execute(assembly.orders, owner, account, db)
+    assert sum(path.endswith("/warehouses") for _, path, *_ in remote.calls) == 1
+
+
+def test_yandex_unique_campaign_resolves_missing_warehouse(pipeline, owner, db):
+    from pack_v2.modules.orders.models import Shipment
+
+    assembly, _, remote, _ = pipeline
+    remote.raw["delivery"].pop("warehouseId")
+    with db.transaction() as tx:
+        shipment = tx.scalar(select(Shipment))
+        shipment.warehouse_name = shipment.warehouse_id = None
+    execute(assembly.orders, owner, pipeline[3], db)
+    with db.transaction() as tx:
+        shipment = tx.scalar(select(Shipment))
+        assert (shipment.warehouse_id, shipment.warehouse_name) == ("99", "Реутов")

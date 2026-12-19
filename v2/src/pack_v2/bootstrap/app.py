@@ -83,7 +83,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0038_sync_streams"
+SCHEMA_REVISION = "0039_staff_warehouses"
 
 
 def create_app(

@@ -78,6 +78,23 @@ class YandexReadAdapter:
         self.source = source
         self.http = YandexTransport(credentials, transport=transport)
 
+    def warehouses(self):
+        result = {}
+        for page, _ in self.pages(f"/v3/businesses/{self.http.business}/warehouses", {}, limit=30):
+            rows = page.get("warehouses")
+            if not isinstance(rows, list) or len(rows) > 30:
+                raise error("invalid_response")
+            for row in rows:
+                if not isinstance(row, dict) or not isinstance(row.get("models"), list):
+                    raise error("invalid_response")
+                campaigns = {
+                    positive(model["campaignId"])
+                    for model in row["models"]
+                    if isinstance(model, dict) and model.get("campaignId")
+                }
+                result[positive(row.get("id"))] = (text(row.get("name"), 500), sorted(campaigns))
+        return result
+
     def iter_returns(self, since, until, *, stream="all"):
         from .returns import iterate
 

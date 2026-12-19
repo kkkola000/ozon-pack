@@ -4,7 +4,7 @@ from urllib.parse import quote
 from fastapi import HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
-from pack_v2.infrastructure.database import employee_scope
+from pack_v2.infrastructure.database import employee_scope, warehouse_scope
 from pack_v2.modules.identity.public import Authenticated
 
 COOKIE = "pack_v2_session"
@@ -17,11 +17,15 @@ async def account_scope(request: Request):
     if cookie and request.url.path not in ("/healthz", "/readyz", "/login", "/api/v2/mobile/login"):
         saved = await run_in_threadpool(request.app.state.identity.current, cookie)
         request.state.authenticated = saved
+    warehouses = warehouse_scope.set(
+        saved.user.id if saved and saved.user.warehouse_ids is not None else None
+    )
     token = employee_scope.set(saved.user.id if saved and saved.user.account_ids is not None else None)
     try:
         yield
     finally:
         employee_scope.reset(token)
+        warehouse_scope.reset(warehouses)
 
 
 def current(request: Request) -> Authenticated:

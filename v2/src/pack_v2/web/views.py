@@ -95,6 +95,9 @@ def settings_page(
         error_period=error_period,
         staff=request.app.state.identity.list_users(saved.user) if selected == "staff" else [],
         sections=SECTION_LABELS,
+        staff_warehouses=request.app.state.identity.warehouse_choices(saved.user)
+        if selected == "staff"
+        else {},
         staff_accounts=request.app.state.connections.account_labels(saved.user)
         if selected == "staff"
         else [],

@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as upsert
 
 from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.integrations.public import AccountSync, ReadError
-from pack_v2.shared.errors import Conflict, DomainError, NotFound
+from pack_v2.shared.errors import Conflict, DomainError, Forbidden, NotFound
 
 from . import queries, workbook
 from .models import ManualStatus, Posting, ReconciliationSync, Statement, StatementLine
@@ -126,6 +126,8 @@ class Reconciliation:
 
     def upload(self, actor, account_id, data):
         self._account(actor, account_id)
+        if actor.warehouse_ids is not None:
+            raise Forbidden("Для изменения отчёта нужен доступ ко всем складам кабинета")
         report = workbook.read(data)
         with self.db.transaction(actor) as tx:
             # Serialize competing imports and deletes for this account only.
@@ -173,6 +175,8 @@ class Reconciliation:
 
     def clear(self, actor, account_id, number, digest):
         self._account(actor, account_id)
+        if actor.warehouse_ids is not None:
+            raise Forbidden("Для изменения отчёта нужен доступ ко всем складам кабинета")
         with self.db.transaction(actor) as tx:
             self.connections.source_for_sync(tx, account_id)
             saved = tx.get(Statement, (account_id, number), with_for_update=True)

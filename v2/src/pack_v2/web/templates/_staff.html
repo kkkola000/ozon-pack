@@ -6,4 +6,16 @@
 {% for account in staff_accounts %}<label><input type="checkbox" name="account_ids" value="{{ account.id }}">{{ market_title(account.marketplace) }} · {{ account.title }}</label>{% else %}<p class="muted">Кабинеты ещё не добавлены</p>{% endfor %}
 </div>
 <p class="muted small" data-account-notice hidden>Без отметок доступа к кабинетам нет. Управление общими настройками доступно только при доступе ко всем кабинетам.</p>
+</fieldset>
+<fieldset data-warehouse-access><legend>Склады</legend>
+<label><input type="checkbox" name="all_warehouses" checked> Все склады, включая новые</label>
+{% for account in staff_accounts %}
+{% set warehouses = staff_warehouses.get(account.id, []) %}
+{% if warehouses %}
+<div data-warehouse-account="{{ account.id }}">
+<h4>{{ market_title(account.marketplace) }} · {{ account.title }}</h4>
+<div class="staff-access">{% for item in warehouses %}<label><input type="checkbox" name="warehouse_ids" value="{{ item.key }}">{{ item.name }}</label>{% endfor %}</div>
+</div>
+{% endif %}
+{% endfor %}
 </fieldset><label><input type="checkbox" name="active" checked> Активен</label><p class="muted small">После изменения данных сотруднику нужно войти заново.</p><p class="notice error" data-staff-error hidden role="alert"></p><button class="btn" type="submit">Сохранить</button></form></dialog>

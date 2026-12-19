@@ -711,6 +711,12 @@ class Assembly:
                     tx, code=code, proofs=proofs, busy=busy, account_ids=labels, limit=100
                 )
                 rows = [r for r in rows if r.account_id in labels]
+                if not rows and actor.warehouse_ids is not None:
+                    return None, _result(
+                        False,
+                        "Отправление не найдено или нет доступа к складу этого отправления",
+                        "not_found",
+                    )
                 if not rows:
                     return None, _result(False, "Не найдено доступное отправление по этому коду", "not_found")
                 if kind == "label" and len(rows) > 1:

@@ -2,6 +2,7 @@ from datetime import date, datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    ARRAY,
     CheckConstraint,
     Date,
     DateTime,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Uuid,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -74,7 +76,15 @@ class ReturnSync(Record, Base):
     )
 
 
+class ReturnActCounter(Base):
+    __tablename__ = "return_act_counters"
+    account_id: Mapped[UUID] = mapped_column(primary_key=True)
+    received_day: Mapped[date] = mapped_column(primary_key=True)
+    last_number: Mapped[int]
+
+
 class ReturnAct(Record, Base):
+    member_ids: Mapped[list[UUID]] = mapped_column(ARRAY(Uuid()), server_default="{}")
     __tablename__ = "return_acts"
     account_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.marketplace_accounts.id"))
     received_day: Mapped[date] = mapped_column(Date)

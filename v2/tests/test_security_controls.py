@@ -17,9 +17,13 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from pydantic import SecretStr, ValidationError
 from sqlalchemy import LargeBinary, select, text
+from test_instance_data import pipeline as pipeline
 from test_native_database import native_admin as native_admin
+from test_operations import operations as operations
+from test_operations import sync_returns
 from test_orders import KEY, execute
 from test_orders import setup_orders as setup_orders
+from test_readiness import ready_pipeline as ready_pipeline
 
 from pack_v2.bootstrap.app import SCHEMA_REVISION, create_app
 from pack_v2.bootstrap.models import load_models
@@ -286,3 +290,84 @@ def test_actual_restore_and_wrong_key_stop(native_admin, settings, tmp_path):
         for database in created:
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(database)))
         admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(name)))
+
+
+def test_warehouse_scope_same_account_and_same_external_id(setup_orders, owner, identity, db, limited_role):
+    from test_orders import posting
+
+    orders, _, connections, account, remote = setup_orders
+    second = connections.create(owner, "OTHER", "999999", SecretStr(KEY))
+    execute(orders, owner, second, db)
+    remote.postings.append(
+        posting(
+            "701-123-1",
+            order_id=701,
+            order_number="701-123",
+            scanit="ii990000002",
+            barcodes={"upper_barcode": "701-123-1", "lower_barcode": "ii990000002"},
+            tracking_number="other-tracking",
+            parent_posting_number=None,
+            related_postings={"related_posting_numbers": []},
+            delivery_method={"warehouse_id": 4002, "warehouse": "Склад 2"},
+        )
+    )
+    execute(orders, owner, account, db)
+    with db.transaction() as tx:
+        ids = {(s.account_id, s.warehouse_id): s.id for s in tx.scalars(select(Shipment))}
+    assert len(ids) == 3
+    key = f"{account}:id:4001"
+    employee = identity.create_user(
+        owner,
+        "limitedwh",
+        PASSWORD,
+        "packer",
+        frozenset({"pack", "orders", "returns", "reports", "stickers"}),
+        warehouse_ids=[key],
+    )
+    assert employee.warehouse_ids == {key}
+    with pytest.raises(DomainError):
+        identity.create_user(owner, "badwh", PASSWORD, "packer", employee.sections, [second], [key])
+    with TestClient(create_app(limited_role), follow_redirects=False) as c:
+        login(c, "limitedwh")
+        assert c.get("/api/v2/navigation/counts").json()["orders"] == 1
+        assert c.get(f"/api/v2/orders/{ids[account, '4001']}").status_code == 200
+        for forbidden in (ids[account, "4002"], ids[second, "4001"]):
+            assert c.get(f"/api/v2/orders/{forbidden}").status_code in (403, 404)
+        assert "701-123-1" not in c.get("/pack").text
+        assert "701-123-1" not in c.get("/pack/orders-sheet").text
+        with c.app.state.db.transaction(employee) as tx:
+            assert set(tx.scalars(select(Shipment.id))) == {ids[account, "4001"]}
+        with c.app.state.db.transaction() as tx:
+            assert len(list(tx.scalars(select(Shipment.id)))) == 3
+        identity.update_user(
+            owner,
+            employee.id,
+            0,
+            login=employee.login,
+            role="packer",
+            sections=employee.sections,
+            active=True,
+            password=None,
+            warehouse_ids=[],
+        )
+        assert c.get("/api/v2/me").status_code == 401
+        login(c, "limitedwh")
+        assert c.get("/api/v2/navigation/counts").json()["orders"] == 0
+
+
+def test_warehouse_returns(operations, owner, identity, limited_role):
+    from datetime import date
+    from uuid import UUID
+
+    sync_returns(operations, owner)
+    account = operations[2][3]
+    employee = identity.create_user(
+        owner, "whreturns", PASSWORD, "packer", frozenset({"returns"}), warehouse_ids=[f"{account}:id:4001"]
+    )
+    with TestClient(create_app(limited_role)) as c:
+        login(c, employee.login)
+        service = c.app.state.returns
+        day = date(2026, 11, 28)
+        assert c.get("/api/v2/returns/daily-preview?day=2026-11-28").json()["count"] == 1
+        made = service.create_daily(employee, uuid4(), day)
+        assert service.detail(employee, UUID(made["act_id"]))["total"] == 1

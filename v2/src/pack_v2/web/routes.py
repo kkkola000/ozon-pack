@@ -179,6 +179,7 @@ def build_router() -> APIRouter:
             payload.password.get_secret_value(),
             payload.role,
             frozenset(payload.sections),
+            warehouse_ids=payload.warehouse_ids,
             account_ids=payload.account_ids,
         )
         return {"id": str(user.id), "login": user.login, "role": user.role, "sections": sorted(user.sections)}
@@ -191,4 +192,5 @@ class CreateUser(BaseModel, extra="forbid"):
     password: SecretStr
     role: str = "packer"
     sections: SectionList = Field(default_factory=lambda: ["pack", "orders", "returns"])
+    warehouse_ids: list[str] | None = Field(default=None, max_length=3000)
     account_ids: list[UUID] | None = Field(default=None, max_length=300)

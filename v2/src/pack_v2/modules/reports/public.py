@@ -262,6 +262,10 @@ class Reports:
         with self.db.transaction(actor) as tx:
             business_events = AuditEvent.kind.not_in(TECHNICAL_EVENTS)
             conditions = [business_events]
+            if actor.warehouse_ids is not None:
+                conditions.append(
+                    AuditEvent.details["shipment_id"].astext.in_(self.orders.visible_shipment_ids(account_id))
+                )
             if actor.account_ids is not None:
                 # Events without trustworthy account provenance stay with unrestricted users.
                 conditions.append(

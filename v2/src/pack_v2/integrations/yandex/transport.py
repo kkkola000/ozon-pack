@@ -73,6 +73,7 @@ class YandexTransport:
     def once(self, method, path, payload=None, params=None, *, write=False):
         read = (method, path) in {
             ("POST", self.orders_path),
+            ("POST", f"/v3/businesses/{self.business}/warehouses"),
             ("POST", self.catalog_path),
             ("GET", "/v2/campaigns"),
         }

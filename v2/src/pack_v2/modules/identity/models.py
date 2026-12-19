@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pack_v2.infrastructure.database import Base, Record
@@ -15,6 +16,7 @@ class User(Record, Base):
     password_hash: Mapped[str] = mapped_column(String(512))
     role: Mapped[str] = mapped_column(String(16))
     active: Mapped[bool] = mapped_column(default=True, server_default="true")
+    warehouse_ids: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
     all_accounts: Mapped[bool] = mapped_column(default=True, server_default="true")
     auth_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 

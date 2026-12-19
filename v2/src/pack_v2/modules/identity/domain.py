@@ -39,6 +39,8 @@ class Principal:
 
     account_ids: frozenset[UUID] | None = None
 
+    warehouse_ids: frozenset[str] | None = None
+
     def require_account(self, account_id: UUID) -> None:
         if self.account_ids is not None and account_id not in self.account_ids:
             raise Forbidden("Нет доступа к этому кабинету")

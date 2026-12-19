@@ -103,6 +103,15 @@ class Orders:
         )
 
     @staticmethod
+    def visible_shipment_ids(account_id=None):
+        from sqlalchemy import String
+
+        from .models import Shipment
+
+        statement = select(Shipment.id.cast(String))
+        return statement.where(Shipment.account_id == account_id) if account_id else statement
+
+    @staticmethod
     def report_matching_shipments(tx, query=None, account_id=None):
         from .models import Shipment, ShipmentRef
 
@@ -884,6 +893,27 @@ class Orders:
             return observation
         # A pre-upgrade working job may still be queued. Keep it scoped to the waiting list.
         mode = config["mode"]
+        if context.source.marketplace == "yandex" and mode != "delivery" and hasattr(reader, "warehouses"):
+            from .models import MarketWarehouse
+
+            fresh = context.write(
+                lambda tx, run: tx.scalar(
+                    select(MarketWarehouse.warehouse_id)
+                    .where(
+                        MarketWarehouse.account_id == run.account_id,
+                        MarketWarehouse.refreshed_at > datetime.now(UTC) - timedelta(hours=12),
+                    )
+                    .limit(1)
+                )
+            )
+            if not fresh:
+                try:
+                    directory = reader.warehouses()
+                except ReadError:
+                    # A token without warehouse permissions can still read orders.
+                    directory = {}
+                if directory:
+                    context.write(lambda tx, run: store.refresh_warehouses(tx, run, directory))
         states = {
             "assembly": ("awaiting_assembly", "awaiting_dispatch"),
             "working": ("awaiting_assembly", "awaiting_dispatch"),

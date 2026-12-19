@@ -13,6 +13,10 @@
     form.querySelectorAll('[name=sections]').forEach(input => { input.checked = (employee?.sections || ['pack','orders','returns']).includes(input.value); });
     form.elements.all_accounts.checked = employee?.account_ids == null;
     form.querySelectorAll('[name=account_ids]').forEach(input => { input.checked = employee?.account_ids?.includes(input.value) ?? false; });
+    form.elements.all_warehouses.checked = employee?.warehouse_ids == null;
+    form.querySelectorAll('[name=warehouse_ids]').forEach(input => {
+      input.checked = employee?.warehouse_ids?.includes(input.value) ?? false;
+    });
     sectionsPolicy();dialog.showModal(); form.elements.login.focus();
   }
   function sectionsPolicy() {
@@ -23,9 +27,19 @@
     if (owner) all.checked = true;
     form.querySelector('[data-account-list]').hidden = all.checked;
     form.querySelector('[data-account-notice]').hidden = all.checked;
+    const unrestricted = owner || form.elements.role.value === 'admin';
+    const every = form.elements.all_warehouses;
+    every.disabled = unrestricted;
+    if (unrestricted) every.checked = true;
+    const accounts = new Set([...form.querySelectorAll('[name=account_ids]:checked')].map(el => el.value));
+    form.querySelectorAll('[data-warehouse-account]').forEach(group => {
+      group.hidden = every.checked || (!all.checked && !accounts.has(group.dataset.warehouseAccount));
+      group.querySelectorAll('input').forEach(el => { el.disabled = group.hidden; });
+    });
     if (economicsEdit.checked) economicsView.checked = true;
   }
   form.elements.all_accounts.addEventListener('change',sectionsPolicy);
+  form.querySelectorAll('[name=account_ids],[name=all_warehouses]').forEach(el => el.addEventListener('change', sectionsPolicy));
   const economicsView = form.querySelector('[name=sections][value=economics]');
   const economicsEdit = form.querySelector('[name=sections][value=economics_edit]');
   economicsView.addEventListener('change', () => { if (!economicsView.checked) economicsEdit.checked = false; });
@@ -39,6 +53,7 @@
     button.disabled = true; error.hidden = true;
     const payload = {login:form.elements.login.value,role:form.elements.role.value,sections:[...form.querySelectorAll('[name=sections]:checked')].map(input => input.value)};
     payload.account_ids = form.elements.all_accounts.checked ? null : [...form.querySelectorAll('[name=account_ids]:checked')].map(input => input.value);
+    payload.warehouse_ids = form.elements.all_warehouses.checked ? null : [...form.querySelectorAll('[name=warehouse_ids]:checked:enabled')].map(el => el.value);
     if (selected) Object.assign(payload,{revision:selected.revision,active:form.elements.active.checked});
     if (form.elements.password.value) payload.password = form.elements.password.value;
     try {

@@ -22,6 +22,17 @@ from sqlalchemy.orm import Mapped, mapped_column
 from pack_v2.infrastructure.database import Base, Record
 
 
+class MarketWarehouse(Base):
+    __tablename__ = "market_warehouses"
+    account_id: Mapped[UUID] = mapped_column(
+        ForeignKey("pack_v2.marketplace_accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    warehouse_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    name: Mapped[str] = mapped_column(String(500))
+    campaigns: Mapped[list] = mapped_column(JSONB)
+    refreshed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class Order(Record, Base):
     __tablename__ = "orders"
     account_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.marketplace_accounts.id"), index=True)

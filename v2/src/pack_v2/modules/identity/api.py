@@ -14,6 +14,7 @@ class EditUser(BaseModel):
     login: str = Field(min_length=1, max_length=64)
     role: str
     sections: SectionList
+    warehouse_ids: list[str] | None = Field(default=None, max_length=3000)
     account_ids: list[UUID] | None = Field(default=None, max_length=300)
     active: bool = Field(strict=True)
     password: SecretStr | None = None
@@ -38,6 +39,7 @@ def build_router():
             role=payload.role,
             sections=frozenset(payload.sections),
             active=payload.active,
+            warehouse_ids=payload.warehouse_ids if "warehouse_ids" in payload.model_fields_set else ...,
             account_ids=payload.account_ids if "account_ids" in payload.model_fields_set else ...,
             password=payload.password.get_secret_value() if payload.password else None,
         )

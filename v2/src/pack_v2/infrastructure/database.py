@@ -13,6 +13,7 @@ from .config import Settings
 
 SCHEMA = "pack_v2"
 # The request dependency establishes this before sync endpoints enter a worker thread.
+warehouse_scope: ContextVar[UUID | None] = ContextVar("warehouse_scope", default=None)
 employee_scope: ContextVar[UUID | None] = ContextVar("employee_scope", default=None)
 
 
@@ -67,6 +68,21 @@ class Database:
                 if not active:
                     raise Forbidden(
                         "Для ограничения кабинетов нужна роль PostgreSQL с активными политиками доступа"
+                    )
+            warehouse_user = warehouse_scope.get()
+            if warehouse_user is None and actor is not None and actor.warehouse_ids is not None:
+                warehouse_user = actor.id
+            if warehouse_user is not None:
+                active = session.execute(
+                    text(
+                        "SELECT set_config('pack_v2.warehouse_user', :employee, true), "
+                        "row_security_active('pack_v2.shipments'::regclass)"
+                    ),
+                    {"employee": str(warehouse_user)},
+                ).one()[1]
+                if not active:
+                    raise Forbidden(
+                        "Для ограничения складов нужна роль PostgreSQL с активными политиками доступа"
                     )
             yield session
 

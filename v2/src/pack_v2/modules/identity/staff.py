@@ -21,6 +21,7 @@ def view(tx, actor, row):
         "role": row.role,
         "sections": sorted(target.sections),
         "account_ids": None if target.account_ids is None else sorted(map(str, target.account_ids)),
+        "warehouse_ids": None if target.warehouse_ids is None else sorted(target.warehouse_ids),
         "active": row.active,
         "revision": row.auth_revision,
         "editable": actor.role == "owner"
@@ -34,7 +35,20 @@ def listing(identity, actor):
         return [view(tx, actor, row) for row in tx.scalars(select(User).order_by(User.created_at, User.id))]
 
 
-def edit(identity, actor, user_id, revision, *, login, role, sections, active, password, account_ids=...):
+def edit(
+    identity,
+    actor,
+    user_id,
+    revision,
+    *,
+    login,
+    role,
+    sections,
+    active,
+    password,
+    account_ids=...,
+    warehouse_ids=...,
+):
     actor.require("settings")
     if role not in ROLES or not sections <= SECTIONS:
         raise DomainError("Проверьте роль и доступные разделы")
@@ -79,6 +93,12 @@ def edit(identity, actor, user_id, revision, *, login, role, sections, active, p
                 account_ids = None
             if account_ids is not ...:
                 store.set_accounts(tx, row, account_ids)
+            if warehouse_ids is not ... or role in ("owner", "admin"):
+                store.set_warehouses(tx, row, None if warehouse_ids is ... else warehouse_ids)
+            elif account_ids is not ... and account_ids is not None and row.warehouse_ids is not None:
+                row.warehouse_ids = [
+                    key for key in row.warehouse_ids if key.partition(":")[0] in set(map(str, account_ids))
+                ]
             if hashed:
                 row.password_hash = hashed
             row.auth_revision += 1

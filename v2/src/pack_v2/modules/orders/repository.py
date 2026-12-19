@@ -8,7 +8,7 @@ from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.integrations.public import ExternalReference, ReadError
 from pack_v2.shared.errors import Conflict
 
-from .models import Order, OrderRef, Shipment, ShipmentItem, ShipmentRef, ShipmentRelation
+from .models import MarketWarehouse, Order, OrderRef, Shipment, ShipmentItem, ShipmentRef, ShipmentRelation
 
 TERMINAL = ("delivered", "cancelled")
 
@@ -89,8 +89,44 @@ def _physical_line(source_line_id, quantity, offer_id, match_state, wb_identity=
     return source_line_id, quantity, str(offer_id), match_state
 
 
+def refresh_warehouses(tx, run, directory):
+    from sqlalchemy.dialects.postgresql import insert
+
+    if not directory:
+        return
+    now = datetime.now(UTC)
+    for wid, (name, campaigns) in sorted(directory.items()):
+        values = dict(name=name, campaigns=campaigns, refreshed_at=now)
+        tx.execute(
+            insert(MarketWarehouse)
+            .values(account_id=run.account_id, warehouse_id=wid, **values)
+            .on_conflict_do_update(index_elements=["account_id", "warehouse_id"], set_=values)
+        )
+        tx.execute(
+            update(Shipment)
+            .where(
+                Shipment.account_id == run.account_id,
+                Shipment.warehouse_id == wid,
+                Shipment.warehouse_name.is_distinct_from(name),
+            )
+            .values(warehouse_name=name)
+        )
+    tx.execute(
+        MarketWarehouse.__table__.delete().where(
+            MarketWarehouse.account_id == run.account_id,
+            MarketWarehouse.warehouse_id.not_in(directory.keys()),
+        )
+    )
+
+
 def apply_page(tx, run, snapshots, catalog):
     account_id = run.account_id
+    directory = {}
+    if snapshots and snapshots[0].source.marketplace == "yandex":
+        directory = {
+            w.warehouse_id: w
+            for w in tx.scalars(select(MarketWarehouse).where(MarketWarehouse.account_id == account_id))
+        }
     numbers = [s.source_id for s in snapshots]
     if len(numbers) != len(set(numbers)):
         raise ReadError("invalid_response")
@@ -231,8 +267,23 @@ def apply_page(tx, run, snapshots, catalog):
             "warehouse_name",
             "package_count_hint",
         ):
+            if snapshot.source.marketplace == "yandex" and field.startswith("warehouse_"):
+                if field == "warehouse_name" or not snapshot.warehouse_id:
+                    continue
+                if snapshot.warehouse_id != saved.warehouse_id:
+                    saved.warehouse_name = snapshot.warehouse_id
             if field in snapshot.fields_present:
                 changed |= _assign(saved, field, getattr(snapshot, field))
+        if snapshot.source.marketplace == "yandex":
+            wid = snapshot.warehouse_id
+            if not wid and not saved.warehouse_id:
+                campaign = next((r.value for r in snapshot.references if r.kind == "campaign_id"), None)
+                campaign_warehouses = [w for w in directory.values() if campaign in w.campaigns]
+                if len(campaign_warehouses) == 1:
+                    wid = campaign_warehouses[0].warehouse_id
+                    changed |= _assign(saved, "warehouse_id", wid)
+            if wid in directory:
+                changed |= _assign(saved, "warehouse_name", directory[wid].name)
         if "parent" in snapshot.fields_present:
             parent = snapshot.parent_reference.value if snapshot.parent_reference else None
             if parent == snapshot.source_id:

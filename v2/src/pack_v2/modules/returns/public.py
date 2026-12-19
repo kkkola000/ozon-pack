@@ -25,6 +25,7 @@ from pack_v2.shared.errors import Conflict, DomainError, NotFound
 
 from .models import (
     ReturnAct,
+    ReturnActCounter,
     ReturnActLine,
     ReturnCommand,
     ReturnRecord,
@@ -664,6 +665,8 @@ class Returns:
                 )
             )
             if not rows:
+                if actor.warehouse_ids is not None:
+                    raise Conflict("Возврат не найден или нет доступа к складу этого отправления")
                 raise Conflict("По этому стикеру возврат не найден. Проверьте стикер и кабинет.")
             if len(rows) != 1:
                 raise Conflict("Найдено несколько возвратов. Выберите кабинет и выполните поиск")
@@ -671,6 +674,8 @@ class Returns:
             record = self._record(row, accounts)
             act = tx.get(ReturnAct, row.act_id) if row.act_id else None
             ok = bool(act and not act.confirmed_at and not act.voided_at)
+            if not act and row.act_id:
+                raise Conflict("Нет доступа ко всем складам акта")
             if not act:
                 message = "Для возврата ещё не составлен акт"
             elif not ok:
@@ -959,16 +964,25 @@ class Returns:
             r.act_id or r.state not in ("received", "pickup") for r in rows
         ):
             raise Conflict("Часть возвратов уже в акте или недоступна для приёмки. Обновите список")
-        sequence = (
-            tx.scalar(
-                select(func.max(ReturnAct.sequence)).where(
-                    ReturnAct.account_id == account_id, ReturnAct.received_day == day
-                )
+        # RLS hides other warehouses' acts. Allocate numbers across the entire account.
+        from sqlalchemy.dialects.postgresql import insert
+
+        sequence = tx.scalar(
+            insert(ReturnActCounter)
+            .values(account_id=account_id, received_day=day, last_number=1)
+            .on_conflict_do_update(
+                index_elements=["account_id", "received_day"],
+                set_={"last_number": ReturnActCounter.last_number + 1},
             )
-            or 0
-        ) + 1
+            .returning(ReturnActCounter.last_number)
+        )
         act = ReturnAct(
-            id=uuid4(), account_id=account_id, received_day=day, sequence=sequence, created_by=actor.id
+            id=uuid4(),
+            account_id=account_id,
+            received_day=day,
+            sequence=sequence,
+            created_by=actor.id,
+            member_ids=[r.id for r in rows],
         )
         tx.add(act)
         tx.flush()
