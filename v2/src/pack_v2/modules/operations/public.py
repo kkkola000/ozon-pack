@@ -45,14 +45,49 @@ class Operations:
             raise Conflict("Заказ собирается на площадке. Дождитесь результата в разделе «Заказы»")
 
     def guard_mutation(self, tx, row, manifest):
+        self._guard_order(tx, manifest, row.shipment_id)
+
+    def _guard_order(self, tx, manifest, shipment_id):
         self.assembly.guard_return(
             tx,
             manifest.order_id,
             message="Заказ открыт у сборщика. Завершите или отмените сборку перед операцией на площадке",
         )
-        self.instances.guard_marking_release(tx, row.shipment_id)
+        self.instances.guard_marking_release(tx, shipment_id)
         if self.assembly.readiness:
-            self.assembly.readiness.guard_marking_release(tx, row.shipment_id)
+            self.assembly.readiness.guard_marking_release(tx, shipment_id)
+
+    def label_progress(self, actor, ids, *, prepare=False):
+        actor.require("orders")
+        if not 1 <= len(ids) <= 100 or len(set(ids)) != len(ids):
+            raise DomainError("Выберите от одного до ста разных отправлений")
+        with self.db.transaction(actor) as tx:
+            statuses = {UUID(item["shipment_id"]): item["status"] for item in self.documents.view(tx, ids)}
+        if prepare:
+            for sid in ids:
+                if statuses.get(sid) in ("ready", "queued", "processing"):
+                    continue
+                try:
+                    with self.db.transaction(actor) as tx:
+                        account_id = self.orders.label_target(tx, sid).account_id
+                        actor.require_account(account_id)
+                        source = self.connections.source_for_sync(tx, account_id)
+                        self.orders.packing_lock(tx, sid)
+                        manifest = self.orders.packing_manifest(tx, sid)
+                        if not manifest.eligible or manifest.state != "awaiting_dispatch":
+                            continue
+                        self.guard_assembly(tx, manifest)
+                        self._guard_order(tx, manifest, sid)
+                        if any(line.required_fields for line in manifest.items):
+                            continue
+                        self.instances.bulk_guard_plain(tx, manifest)
+                        if self.documents.request(tx, source, sid, retry=True, bulk=True):
+                            statuses[sid] = self.documents.view(tx, [sid])[0]["status"]
+                except DomainError:
+                    statuses[sid] = "failed"
+        ready = sum(status == "ready" for status in statuses.values())
+        pending = sum(status in ("queued", "processing") for status in statuses.values())
+        return {"ready": ready, "pending": pending, "total": len(ids)}
 
     def request(self, actor, command_id, action, shipment_ids, *, confirmation_code=None):
         actor.require("orders")

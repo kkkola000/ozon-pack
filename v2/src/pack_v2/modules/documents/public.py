@@ -87,7 +87,7 @@ class Documents:
             return "small"
         return self.configuration(tx)["ozon_size"] if market == "ozon" else self.label_size
 
-    def request(self, tx, source, shipment_id, *, retry=False, defer=False, assembly_ready=False):
+    def request(self, tx, source, shipment_id, *, retry=False, defer=False, assembly_ready=False, bulk=False):
         """Called under the account/order locks, after an authorized assembly refresh."""
         target = self.orders.label_target(tx, shipment_id)
         if target.account_id != source.account_id:
@@ -160,7 +160,10 @@ class Documents:
         if not defer and (target.state == "awaiting_dispatch" or source.marketplace == "yandex"):
             row.status = "queued"
             row.job_id = enqueue(
-                tx, "documents.label", f"documents.label:{row.id}:{row.generation}", {"label_id": str(row.id)}
+                tx,
+                "documents.label",
+                f"documents.label:{row.id}:{row.generation}",
+                {"label_id": str(row.id), **({"bulk": True} if bulk else {})},
             )
             tx.get(Job, row.job_id).max_attempts = 30
         tx.flush()
@@ -284,7 +287,7 @@ class Documents:
                 self.orders.packing_lock(tx, shipment_id)
                 rows = self.view(tx, [shipment_id])
                 if len(rows) != 1 or rows[0]["status"] != "ready":
-                    raise Conflict("Дождитесь получения стикеров всех выбранных заказов")
+                    raise Conflict("По некоторым заказам не удалось получить стикеры")
                 row = tx.get(ShipmentLabel, UUID(rows[0]["id"]))
                 data = self.content(row)
                 size += len(data)
@@ -448,6 +451,10 @@ class Documents:
             before = reader.get_shipment(target.posting_number)
         if before is None or before.source != source or not target.matches(before):
             raise SourceChanged(f"{market} изменил отправление. Стикер нужно получить после сверки заказа")
+        if job.payload.get("bulk") and (
+            before.state != "awaiting_dispatch" or any(line.required_fields for line in before.items)
+        ):
+            raise SourceChanged("По некоторым заказам не удалось получить стикеры")
         if before.state == "awaiting_assembly" and source.marketplace in ("ozon", "avito"):
             self._write(
                 job, lambda tx, row, *_: (setattr(row, "status", "waiting_ready"), Queue.finish_in(tx, job))
@@ -508,6 +515,8 @@ class Documents:
                 else ("awaiting_dispatch",)
             )
             or after.source_substatus == "ship_failed"
+            or job.payload.get("bulk")
+            and (after.state != "awaiting_dispatch" or any(line.required_fields for line in after.items))
         ):
             raise SourceChanged(f"{market} изменил отправление во время получения стикера. Требуется сверка")
 

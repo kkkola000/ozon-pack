@@ -233,3 +233,37 @@ def test_return_scan_lost_ack_recovers_receipt_without_second_unit(operations, o
     expect(browser.locator("[data-return-message]")).to_have_text("Товар принят")
     expect(browser.locator("[data-return-line] td").nth(2)).to_have_text("1 / 1")
     expect(browser.get_by_role("button", name="Подтвердить акт", exact=True)).to_be_enabled()
+
+
+def test_bulk_label_download_progress_and_failure(page, operations, owner):
+    browser, _ = page
+    assembly, _, _, account = operations[2]
+    execute(assembly.orders, owner, account, assembly.db)
+    paths = []
+
+    def intercept(route):
+        path = route.request.url.split("order-operations/")[1]
+        paths.append(path)
+        if path == "labels.pdf":
+            route.fulfill(content_type="application/pdf", body=b"%PDF-file")
+        elif path == "labels/status":
+            route.fulfill(json={"ready": 1, "pending": 0, "total": 1})
+        elif len(paths) == 1:
+            route.fulfill(json={"ready": 0, "pending": 1, "total": 1})
+        else:
+            route.fulfill(json={"ready": 0, "pending": 0, "total": 1})
+
+    browser.route("**/api/v2/order-operations/**", intercept)
+    browser.goto("http://testserver/orders?since=2026-01-01&until=2026-12-31")
+    browser.locator("[data-operation-shipment]").first.check()
+    button = browser.locator("[data-operation-pdf]")
+    with browser.expect_download(timeout=7000) as download:
+        button.click()
+        expect(button).to_contain_text("Загрузка 0 из 1")
+    assert download.value.suggested_filename == "order-labels.pdf"
+    expect(button).to_be_enabled()
+    button.click()
+    expect(browser.locator("[data-operation-notice]")).to_have_text(
+        "По некоторым заказам не удалось получить стикеры"
+    )
+    assert paths == ["labels/prepare", "labels/status", "labels.pdf", "labels/prepare"]

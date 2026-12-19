@@ -22,7 +22,7 @@
   async function execute(){
     if(busy)return;
     if(!pending){const ids=chosen();if(!ids.length){notice('Выберите заказы',true);return;}pending={command_id:uuid(),action:'ready',shipment_ids:ids};}
-    sessionStorage.setItem(key,JSON.stringify(pending));busy=true;run.disabled=true;
+    sessionStorage.setItem(key,JSON.stringify(pending));busy=true;run.disabled=pdf.disabled=true;
     try{
       if(!pending.ids){const d=await(await post('',pending)).json();pending.ids=d.operation_ids;sessionStorage.setItem(key,JSON.stringify(pending));}
       await post('/recheck',{ids:pending.ids});
@@ -36,11 +36,36 @@
         await new Promise(resolve=>setTimeout(resolve,1500));
       }
       notice('Проверка продолжается. Нажмите «Проверить результат» позже.');
-    }catch(e){if(!pending.ids&&[400,403,404,409,422].includes(e.status)){pending=null;sessionStorage.removeItem(key);notice(e.message,true);}else notice(e.message+'. Для проверки используйте ту же кнопку.',true);}finally{busy=false;run.disabled=false;run.textContent=pending?'Проверить результат':'Собрать на площадке';window.PackNavigation?.refresh();}
+    }catch(e){if(!pending.ids&&[400,403,404,409,422].includes(e.status)){pending=null;sessionStorage.removeItem(key);notice(e.message,true);}else notice(e.message+'. Для проверки используйте ту же кнопку.',true);}finally{busy=false;run.disabled=pdf.disabled=false;run.textContent=pending?'Проверить результат':'Собрать на площадке';window.PackNavigation?.refresh();}
   }
   run.addEventListener('click',execute);if(pending){run.textContent='Проверить результат';notice('Сохранена незавершённая операция. Проверьте результат.');}selection();
-  root.querySelector('[data-operation-pdf]').addEventListener('click',async event=>{
-    const ids=chosen();if(!ids.length){notice('Выберите заказы',true);return;}const button=event.currentTarget;button.disabled=true;
-    try{const r=await post('/labels.pdf',{ids}),url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download='order-labels.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}catch(e){notice(e.message,true);}finally{button.disabled=false;}
+  const pdf=root.querySelector('[data-operation-pdf]'),caption=pdf.querySelector('span');
+  pdf.addEventListener('click',async ()=>{
+    if(busy)return;
+    const ids=chosen();
+    if(!ids.length){notice('Выберите заказы',true);return;}
+    const original=caption.textContent;
+    busy=true;run.disabled=pdf.disabled=true;note.hidden=true;
+    caption.textContent=`Загрузка 0 из ${ids.length}`;
+    try{
+      const deadline=Date.now()+210000;
+      let progress=await(await post('/labels/prepare',{ids})).json();
+      while(true){
+        caption.textContent=`Загрузка ${progress.ready} из ${ids.length}`;
+        if(progress.ready===ids.length)break;
+        if(!progress.pending||Date.now()>=deadline)throw new Error();
+        await new Promise(resolve=>setTimeout(resolve,1500));
+        progress=await(await post('/labels/status',{ids})).json();
+      }
+      const response=await post('/labels.pdf',{ids});
+      if(!response.headers.get('content-type')?.includes('application/pdf'))throw new Error();
+      const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');
+      a.href=url;a.download='order-labels.pdf';a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+    }catch{
+      notice('По некоторым заказам не удалось получить стикеры',true);
+    }finally{
+      busy=false;run.disabled=pdf.disabled=false;caption.textContent=original;selection();
+    }
   });
 })();

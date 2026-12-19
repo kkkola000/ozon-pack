@@ -50,6 +50,14 @@ def build_router():
     def recheck(request: Request, payload: Selected):
         return request.app.state.operations.recheck(actor(request), payload.ids)
 
+    @router.post("/api/v2/order-operations/labels/prepare")
+    def prepare_labels(request: Request, payload: Selected):
+        return request.app.state.operations.label_progress(actor(request), payload.ids, prepare=True)
+
+    @router.post("/api/v2/order-operations/labels/status")
+    def label_status(request: Request, payload: Selected):
+        return request.app.state.operations.label_progress(actor(request), payload.ids)
+
     @router.post("/api/v2/order-operations/labels.pdf")
     def labels(request: Request, payload: Selected):
         data = request.app.state.documents.order_pdf(actor(request), payload.ids)

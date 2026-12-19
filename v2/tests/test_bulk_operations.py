@@ -117,3 +117,52 @@ def test_avito_dispatch_is_explicit_and_confirmed_by_native_readback(flow, owner
     run(s)
     assert len(sent) == 1
     assert s.status(owner, [UUID(result["operation_ids"][0])])[0]["status"] == "succeeded"
+
+
+def test_bulk_download_queues_missing_once_and_never_ships(ready_pipeline, labels, owner, db):
+    assembly, data, remote, account = ready_pipeline
+    service = Operations(db, assembly.connections, assembly.orders, data, assembly, assembly.documents)
+    raw = remote.postings[0]
+    raw.update(status="awaiting_deliver", substatus="posting_formed")
+    execute(assembly.orders, owner, account, db)
+    ids = [assembly.orders.list_shipments(owner).items[0].id]
+    assert service.label_progress(owner, ids, prepare=True)["pending"] == 0
+    assert Queue(db).claim() is None
+    from test_orders import posting
+
+    blocked = ids[0]
+    raw = posting(
+        "777-123-1",
+        order_id=777,
+        order_number="777-123",
+        parent_posting_number=None,
+        related_postings={"related_posting_numbers": []},
+        status="awaiting_deliver",
+        substatus="posting_formed",
+        tracking_number="777tracking",
+        scanit="ii777",
+        barcodes={"upper_barcode": "777-123-1", "lower_barcode": "ii777"},
+    )
+    remote.postings.append(raw)
+    raw["requirements"] = {"products_requiring_gtd": [], "products_requiring_mandatory_mark": []}
+    raw["optional"] = {"products_with_possible_mandatory_mark": []}
+    remote.make_context(raw, cis=False, gtd=False)
+    execute(assembly.orders, owner, account, db)
+    ids = [r.id for r in assembly.orders.list_shipments(owner).items if r.id != blocked]
+    for _ in range(2):
+        assert service.label_progress(owner, ids, prepare=True) == {"ready": 0, "pending": 1, "total": 1}
+    for _ in range(4):
+        run(service)
+        if service.label_progress(owner, ids)["ready"]:
+            break
+    assert service.label_progress(owner, ids, prepare=True)["ready"] == 1
+    assert service.documents.order_pdf(owner, ids).startswith(b"%PDF")
+    assert service.label_progress(owner, [blocked, *ids], prepare=True) == {
+        "ready": 1,
+        "pending": 0,
+        "total": 2,
+    }
+    with pytest.raises(Conflict, match="По некоторым заказам не удалось получить стикеры"):
+        service.documents.order_pdf(owner, [blocked, *ids])
+    assert len(labels.tasks) == 1 and not remote.ship_calls
+    assert Queue(db).claim() is None

@@ -147,6 +147,8 @@
 | `POST` | `/api/v2/order-operations` | `batch` |
 | `POST` | `/api/v2/order-operations/status` | `status` |
 | `POST` | `/api/v2/order-operations/recheck` | `recheck` |
+| `POST` | `/api/v2/order-operations/labels/prepare` | `prepare_labels` |
+| `POST` | `/api/v2/order-operations/labels/status` | `label_status` |
 | `POST` | `/api/v2/order-operations/labels.pdf` | `labels` |
 
 ## Сборка
