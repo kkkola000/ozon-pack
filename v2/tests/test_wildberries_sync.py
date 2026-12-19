@@ -385,3 +385,13 @@ def test_empty_orders_and_report_are_not_errors_but_provider_failures_are():
     ):
         list(reader.iter_shipments(NOW, NOW))
     assert caught.value.operation == NEW and PRIVATE not in str(caught.value)
+
+
+def test_warehouse_directory():
+    def handle(request):
+        assert request.method == "GET"
+        assert request.url.path == "/api/v3/warehouses"
+        return httpx.Response(200, json=[{"id": 42, "name": "Склад 42"}])
+
+    with adapter(handle) as reader:
+        assert reader.warehouses() == {"42": ("Склад 42", [])}

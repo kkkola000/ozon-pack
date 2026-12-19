@@ -96,6 +96,18 @@ class YandexRemote:
         if path.endswith("/offer-mappings"):
             rows = [] if data.get("archived") else deepcopy([self.card, *self.additional_cards])
             return httpx.Response(200, json={"status": "OK", "result": {"offerMappings": rows}})
+        if path == "/v2/businesses/123/warehouses":
+            return httpx.Response(
+                200,
+                json={
+                    "result": {
+                        "warehouses": [
+                            {"id": 99, "name": "Реутов", "campaignId": 777},
+                            {"id": 101, "name": "Склад группы", "campaignId": 999, "groupInfo": {"id": 123}},
+                        ]
+                    }
+                },
+            )
         if path == "/v3/businesses/123/warehouses":
             return httpx.Response(
                 200,

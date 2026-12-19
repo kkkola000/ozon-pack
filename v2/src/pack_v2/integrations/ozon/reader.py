@@ -82,6 +82,27 @@ class OzonReadAdapter:
         self.posting_page_size, self.info_chunk_size = posting_page_size, info_chunk_size
         self.http = OzonTransport(credentials, transport=transport, attempts=attempts, wait=wait, clock=clock)
 
+    def warehouses(self):
+        path = "/v2/warehouse/list"
+        result, seen = {}, set()
+        payload = {"limit": 100}
+        for _ in range(self.max_pages):
+            data = body_of(self.http.read(path, payload))
+            for row in normalize.objects(data.get("warehouses")):
+                wid = normalize.numeric_identifier(row.get("warehouse_id"))
+                name = normalize.text(row.get("name"))
+                if not name:
+                    raise ReadError("invalid_response", operation=path)
+                result[wid] = (name, [])
+            if data.get("has_next") is False:
+                return result
+            cursor = _cursor(data.get("cursor"))
+            if data.get("has_next") is not True or not cursor or cursor in seen:
+                break
+            seen.add(cursor)
+            payload["cursor"] = cursor
+        raise ReadError("pagination", operation=path)
+
     def iter_returns(self, since, until, **policy):
         from .returns import iterate
 

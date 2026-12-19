@@ -13,6 +13,12 @@
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ account.revision }}">
       <button class="btn" type="submit" data-pending-text="Проверяем…" {% if account.status == 'checking' or not account.key_saved or not (account.client_id or account.business_id) %}disabled{% endif %}>Проверить доступ</button>
     </form>
+    {% if account.marketplace in ('ozon', 'yandex', 'wildberries') %}
+    <form action="/settings/accounts/{{ account.id }}/warehouses" method="post" data-pending>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn" type="submit" data-pending-text="Получаем склады…" {% if not account.active or not account.key_saved %}disabled{% endif %}>Получить склады</button>
+    </form>
+    {% endif %}
     <form action="/settings/accounts/{{ account.id }}/active" method="post" data-pending>
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ account.revision }}"><input type="hidden" name="active" value="{{ 'false' if account.active else 'true' }}">
       <button class="btn" type="submit">{{ 'Отключить' if account.active else 'Включить' }}</button>

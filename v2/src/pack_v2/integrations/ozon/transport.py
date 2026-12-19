@@ -14,6 +14,7 @@ from pack_v2.integrations.reading import ReadError
 BASE_URL = "https://api-seller.ozon.ru"
 READ_PATHS = frozenset(
     {
+        "/v2/warehouse/list",
         "/v3/product/list",
         "/v3/product/info/list",
         "/v4/posting/fbs/list",

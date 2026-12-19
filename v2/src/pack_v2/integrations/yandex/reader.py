@@ -93,6 +93,18 @@ class YandexReadAdapter:
                     if isinstance(model, dict) and model.get("campaignId")
                 }
                 result[positive(row.get("id"))] = (text(row.get("name"), 500), sorted(campaigns))
+        # v3 omits warehouse groups. v2 lists their individual members with campaignId.
+        for page, _ in self.pages(f"/v2/businesses/{self.http.business}/warehouses", {}, limit=30):
+            rows = page.get("warehouses")
+            if not isinstance(rows, list) or len(rows) > 30:
+                raise error("invalid_response")
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise error("invalid_response")
+                wid = positive(row.get("id"))
+                campaign = positive(row.get("campaignId"))
+                name, campaigns = result.get(wid, (text(row.get("name"), 500), []))
+                result[wid] = (name, sorted({*campaigns, campaign}))
         return result
 
     def iter_returns(self, since, until, *, stream="all"):

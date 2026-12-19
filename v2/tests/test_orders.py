@@ -752,3 +752,52 @@ def test_queued_command_reads_window_current_at_execution_not_at_old_click(setup
     saved = saved_run(db, run)
     assert saved.status == "succeeded" and saved.until >= before
     assert saved.until - saved.since == timedelta(days=7)
+
+
+def test_warehouse_schedule_and_manual_refresh(setup_orders, db, owner, identity, client):
+    import re
+
+    orders, _, _, account, remote = setup_orders
+    calls = []
+
+    def handle(request):
+        assert request.url.path == "/v2/warehouse/list"
+        assert request.method == "POST"
+        data = json.loads(request.content)
+        calls.append(data)
+        last = "cursor" in data
+        return httpx.Response(
+            200,
+            json={
+                "warehouses": [{"warehouse_id": 2 if last else 1, "name": "Второй" if last else "Первый"}],
+                "has_next": not last,
+                "cursor": "next",
+            },
+        )
+
+    remote.handle = handle
+    directory = orders.warehouses
+    directory.schedule()
+    directory.schedule()
+    job = Queue(db).claim()
+    assert job.kind == "warehouses.sync"
+    directory.perform(job)
+    assert calls == [{"limit": 100}, {"limit": 100, "cursor": "next"}]
+    assert len(identity.warehouse_choices(owner)[account]) == 2
+    directory.schedule()
+    assert not Queue(db).claim()
+    client.app.state.orders = orders
+    login(client)
+    page = client.get("/settings?tab=accounts")
+    assert "Получить склады" in page.text
+    csrf = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+    path = f"/settings/accounts/{account}/warehouses"
+    assert client.post(path, data={"csrf": csrf}, follow_redirects=False).status_code == 303
+    assert len(calls) == 4
+    remote.handle = lambda request: httpx.Response(403)
+    assert client.post(path, data={"csrf": csrf}).status_code == 400
+    assert len(identity.warehouse_choices(owner)[account]) == 2
+    with db.transaction() as tx:
+        tx.get(Job, job.id).created_at = datetime.now(UTC) - timedelta(hours=12)
+    directory.schedule()
+    assert Queue(db).claim().kind == "warehouses.sync"

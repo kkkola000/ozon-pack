@@ -74,6 +74,7 @@ class YandexTransport:
         read = (method, path) in {
             ("POST", self.orders_path),
             ("POST", f"/v3/businesses/{self.business}/warehouses"),
+            ("POST", f"/v2/businesses/{self.business}/warehouses"),
             ("POST", self.catalog_path),
             ("GET", "/v2/campaigns"),
         }

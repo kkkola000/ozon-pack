@@ -92,10 +92,28 @@ def _physical_line(source_line_id, quantity, offer_id, match_state, wb_identity=
 def refresh_warehouses(tx, run, directory):
     from sqlalchemy.dialects.postgresql import insert
 
-    if not directory:
-        return
     now = datetime.now(UTC)
+    by_campaign = {}
+    for wid, (_, campaigns) in directory.items():
+        for campaign in campaigns:
+            by_campaign.setdefault(campaign, set()).add(wid)
     for wid, (name, campaigns) in sorted(directory.items()):
+        unique = [c for c in campaigns if len(by_campaign[c]) == 1]
+        if unique:
+            refs = select(ShipmentRef.shipment_id).where(
+                ShipmentRef.account_id == run.account_id,
+                ShipmentRef.kind == "campaign_id",
+                ShipmentRef.value.in_(unique),
+            )
+            tx.execute(
+                update(Shipment)
+                .where(
+                    Shipment.account_id == run.account_id,
+                    Shipment.warehouse_id.is_(None),
+                    Shipment.id.in_(refs),
+                )
+                .values(warehouse_id=wid, warehouse_name=name)
+            )
         values = dict(name=name, campaigns=campaigns, refreshed_at=now)
         tx.execute(
             insert(MarketWarehouse)
@@ -122,7 +140,7 @@ def refresh_warehouses(tx, run, directory):
 def apply_page(tx, run, snapshots, catalog):
     account_id = run.account_id
     directory = {}
-    if snapshots and snapshots[0].source.marketplace == "yandex":
+    if snapshots and snapshots[0].source.marketplace in ("ozon", "wildberries", "yandex"):
         directory = {
             w.warehouse_id: w
             for w in tx.scalars(select(MarketWarehouse).where(MarketWarehouse.account_id == account_id))
@@ -267,6 +285,8 @@ def apply_page(tx, run, snapshots, catalog):
             "warehouse_name",
             "package_count_hint",
         ):
+            if field == "warehouse_name" and snapshot.warehouse_id in directory:
+                continue
             if snapshot.source.marketplace == "yandex" and field.startswith("warehouse_"):
                 if field == "warehouse_name" or not snapshot.warehouse_id:
                     continue
@@ -274,16 +294,13 @@ def apply_page(tx, run, snapshots, catalog):
                     saved.warehouse_name = snapshot.warehouse_id
             if field in snapshot.fields_present:
                 changed |= _assign(saved, field, getattr(snapshot, field))
-        if snapshot.source.marketplace == "yandex":
-            wid = snapshot.warehouse_id
-            if not wid and not saved.warehouse_id:
-                campaign = next((r.value for r in snapshot.references if r.kind == "campaign_id"), None)
-                campaign_warehouses = [w for w in directory.values() if campaign in w.campaigns]
-                if len(campaign_warehouses) == 1:
-                    wid = campaign_warehouses[0].warehouse_id
-                    changed |= _assign(saved, "warehouse_id", wid)
-            if wid in directory:
-                changed |= _assign(saved, "warehouse_name", directory[wid].name)
+        if snapshot.source.marketplace == "yandex" and not saved.warehouse_id:
+            campaign = next((r.value for r in snapshot.references if r.kind == "campaign_id"), None)
+            campaign_warehouses = [w for w in directory.values() if campaign in w.campaigns]
+            if len(campaign_warehouses) == 1:
+                changed |= _assign(saved, "warehouse_id", campaign_warehouses[0].warehouse_id)
+        if saved.warehouse_id in directory:
+            changed |= _assign(saved, "warehouse_name", directory[saved.warehouse_id].name)
         if "parent" in snapshot.fields_present:
             parent = snapshot.parent_reference.value if snapshot.parent_reference else None
             if parent == snapshot.source_id:

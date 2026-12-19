@@ -395,6 +395,9 @@ class Orders:
         self.db, self.connections, self.catalog = db, connections, catalog
         connections.avito_resolver = self.avito_identity
         connections.wildberries_resolver = self.wildberries_shipments
+        from .warehouses import WarehouseDirectory
+
+        self.warehouses = WarehouseDirectory(db, connections)
         self.lookback_days = lookback_days
         self.on_observed = None
         options = dict(
@@ -893,27 +896,6 @@ class Orders:
             return observation
         # A pre-upgrade working job may still be queued. Keep it scoped to the waiting list.
         mode = config["mode"]
-        if context.source.marketplace == "yandex" and mode != "delivery" and hasattr(reader, "warehouses"):
-            from .models import MarketWarehouse
-
-            fresh = context.write(
-                lambda tx, run: tx.scalar(
-                    select(MarketWarehouse.warehouse_id)
-                    .where(
-                        MarketWarehouse.account_id == run.account_id,
-                        MarketWarehouse.refreshed_at > datetime.now(UTC) - timedelta(hours=12),
-                    )
-                    .limit(1)
-                )
-            )
-            if not fresh:
-                try:
-                    directory = reader.warehouses()
-                except ReadError:
-                    # A token without warehouse permissions can still read orders.
-                    directory = {}
-                if directory:
-                    context.write(lambda tx, run: store.refresh_warehouses(tx, run, directory))
         states = {
             "assembly": ("awaiting_assembly", "awaiting_dispatch"),
             "working": ("awaiting_assembly", "awaiting_dispatch"),

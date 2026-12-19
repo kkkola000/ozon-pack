@@ -12,6 +12,7 @@ from pack_v2.integrations.reading import ReadError
 MARKET = "wildberries"
 BASE = "/api/v3/dbs/orders"
 BATCH = "/api/marketplace/v3/dbs/orders"
+WAREHOUSES = "/api/v3/warehouses"
 NEW = BASE + "/new"
 STATUS = BATCH + "/status/info"
 DATES = BASE + "/delivery-date"
@@ -111,6 +112,8 @@ class WildberriesTransport:
             data = result.json()
         except ValueError:
             raise error(reason="invalid_json") from None
+        if path == WAREHOUSES and isinstance(data, list):
+            return data
         if not isinstance(data, dict):
             raise error(reason="response_format")
         if path in (NEW, BASE, DATES, STATUS, RETURNS) and (data.get("error") or data.get("errors")):

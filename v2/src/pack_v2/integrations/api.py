@@ -160,6 +160,15 @@ def build_router() -> APIRouter:
         request.app.state.connections.set_active(saved.user, account_id, revision, active)
         return _done("active")
 
+    @router.post("/settings/accounts/{account_id}/warehouses")
+    def warehouse_form(request: Request, account_id: UUID, csrf: Annotated[str, Form()]):
+        saved = manager(request, csrf)
+        try:
+            request.app.state.orders.warehouses.manual(saved.user, account_id)
+        except DomainError as exc:
+            return settings_page(request, saved, "accounts", error=str(exc), status=400)
+        return _done("warehouses")
+
     @router.post("/settings/accounts/{account_id}/check")
     def check_form(
         request: Request, account_id: UUID, csrf: Annotated[str, Form()], revision: Annotated[int, Form(ge=0)]

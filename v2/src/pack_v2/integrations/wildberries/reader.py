@@ -17,7 +17,18 @@ from pack_v2.integrations.reading import (
 from pack_v2.integrations.returns import moment
 
 from .catalog import iter_catalog
-from .transport import BASE, CLIENT, DATES, MARKET, NEW, STATUS, WildberriesTransport, error, order_id
+from .transport import (
+    BASE,
+    CLIENT,
+    DATES,
+    MARKET,
+    NEW,
+    STATUS,
+    WAREHOUSES,
+    WildberriesTransport,
+    error,
+    order_id,
+)
 
 STATES = {
     "new": "awaiting_assembly",
@@ -136,6 +147,18 @@ class WildberriesReadAdapter:
 
     def __exit__(self, *args):
         self.http.close()
+
+    def warehouses(self):
+        rows = self.http.request(WAREHOUSES)
+        if not isinstance(rows, list):
+            raise error(operation=WAREHOUSES)
+        result = {}
+        for row in rows:
+            if not isinstance(row, dict):
+                raise error(operation=WAREHOUSES)
+            wid = str(order_id(row.get("id"), operation=WAREHOUSES))
+            result[wid] = (safe_text(row.get("name"), 500), [])
+        return result
 
     def iter_catalog(self, *, cursor=""):
         return iter_catalog(self.http, self.source, cursor=cursor)

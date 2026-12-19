@@ -60,6 +60,7 @@
 | `POST` | `/settings/accounts/{account_id}/edit` | `edit_form` |
 | `POST` | `/settings/accounts/{account_id}/active` | `active_form` |
 | `POST` | `/settings/accounts/{account_id}/check` | `check_form` |
+| `POST` | `/settings/accounts/{account_id}/warehouses` | `warehouse_form` |
 
 ## Сотрудники
 

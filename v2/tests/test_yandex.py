@@ -668,21 +668,25 @@ def test_yandex_warehouse_directory_includes_unused_warehouses(pipeline, owner, 
     from pack_v2.modules.orders.models import Shipment
 
     assembly, _, remote, account = pipeline
+    assert not any(path.endswith("/warehouses") for _, path, *_ in remote.calls)
+    assembly.orders.warehouses.manual(owner, account)
     choices = identity.warehouse_choices(owner)[account]
     assert {item["key"]: item["name"] for item in choices} == {
         f"{account}:id:99": "Реутов",
         f"{account}:id:100": "Москва",
+        f"{account}:id:101": "Склад группы",
     }
     with db.transaction() as tx:
         assert tx.scalar(select(Shipment.warehouse_name)) == "Реутов"
     execute(assembly.orders, owner, account, db)
-    assert sum(path.endswith("/warehouses") for _, path, *_ in remote.calls) == 1
+    assert sum(path.endswith("/warehouses") for _, path, *_ in remote.calls) == 2
 
 
 def test_yandex_unique_campaign_resolves_missing_warehouse(pipeline, owner, db):
     from pack_v2.modules.orders.models import Shipment
 
     assembly, _, remote, _ = pipeline
+    assembly.orders.warehouses.manual(owner, pipeline[3])
     remote.raw["delivery"].pop("warehouseId")
     with db.transaction() as tx:
         shipment = tx.scalar(select(Shipment))
