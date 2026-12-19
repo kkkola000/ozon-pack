@@ -250,6 +250,8 @@ class Documents:
         return result
 
     def file(self, actor, label_id, generation):
+        from pack_v2.modules.printing.public import label_pdf, label_product_codes
+
         actor.require("pack")
         with self.db.transaction(actor) as tx:
             row = tx.get(ShipmentLabel, label_id)
@@ -273,9 +275,11 @@ class Documents:
                 or row.basis != target.basis
             ):
                 raise Conflict("Стикер ещё не готов или состав отправления изменился. Обновите окно сборки")
-            pdf = self.content(row)
+            original = self.content(row)
+            codes = label_product_codes(tx, self.orders, row.shipment_id, source.marketplace)
             number = "".join(c for c in target.posting_number if c.isascii() and (c.isalnum() or c in "-_"))
-            return pdf, f"{source.marketplace}-{number or row.id}.pdf"
+            filename = f"{source.marketplace}-{number or row.id}.pdf"
+        return label_pdf(original, codes), filename
 
     def order_pdf(self, actor, shipment_ids):
         actor.require("orders")

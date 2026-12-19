@@ -19,6 +19,19 @@ def internal_shipment_label(code):
     return pdf.labels([code], *profiles.PAPER["58x40"])
 
 
+def label_product_codes(tx, orders, shipment_id, market):
+    """Use the same barcode selection for a complete label in print and download."""
+    settings = tx.get(PrintSettings, 1)
+    if not settings or not settings.product_barcodes:
+        return []
+    prefix = {"ozon": "OZN", "yandex": "MRKT"}.get(market, "")
+    return orders.print_codes(tx, shipment_id, prefix=prefix)
+
+
+def label_pdf(original, product_codes):
+    return pdf.prepend(original, product_codes)
+
+
 class Printing:
     @staticmethod
     def import_settings(tx, values):
@@ -214,13 +227,6 @@ class Printing:
         source = self.documents.print_source(tx, label_id, generation, archived=section == "stickers")
         market = source.get("marketplace", "ozon")
         kind = market + ":label"
-        codes = (
-            self.orders.print_codes(
-                tx, source["shipment_id"], prefix={"ozon": "OZN", "yandex": "MRKT"}.get(market, "")
-            )
-            if setup.product_barcodes
-            else []
-        )
         if page_index is not None:
             groups = source.get("box_units") or []
             if not 0 <= page_index < len(groups):
@@ -230,6 +236,8 @@ class Printing:
                 if setup.product_barcodes
                 else []
             )
+        else:
+            codes = label_product_codes(tx, self.orders, source["shipment_id"], market)
         row = profiles.pick(setup.profiles, kind, pdf.measure(source["data"]))
         return self._create(
             tx,
@@ -459,7 +467,7 @@ class Printing:
             if frozen is not None
             else pdf.sample(profile)
             if section == "test"
-            else pdf.prepend(source["data"], products)
+            else label_pdf(source["data"], products)
             if kind in ("ozon:label", "yandex:label", "avito:label", "wildberries:label")
             else pdf.labels(codes, profile["width"], profile["height"], marking=True)
         )

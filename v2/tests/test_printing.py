@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
+from zipfile import ZipFile
 
 import pytest
 import zxingcpp
@@ -162,6 +163,36 @@ def test_product_pages_precede_original_and_original_archive_is_unchanged(
     assert len(PdfReader(io.BytesIO(printing.file(owner, UUID(manual["id"])))).pages) == 1
     assert ready_pipeline[0].session(owner, UUID(view["id"]))["scanned"] == view["need"]
     assert not ready_pipeline[2].ship_calls and len(ready_pipeline[2].instance_calls) == remote_calls
+
+
+def test_assembly_pdf_uses_current_barcode_setting_for_existing_label(
+    printing, ready_pipeline, labels, owner, db, client
+):
+    assembly = ready_pipeline[0]
+    client.app.state.documents = assembly.documents
+    view = scanned_label(ready_pipeline, owner, db)
+    url = view["labels"][0]["url"]
+    assert client.get(url).content == labels.file
+    configure(printing, owner, product=True)
+    calls = len(labels.calls)
+    for suffix, disposition in (("", "inline"), ("?download=true", "attachment")):
+        response = client.get(url + suffix)
+        assert response.status_code == 200
+        assert response.headers["content-disposition"].startswith(disposition)
+        assert response.headers["cache-control"] == "no-store"
+        pages = PdfReader(io.BytesIO(response.content)).pages
+        assert len(pages) == 4
+        assert all(page.extract_text() for page in pages[:-1])
+        for page in pages[:-1]:
+            decoded = zxingcpp.read_barcode(page.images[0].image)
+            assert decoded and decoded.text == page.extract_text().strip()
+        assert "OZN" in pages[0].extract_text()
+        assert pages[-1].extract_text() == ""
+    with ZipFile(io.BytesIO(assembly.labels_zip(owner, UUID(view["id"])))) as bundle:
+        assert len(PdfReader(io.BytesIO(bundle.read(bundle.namelist()[0]))).pages) == 4
+    configure(printing, owner, product=False)
+    assert client.get(url).content == labels.file
+    assert len(labels.calls) == calls
 
 
 def test_code_choice_prefers_own_market_then_own_then_linked_main_without_market_prefix(
