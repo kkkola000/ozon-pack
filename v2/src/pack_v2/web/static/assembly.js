@@ -11,7 +11,7 @@
   const omissionDrafts = new Map();
   const queuedValues = new Map();
   const labelQueue = [];
-  const labelQueued = new Set();
+  const labelQueued = new Map();
   const labelAttempts = new Map();
   const downloadedLabels = new Set();
   const labelErrors = new Map();
@@ -315,24 +315,29 @@
       if (!wasDownloaded(label) && (labelAttempts.get(label.key) || 0) < 3) queueLabel(label, true);
     }
   }
-  function queueLabel(label, automatic) {
+  function queueLabel(label, automatic, source = session) {
     if (labelQueued.has(label.key)) return;
-    labelQueued.add(label.key); labelQueue.push({ label, automatic }); downloadLabel();
+    const filename = `${source.marketplace || 'ozon'}-${source.account_id || root.dataset.account || 'panel'}-${label.posting_number.replace(/[^a-zA-Z0-9_-]/g, '')}.pdf`;
+    const job = { label, automatic, filename, sessionId: source.id, completed: source.status === 'ready' && source.sticker_verified };
+    labelQueued.set(label.key, job);
+    labelQueue.push(job);
+    downloadLabel();
   }
   async function downloadLabel() {
     if (labelBusy || !labelQueue.length) return;
-    const { label, automatic } = labelQueue.shift(); labelBusy = true;
+    const job = labelQueue.shift();
+    const { label, automatic, filename } = job;
+    const valid = () => job.completed || (session?.id === job.sessionId &&
+      session.labels?.some(l => l.key === label.key && l.status === 'ready'));
+    labelBusy = true;
     try {
-      const current = (session?.labels || []).find(l => l.key === label.key && l.status === 'ready');
-      if (!current || automatic && wasDownloaded(label)) return;
+      if (!valid() || automatic && wasDownloaded(label)) return;
       labelAttempts.set(label.key, (labelAttempts.get(label.key) || 0) + 1);
       const response = await fetch(label.url + '?download=true', { signal: AbortSignal.timeout(20000) });
       if (!response.ok || !response.headers.get('content-type')?.startsWith('application/pdf')) throw new Error('Label unavailable');
       const file = await response.blob();
       if (!file.size || file.size > 8388608 || await file.slice(0, 5).text() !== '%PDF-') throw new Error('Invalid label');
-      // An old result can arrive after a different assembly has opened.
-      if (!(session?.labels || []).some(l => l.key === label.key && l.status === 'ready')) return;
-      const filename = `${session.marketplace || 'ozon'}-${session.account_id || root.dataset.account || 'panel'}-${label.posting_number.replace(/[^a-zA-Z0-9_-]/g, '')}.pdf`;
+      if (!valid()) return;
       const savedToFolder = await window.PackDownloads?.save(file, filename);
       if (!savedToFolder) {
         const url = URL.createObjectURL(file), anchor = document.createElement('a');
@@ -345,12 +350,38 @@
     } catch (_) { labelErrors.set(label.key, true); }
     finally { labelBusy = false; labelQueued.delete(label.key); downloadLabel(); }
   }
+  async function finishDownloads(source) {
+    const id = source.id;
+    const keys = new Set((source.labels || []).map(label => label.key));
+    const deadline = Date.now() + 120000;
+    while (source?.id === id && source.status === 'ready' && source.sticker_verified) {
+      let pending = false;
+      for (const label of source.labels || []) {
+        if (!keys.has(label.key) || wasDownloaded(label)) continue;
+        if (['queued', 'processing'].includes(label.status)) pending = true;
+        if (label.status !== 'ready') continue;
+        const job = labelQueued.get(label.key);
+        if (job?.sessionId === id) job.completed = true;
+        else if ((labelAttempts.get(label.key) || 0) < 3) queueLabel(label, true, source);
+      }
+      if (!pending || Date.now() >= deadline) return;
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      try {
+        const response = await fetch(`/api/v2/assembly/${id}`, { signal: AbortSignal.timeout(10000) });
+        if (!response.ok) return;
+        source = (await response.json()).session;
+      } catch (_) { /* Retry pending labels within the same deadline. */ }
+    }
+  }
   function apply(next) {
     if (next && session?.id === next.id && next.revision < session.revision) return;
     const finishedByScan = next?.status === 'ready' && next.sticker_verified;
     if (finishedByScan || next?.status === 'cancelled') {
+      const alreadyClosed = closedSessions.has(next.id);
       closedSessions.add(next.id);
       if (session && session.id !== next.id) return;
+      // Only verified completion may outlive the modal. Keep cancellation and stale labels blocked.
+      if (finishedByScan && !alreadyClosed) finishDownloads(next);
       next = null;
     }
     if (next && closedSessions.has(next.id)) return;

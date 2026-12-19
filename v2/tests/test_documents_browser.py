@@ -187,3 +187,56 @@ def test_deferred_label_appears_and_downloads_after_confirmed_readiness(
     assert Path(result.value.path()).read_bytes() == labels.file
     expect(page.get_by_role("link", name="Открыть PDF", exact=True)).to_be_visible()
     assert len(ready_pipeline[2].ship_calls) == 1
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+@pytest.mark.parametrize("pending_label", [False, True])
+def test_slow_barcode_download_survives_final_sticker_scan(
+    labels, ready_pipeline, owner, db, browser_page, client, monkeypatch, pending_label
+):
+    from pypdf import PdfReader
+    from test_printing import configure
+
+    configure(client.app.state.printing, owner, product=True)
+    view = finish_labels(ready_pipeline, owner, scanned_ready_open(ready_pipeline, owner, db))
+    documents = ready_pipeline[0].documents
+    original_view = documents.view
+
+    def processing(*args, **kwargs):
+        return [dict(label, status="processing", url=None) for label in original_view(*args, **kwargs)]
+
+    if pending_label:
+        monkeypatch.setattr(documents, "view", processing)
+    page = browser_page
+    capture_browser_print(page)
+    page.add_init_script("""
+        const originalFetch = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await originalFetch(...args);
+            if (String(args[0]).endsWith('/pdf?download=true')) {
+                document.body.dataset.labelHeld = "yes";
+                await new Promise(resolve => window.releaseLabel = resolve);
+            }
+            return response;
+        };
+    """)
+    page.goto("http://testserver/pack")
+    if not pending_label:
+        expect(page.locator("body")).to_have_attribute("data-label-held", "yes", timeout=6000)
+    expect(page.locator("[data-assembly-message]")).to_contain_text("Ozon обрабатывает сборку")
+    run_ready(ready_pipeline)
+    scanner = page.locator("#assembly-code")
+    scanner.fill("ii50082908916")
+    scanner.press("Enter")
+    expect(page.locator("[data-assembly-message]")).to_contain_text("Ozon обрабатывает сборку")
+    run_ready(ready_pipeline)
+    expect(page.locator("[data-assembly-modal]")).to_be_hidden(timeout=12000)
+    if pending_label:
+        monkeypatch.setattr(documents, "view", original_view)
+        expect(page.locator("body")).to_have_attribute("data-label-held", "yes", timeout=6000)
+    with page.expect_download(timeout=3000) as result:
+        page.evaluate("window.releaseLabel()")
+    assert view["posting_number"] in result.value.suggested_filename
+    pages = PdfReader(result.value.path()).pages
+    assert len(pages) == 4
+    assert all(page.extract_text() for page in pages[:-1])
