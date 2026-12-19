@@ -2,6 +2,7 @@
 {% block content %}
 {% set locked = readonly or act.confirmed_at or act.voided_at %}
 {% set reports = active_tab == 'reports' %}
+{% if not locked %}<div data-receipt-act="{{ act.id }}">{% endif %}
 <div class="return-act" data-return-act data-id="{{ act.id }}" data-revision="{{ act.revision }}" data-readonly="{{ 'true' if locked else 'false' }}"
      data-a4-print='{{ {"kind":"returns:act","act_id":act.id,"basis":act.print_basis,"report":readonly and reports}|tojson }}' data-a4-auto="{{ 'true' if printing else 'false' }}">
   <div class="section-heading return-act-heading">
@@ -20,13 +21,13 @@
     </div>
   </div>
   {% if not locked %}
-  <form data-return-scan class="return-scanner no-print">
-    <label class="return-scan-label" for="return-scan">Штрихкод товара</label>
-    <input id="return-scan" autocomplete="off" maxlength="4096">
+  <form data-return-sticker class="return-scanner no-print">
+    <label class="return-scan-label" for="return-scan">Штрихкод или стикер возврата</label>
+    <input id="return-scan" autofocus autocomplete="off" maxlength="4096">
   </form>
   {% endif %}
   <p class="notice no-print" data-a4-status role="status" hidden></p>
-  <p class="notice" data-return-message hidden role="status"></p>
+  <p class="notice" data-return-message data-returns-message hidden role="status"></p>
   {% include '_return_act_table.html' %}
   <div class="return-act-footer no-print">
     <span class="muted" data-act-progress role="status">Отмечено {{ act.marked }} из {{ act.total }}</span>
@@ -49,4 +50,8 @@
   </section>
   {% endif %}
 </div>
+{% if not locked %}
+  {% include '_return_dialog.html' %}
+</div>
+{% endif %}
 {% endblock %}

@@ -120,16 +120,18 @@ def test_return_sticker_receipt_and_act_scans_play_success_and_error(operations,
     scanner = browser.locator("#return-scan")
     scan(scanner, "SYNTHETIC-WRONG-PRODUCT")
     sounds(browser, 308)
-    scan(scanner, MUFT)
+    scan(scanner, "RETURN-101")
     sounds(browser, 308, 241)
+    scan(browser.locator("#return-receipt-scan"), MUFT)
+    sounds(browser, 308, 241, 241)
 
     browser.goto("http://testserver/logs")
-    expect(browser.locator(".journal-success").filter(has_text="Возврат найден для приёмки")).to_be_visible()
+    expect(browser.locator(".journal-success").filter(has_text="Возврат найден для приёмки")).to_have_count(2)
     expect(
         browser.locator(".journal-failure").filter(has_text="Товар не соответствует возврату.")
     ).to_be_visible()
     expect(browser.locator(".journal-success").filter(has_text="Товар принят")).to_have_count(2)
-    expect(browser.locator(".journal-failure").filter(has_text="Товар не найден в акте")).to_be_visible()
+    expect(browser.locator(".journal-failure").filter(has_text="Сначала отсканируйте")).to_be_visible()
     expect(browser.locator(".journal-failure .code-value")).to_have_text(
         ["SYNTHETIC-WRONG-PRODUCT", "SYNTHETIC-WRONG-PRODUCT", "SYNTHETIC-WRONG-RETURN"]
     )

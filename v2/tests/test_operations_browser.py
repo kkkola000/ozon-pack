@@ -112,12 +112,21 @@ def test_received_return_scan_confirmation_report_and_print(operations, owner, p
     scanner = browser.locator("#return-scan")
     scanner.fill("OZN634662543")
     scanner.press("Enter")
-    expect(browser.locator("[data-return-message]")).to_have_text("Товар принят")
+    expect(browser.locator("[data-return-message]")).to_contain_text("Сначала отсканируйте")
+    expect(browser.locator("[data-line-scanned]")).to_have_text("0")
+    scanner.fill("RETURN-100")
+    scanner.press("Enter")
+    scanner = browser.locator("#return-receipt-scan")
+    expect(scanner).to_be_focused()
+    scanner.fill("OZN634662543")
+    scanner.press("Enter")
+    expect(browser.locator("[data-return-dialog] [data-return-message]")).to_have_text("Возврат принят")
+    expect(browser.locator("[data-return-dialog]")).not_to_be_visible()
     confirm = browser.get_by_role("button", name="Подтвердить акт", exact=True)
     expect(confirm).to_be_enabled()
     browser.screenshot(path="/tmp/ozon-pack-v2-return-act.png", full_page=True)
     confirm.click()
-    expect(browser.locator("[data-return-act]")).to_have_attribute("data-readonly", "true")
+    expect(browser.locator(".return-act[data-return-act]")).to_have_attribute("data-readonly", "true")
     browser.goto("http://testserver/reports/returns")
     expect(browser.get_by_role("link").filter(has_text="№1")).to_have_count(1)
     browser.get_by_role("link").filter(has_text="№1").click()
@@ -217,7 +226,7 @@ def test_return_scan_lost_ack_recovers_receipt_without_second_unit(operations, o
         nonlocal dropped
         req = route.request
         response = client.request(req.method, req.url, headers=req.headers, content=req.post_data_buffer)
-        if req.method == "POST" and not dropped:
+        if req.method == "POST" and not dropped and req.post_data_json.get("return_id"):
             dropped = True
             route.abort("failed")
         else:
@@ -225,13 +234,22 @@ def test_return_scan_lost_ack_recovers_receipt_without_second_unit(operations, o
 
     browser.route("http://testserver/api/v2/returns/acts/*", lose_ack)
     scanner = browser.locator("#return-scan")
+    scanner.fill("RETURN-100")
+    scanner.press("Enter")
+    scanner = browser.locator("#return-receipt-scan")
+    expect(scanner).to_be_focused()
     scanner.fill("OZN634662543")
     scanner.press("Enter")
-    expect(browser.locator("[data-return-message]")).to_contain_text("Не удалось подтвердить сохранение")
+    expect(browser.locator("[data-return-dialog] [data-return-message]")).to_contain_text(
+        "Не удалось подтвердить сохранение"
+    )
     assert "OZN634662543" not in browser.evaluate("JSON.stringify(sessionStorage)")
     browser.reload()
-    expect(browser.locator("[data-return-message]")).to_have_text("Товар принят")
-    expect(browser.locator("[data-return-line] td").nth(2)).to_have_text("1 / 1")
+    browser.locator("#return-scan").fill("RETURN-100")
+    browser.locator("#return-scan").press("Enter")
+    expect(browser.locator("[data-return-dialog] [data-return-message]")).to_have_text("Возврат принят")
+    expect(browser.locator("[data-return-dialog]")).not_to_be_visible()
+    expect(browser.locator(".return-act [data-return-line] td").nth(2)).to_have_text("1 / 1")
     expect(browser.get_by_role("button", name="Подтвердить акт", exact=True)).to_be_enabled()
 
 

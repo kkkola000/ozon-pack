@@ -179,8 +179,18 @@ def test_act_quantity_scan_idempotence_and_confirmation(operations, owner, db, c
     act = create_act(operations, owner)
     uid = UUID(act["id"])
     command = uuid4()
-    result = service.change(owner, command, uid, act["revision"], action="scan", code="OZN634662543")
-    replay = service.change(owner, command, uid, act["revision"], action="scan", code="OZN634662543")
+    with pytest.raises(Conflict, match="Сначала"):
+        service.change(owner, uuid4(), uid, act["revision"], action="scan", code="OZN634662543")
+    sticker = service.scan_return(owner, "RETURN-100", act_id=uid)
+    unchanged = service.detail(owner, uid)
+    assert unchanged["revision"] == act["revision"] and unchanged["lines"][0]["scanned"] == 0
+    record_id = UUID(sticker["id"])
+    result = service.change(
+        owner, command, uid, act["revision"], action="scan", code="OZN634662543", return_id=record_id
+    )
+    replay = service.change(
+        owner, command, uid, act["revision"], action="scan", code="OZN634662543", return_id=record_id
+    )
     assert result["act"]["lines"][0]["scanned"] == replay["act"]["lines"][0]["scanned"] == 1
     assert result["act"]["can_confirm"]
     with pytest.raises(Conflict):

@@ -58,6 +58,7 @@ class ReturnPolicy(BaseModel):
 
 
 class ScanReturn(BaseModel):
+    act_id: UUID | None = None
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     code: str = Field(min_length=1, max_length=4096)
     account_id: UUID | None = None
@@ -196,7 +197,7 @@ def build_router():
     @router.post("/api/v2/returns/scan")
     def scan_return(request: Request, payload: ScanReturn):
         return request.app.state.returns.scan_return(
-            actor(request, True).user, payload.code, payload.account_id
+            actor(request, True).user, payload.code, payload.account_id, act_id=payload.act_id
         )
 
     @router.post("/api/v2/returns/{record_id}/receive")

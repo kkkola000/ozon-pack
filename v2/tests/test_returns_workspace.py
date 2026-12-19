@@ -250,8 +250,11 @@ def test_sticker_then_product_automatically_marks_return_accepted(operations, ow
     assert service.detail(owner, UUID(made["act_id"]))["lines"][0]["decision"] == "accepted"
 
 
+@pytest.mark.parametrize("inside_act", [False, True])
 @pytest.mark.parametrize("accepted_before", [False, True])
-def test_rejection_in_receipt_requires_barcode_mismatch_and_comment(operations, owner, page, accepted_before):
+def test_rejection_in_receipt_requires_barcode_mismatch_and_comment(
+    operations, owner, page, accepted_before, inside_act
+):
     service = operations[0]
     record = sync_returns(operations, owner)[0]
     made = service.create_daily(owner, uuid4(), date(2026, 11, 28))
@@ -269,9 +272,14 @@ def test_rejection_in_receipt_requires_barcode_mismatch_and_comment(operations, 
         )
     browser, _ = page
     browser.emulate_media(reduced_motion="reduce" if accepted_before else "no-preference")
-    browser.goto("http://testserver/returns?tab=acceptance")
-    browser.locator("#return-sticker").fill("RETURN-100")
-    browser.locator("#return-sticker").press("Enter")
+    browser.goto(
+        f"http://testserver/returns/acts/{act_id}"
+        if inside_act
+        else "http://testserver/returns?tab=acceptance"
+    )
+    scanner = browser.locator("#return-scan" if inside_act else "#return-sticker")
+    scanner.fill("RETURN-100")
+    scanner.press("Enter")
     dialog = browser.locator("[data-return-dialog]")
     expect(dialog).to_be_visible()
     rejection = dialog.get_by_role("button", name="Не принят", exact=True)
@@ -438,9 +446,13 @@ def test_partial_scan_kept_after_autosave_and_manual_reset(operations, owner, pa
     browser, _ = page
     browser.goto(f"http://testserver/returns/acts/{act_id}")
     scanner = browser.locator("#return-scan")
+    scanner.fill("RETURN-100")
+    scanner.press("Enter")
+    scanner = browser.locator("#return-receipt-scan")
     scanner.fill("OZN634662543")
     scanner.press("Enter")
     expect(browser.locator("[data-line-scanned]")).to_have_text("1")
+    browser.locator("[data-return-dialog-close]").click()
     note = browser.locator("[data-return-note]")
     note.fill("Проверка количества")
     browser.get_by_role("link", name="К списку").click()
@@ -487,3 +499,21 @@ def test_act_recovers_lost_autosave_response_before_new_edits(operations, owner,
     browser.reload()
     expect(decision).to_have_value("accepted")
     expect(note).to_have_value("После разрыва связи")
+
+
+def test_open_act_scans_are_limited_to_that_act(operations, owner):
+    service = operations[0]
+    rows = two_records(operations, owner)
+    first, other = [
+        UUID(
+            service.create_act(owner, uuid4(), operations[2][3], date(2026, 11, 28), [UUID(row["id"])])[
+                "act_id"
+            ]
+        )
+        for row in rows
+    ]
+    code = "RETURN-" + rows[0]["external_id"]
+    assert service.scan_return(owner, code, act_id=first)["id"] == rows[0]["id"]
+    with pytest.raises(Conflict, match="из этого акта"):
+        service.scan_return(owner, code, act_id=other)
+    assert service.detail(owner, other)["marked"] == 0

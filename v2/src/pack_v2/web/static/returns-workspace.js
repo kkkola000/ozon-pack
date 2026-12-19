@@ -1,6 +1,7 @@
 (() => {
-  const root = document.querySelector('[data-returns-list]');
+  const root = document.querySelector('[data-returns-list], [data-receipt-act]');
   if (!root) return;
+  const openAct = root.dataset.receiptAct;
   const csrf = document.querySelector('meta[name=csrf-token]').content;
   const notice = root.querySelector('[data-returns-message]');
   const day = root.querySelector('[data-return-day]');
@@ -50,6 +51,9 @@
   dialog?.addEventListener('return-act-updated',event => {
     const act=event.detail,card=root.querySelector(`[data-act-card="${act.id}"]`);
     if (card) {card.querySelector('[data-act-progress]').textContent=`Отмечено ${act.marked} из ${act.total}`;card.querySelector('progress').value=act.marked;}
+    if (openAct && act.id===openAct) {
+      root.querySelector('[data-return-act]').dispatchEvent(new CustomEvent('receipt-updated',{detail:act}));
+    }
     const id=dialog.querySelector('[data-return-act]').dataset.returnId;
     const lines=act.lines.filter(line=>line.return_id===id);
     clearTimeout(closeTimer);
@@ -64,7 +68,7 @@
     event.preventDefault();if(sticker.readOnly||!sticker.value)return;
     const code=sticker.value;sticker.value='';sticker.readOnly=true;message('Ищем возврат…');
     try {
-      const record=await request('/scan',{code,account_id:account});
+      const record=await request('/scan',{code,account_id:account,act_id:openAct});
       if (!record.act_id) {
         message('Для возврата '+record.posting_number+' ещё не составлен акт.',true);
         window.PackScanFeedback?.play(false);
@@ -84,6 +88,7 @@
     }
     finally {sticker.readOnly=false;focus();}
   });
+  if (openAct) {focus();return;}
   function keepDay() {
     root.dataset.day=day.value;
     const url=new URL(location.href);url.searchParams.set('day',day.value);history.replaceState(null,'',url);

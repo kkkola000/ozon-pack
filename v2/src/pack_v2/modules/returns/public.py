@@ -614,10 +614,10 @@ class Returns:
             )
             return {"ok": True, "record": self._record(row, accounts)}
 
-    def scan_return(self, actor, code, account_id=None):
+    def scan_return(self, actor, code, account_id=None, *, act_id=None):
         actor.require("returns")
         try:
-            return self._scan_return(actor, code, account_id)
+            return self._scan_return(actor, code, account_id, act_id)
         except DomainError as error:
             record_error(
                 self.db,
@@ -632,12 +632,19 @@ class Returns:
             )
             raise
 
-    def _scan_return(self, actor, code, account_id):
+    def _scan_return(self, actor, code, account_id, act_id):
         code = code.rstrip("\r\n")
         if not code or len(code) > 4096 or "\x00" in code:
             raise DomainError("Проверьте сканируемый стикер возврата")
         accounts = self.accounts(actor, account_id)
         with self.db.transaction(actor) as tx:
+            if act_id is not None:
+                act = tx.get(ReturnAct, act_id)
+                if not act or act.account_id not in accounts:
+                    raise NotFound("Акт не найден")
+                if act.confirmed_at or act.voided_at:
+                    raise Conflict("Приёмка недоступна. Акт закрыт")
+                account_id = act.account_id
             targets = self.orders.return_scan_targets(tx, code, [account_id] if account_id else accounts)
             linked = [
                 (ReturnRecord.account_id == aid)
@@ -652,6 +659,7 @@ class Returns:
                     select(ReturnRecord)
                     .where(
                         ReturnRecord.account_id.in_([account_id] if account_id else accounts),
+                        ReturnRecord.act_id == act_id if act_id is not None else True,
                         or_(
                             ReturnRecord.barcodes.contains([code]),
                             ReturnRecord.external_id == code,
@@ -665,10 +673,14 @@ class Returns:
                 )
             )
             if not rows:
+                if act_id is not None:
+                    raise Conflict("Сначала отсканируйте штрихкод или стикер возврата из этого акта")
                 if actor.warehouse_ids is not None:
                     raise Conflict("Возврат не найден или нет доступа к складу этого отправления")
                 raise Conflict("По этому стикеру возврат не найден. Проверьте стикер и кабинет.")
             if len(rows) != 1:
+                if act_id is not None:
+                    raise Conflict("Найдено несколько возвратов. Отсканируйте стикер конкретного возврата")
                 raise Conflict("Найдено несколько возвратов. Выберите кабинет и выполните поиск")
             row = rows[0]
             record = self._record(row, accounts)
@@ -1149,6 +1161,8 @@ class Returns:
                     select(ReturnActLine).where(ReturnActLine.act_id == act.id).order_by(ReturnActLine.id)
                 )
             )
+            if action == "scan" and return_id is None:
+                raise Conflict("Сначала отсканируйте штрихкод или стикер возврата из этого акта")
             scoped = lines if return_id is None else [line for line in lines if line.return_id == return_id]
             if return_id is not None and not scoped:
                 raise NotFound("Возврат не найден в акте")
@@ -1207,13 +1221,11 @@ class Returns:
                             )
                         ):
                             raise Conflict("Отсканирован стикер. Отсканируйте штрихкод товара.")
-                        if return_id is not None:
-                            if not matches:
-                                raise ReturnBarcodeMismatch("Товар не соответствует возврату.")
-                            if all(item.decision == "rejected" for item in matches):
-                                raise Conflict("Товар уже отмечен как «Не принят»")
-                            raise Conflict("Товар уже полностью принят")
-                        raise Conflict("Товар не найден в акте или уже полностью принят")
+                        if not matches:
+                            raise ReturnBarcodeMismatch("Товар не соответствует возврату.")
+                        if all(item.decision == "rejected" for item in matches):
+                            raise Conflict("Товар уже отмечен как «Не принят»")
+                        raise Conflict("Товар уже полностью принят")
                     line.scanned += 1
                     if return_id is not None and note.strip():
                         line.note = note.strip()

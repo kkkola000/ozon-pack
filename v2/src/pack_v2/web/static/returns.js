@@ -165,6 +165,11 @@
   function scanSound(request, accepted) {
     if (request?.action==='scan') window.PackScanFeedback?.play(accepted);
   }
+  if (confirm) root.addEventListener('receipt-updated', event => {
+    if (event.detail.revision < Number(root.dataset.revision)) return;
+    apply({act:event.detail}, {action:'mark'});
+    controls();
+  });
   function apply(result, request) {
     const act=result.act;root.dataset.revision=act.revision;
     if (act.confirmed_at) { location.reload();return; }

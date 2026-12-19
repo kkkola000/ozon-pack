@@ -59,7 +59,7 @@
       <a class="btn" href="/returns/acts/{{ act.id }}">Открыть акт {{ icon('arrow') }}</a>
     </article>{% else %}<div class="panel returns-empty"><p class="muted">Неподтверждённых актов нет.</p></div>{% endfor %}
   </section>
-  <dialog class="returns-receipt-dialog" data-return-dialog aria-label="Приёмка возврата"><button class="btn icon-only returns-dialog-close" type="button" data-return-dialog-close aria-label="Закрыть">{{ icon('close') }}</button><div data-return-dialog-body></div></dialog>
+  {% include '_return_dialog.html' %}
   {% if review.total %}<details class="panel returns-policy"><summary>Требуют подтверждения получения · {{ review.total }}</summary>
     {% for row in review['items'] %}<div class="returns-review-row"><div><b class="shipment-number">{{ row.posting_number }}</b><div class="muted small">{{ row.account_title }} · {{ row.external_id }}</div></div><button class="btn small" type="button" data-return-receive="{{ row.id }}" data-observed="{{ row.observed_at }}">Подтвердить получение</button></div>{% endfor %}
   </details>{% endif %}
