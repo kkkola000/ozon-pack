@@ -73,6 +73,8 @@ def configure(
             "login": login,
             "hash": hasher.hash(password) if password else cfg.get("hash"),
             "token": "",
+            "pair_until": 0,
+            "pending_catalog": None,
             "price": price,
         }
         tx.execute(delete(CommerceBlock))
@@ -127,6 +129,17 @@ def process(db, credentials, cookie, mode, filename, data):
                 return PlainTextResponse(
                     "failure", 401, headers={"WWW-Authenticate": 'Basic realm="CommerceML"'}
                 )
+            # UT 11 may authenticate separately for the catalogue and its offers.
+            # Transfer only the snapshot marker, never credentials or unfinished file blocks.
+            cfg.pop("pending_catalog", None)
+            deadline = cfg.pop("pair_until", 0)
+            if (
+                deadline > time.time()
+                and not cfg.get("catalog_failed")
+                and tx.scalar(select(CommerceBlock.id).limit(1)) is None
+            ):
+                cfg["pending_catalog"] = {key: cfg[key] for key in ("catalog_batch", "catalog_scopes")}
+                cfg["pending_catalog"]["until"] = deadline
             for key in ("catalog_batch", "catalog_scopes", "catalog_failed"):
                 cfg.pop(key, None)
             token = secrets.token_urlsafe(32)
@@ -152,6 +165,8 @@ def process(db, credentials, cookie, mode, filename, data):
         if mode in ("complete", "deactivate"):
             if tx.scalar(select(CommerceBlock.id).limit(1)) is not None:
                 return fail("Не все файлы импортированы")
+            cfg.pop("pending_catalog", None)
+            cfg.pop("pair_until", None)
             finish_catalog(tx, cfg)
             row.config = cfg
             return PlainTextResponse("success")
@@ -181,7 +196,32 @@ def process(db, credentials, cookie, mode, filename, data):
             tx.execute(delete(CommerceBlock).where(match))
             try:
                 with tx.begin_nested():
-                    import_xml(tx, content, cfg)
+                    exchange = {}
+                    first = not cfg.get("catalog_batch")
+                    import_xml(tx, content, cfg, exchange=exchange)
+                    pending = cfg.pop("pending_catalog", None)
+                    cfg.pop("pair_until", None)
+                    if not cfg.get("catalog_failed") and tx.scalar(select(CommerceBlock.id).limit(1)) is None:
+                        scopes = cfg.get("catalog_scopes", {})
+                        if (
+                            filename.lower() == "import0_1.xml"
+                            and first
+                            and exchange["has_products"]
+                            and len(scopes) == 1
+                            and all(scopes.values())
+                        ):
+                            cfg["pair_until"] = time.time() + 600
+                        elif (
+                            filename.lower() == "offers0_1.xml"
+                            and pending
+                            and pending["until"] > time.time()
+                            and "offers_scope" in exchange
+                            and (
+                                not exchange["offers_scope"]
+                                or exchange["offers_scope"] in pending["catalog_scopes"]
+                            )
+                        ):
+                            finish_catalog(tx, dict(pending))
             except (ValueError, ParseError, InvalidOperation, LookupError):
                 row.config = {**row.config, "catalog_failed": True}
                 return fail("Проверьте формат CommerceML и значения полей")

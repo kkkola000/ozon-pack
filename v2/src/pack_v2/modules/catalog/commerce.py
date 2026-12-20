@@ -24,7 +24,7 @@ def field(node, key):
     return (node.findtext(key) or "").strip()
 
 
-def parse(data, config):
+def parse(data, config, *, exchange=None):
     root = fromstring(data, forbid_dtd=True)
     for node in root.iter():
         node.tag = node.tag.rsplit("}", 1)[-1]
@@ -89,6 +89,15 @@ def parse(data, config):
         root.find(".//" + tag) is not None for tag in ("Классификатор", "Каталог", "ПакетПредложений")
     ):
         raise ValueError
+    if exchange is not None:
+        packages = root.findall(".//ПакетПредложений")
+        if (
+            len(packages) == 1
+            and packages[0].find("Предложения") is not None
+            and root.find(".//Каталог") is None
+        ):
+            exchange["offers_scope"] = field(packages[0], "ИдКаталога")
+        exchange["has_products"] = root.find(".//Каталог/Товары/Товар") is not None
     # Only catalogue entries establish presence. Prices and stock can come in separate files.
     for catalog in root.iter("Каталог"):
         if catalog.find("Товары") is None:
@@ -134,8 +143,8 @@ def match_index(tx):
     return articles, codes
 
 
-def import_xml(tx, data, config):
-    changes = parse(data, config)
+def import_xml(tx, data, config, *, exchange=None):
+    changes = parse(data, config, exchange=exchange)
     lock(tx)
     ids = set(changes) | {k.split("#")[0] for k in changes}
     if len(ids) > 50000:

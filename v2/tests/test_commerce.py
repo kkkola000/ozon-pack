@@ -226,3 +226,35 @@ def test_replenishment_archive_exchange(client, owner, db):
     send("BC", "true")
     finish()
     assert archive() == {"C": False}
+
+    # UT 11 uses separate logins and no complete/deactivate for these two files.
+    def pair(ids, flag="false", scope="main", bad=False):
+        begin()
+        for name in ("import0_1.xml", "offers0_1.xml"):
+            h = begin()
+            assert "zip=no" in client.get(URL + "init&sessid=", headers=h).text
+            if name.startswith("import"):
+                entries = "".join(f"<Товар><Ид>{i}</Ид></Товар>" for i in ids)
+                body = f'<Каталог СодержитТолькоИзменения="{flag}"><Ид>main</Ид><Товары>{entries}</Товары></Каталог>'
+            else:
+                entries = "".join(
+                    f"<Предложение><Ид>{i}</Ид><Количество>5</Количество></Предложение>" for i in ids
+                )
+                body = f"<ПакетПредложений><ИдКаталога>{scope}</ИдКаталога><Предложения>{entries}</Предложения></ПакетПредложений>"
+                if bad:
+                    body = "broken"
+            suffix = "&filename=" + name + "&sessid="
+            xml = f'<КоммерческаяИнформация xmlns="urn:1C">{body}</КоммерческаяИнформация>'.encode()
+            assert client.post(URL + "file" + suffix, headers=h, content=xml).text == "success"
+            response = client.get(URL + "import" + suffix, headers=h)
+            assert response.text.startswith("failure" if body == "broken" else "success")
+
+    pair("A", flag="true")
+    pair("A", flag="")
+    pair("A", scope="other")
+    pair("A", bad=True)
+    assert archive() == {"C": False}
+    pair("A")
+    assert archive() == {"B": True, "C": False}
+    pair("ABC")
+    assert archive() == {"C": False}
