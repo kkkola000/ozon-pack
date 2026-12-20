@@ -1,5 +1,4 @@
 from datetime import datetime
-from decimal import Decimal
 from typing import Literal
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
@@ -40,8 +39,6 @@ def view(
     tab: Literal["list", "settings", "match"] = "list",
     sid: str = "",
     q: str = Query("", max_length=256),
-    stock: Literal["all", "gt", "lt", "zero"] = "all",
-    qty: str = Query("0", pattern=r"^-?[0-9]{1,15}([.,][0-9]{1,6})?$"),
     sort: Literal["default", "name", "price", "stock"] = "default",
     direction: Literal["asc", "desc"] = "asc",
     page: int = Query(1, ge=1, le=10000),
@@ -66,8 +63,6 @@ def view(
                 sources,
                 base,
                 q.strip(),
-                stock,
-                Decimal(qty.replace(",", ".")),
                 sort,
                 direction,
                 page,
@@ -107,8 +102,6 @@ def view(
             sid=sid,
             tab=tab,
             q=q,
-            stock=stock,
-            qty=qty,
             sort=sort,
             direction=direction,
             page=page,
@@ -267,7 +260,7 @@ def stock_totals():
     )
 
 
-def supply_list(tx, user, sources, base, query, stock, qty, sort, direction, page, size):
+def supply_list(tx, user, sources, base, query, sort, direction, page, size):
     active, _, _ = warehouse_queries._selection(query=query, state="active")
     stmt = (
         select(active, SupplierLine)
@@ -275,14 +268,10 @@ def supply_list(tx, user, sources, base, query, stock, qty, sort, direction, pag
         .where(base)
     )
     order = active.c.created_at
-    if stock != "all" or sort == "stock":
+    if sort == "stock":
         totals = stock_totals()
         stmt = stmt.outerjoin(totals, totals.c.target == active.c.id)
-        amount = totals.c.qty
-        if stock != "all":
-            stmt = stmt.where({"gt": amount > qty, "lt": amount < qty, "zero": amount == 0}[stock])
-        if sort == "stock":
-            order = amount
+        order = totals.c.qty
     if sort == "name":
         stmt = stmt.outerjoin(Product, Product.id == active.c.id).outerjoin(Offer, Offer.id == active.c.id)
         order = func.lower(func.coalesce(Product.name, Offer.name))

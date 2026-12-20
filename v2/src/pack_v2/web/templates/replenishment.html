@@ -55,30 +55,19 @@
     <input type="hidden" name="tab" value="{{ tab }}">
     <label>Поставщик<select name="sid"><option value="">Все поставщики</option>{% for id,s in sources.items() %}<option value="{{ id }}" {{ 'selected' if sid==id }}>{{ s.title }}</option>{% endfor %}</select></label>
     {% if tab=='list' %}
-    <label>Остаток 1С<select name="stock">
-      {% for key,title in [('all','Любой'),('gt','Более'),('lt','Менее'),('zero','Без остатка')] %}
-        <option value="{{ key }}" {{ 'selected' if stock==key }}>{{ title }}</option>
-      {% endfor %}
-    </select></label>
-    {% if stock in ('gt','lt') %}
-    <label>Количество<input name="qty" type="text" inputmode="decimal" value="{{ qty }}" required pattern="-?[0-9]{1,15}([.,][0-9]{1,6})?"></label>
-    {% endif %}
     <input type="hidden" name="sort" value="{{ sort }}">
     <input type="hidden" name="direction" value="{{ direction }}">
     <label class="catalog-search">Поиск<input type="search" name="q" maxlength="256" value="{{ q }}" placeholder="Название, артикул или штрихкод"></label>{% endif %}
     <button class="btn primary" type="submit">Найти</button>
   </form>
   {% if tab=='list' %}
-  {% if sid or q or stock!='all' or sort!='default' %}
+  {% if sid or q or sort!='default' %}
   {% macro chip(label, fields) %}
     <a href="?{{ request.url.remove_query_params(fields).include_query_params(page=1).query }}" aria-label="Убрать {{ label }}">{{ label }}<span aria-hidden="true">×</span></a>
   {% endmacro %}
   <div class="supply-chips" role="group" aria-label="Активные фильтры и сортировка">
     {% if sid %}{{ chip(src.title, ['sid']) }}{% endif %}
     {% if q %}{{ chip('Поиск · '~q, ['q']) }}{% endif %}
-    {% if stock!='all' %}
-      {{ chip('1С · '~({'zero':'Без остатка','gt':'Более '~qty,'lt':'Менее '~qty}[stock]), ['stock','qty']) }}
-    {% endif %}
     {% if sort!='default' %}
       {{ chip({'price':'Цена','stock':'Остаток 1С','name':'Товар'}[sort]~' · '~(('А → Я' if direction=='asc' else 'Я → А') if sort=='name' else ('По возрастанию' if direction=='asc' else 'По убыванию')), ['sort','direction']) }}
     {% endif %}

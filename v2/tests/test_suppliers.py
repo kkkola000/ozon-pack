@@ -231,9 +231,7 @@ def test_stock_and_price_filters(client, owner, db):
         assert r.status_code == 200
         return re.findall(r"<strong>(Alpha|Beta|Gamma)</strong>", r.text)
 
-    assert names("stock=zero") == ["Alpha"]
-    assert names("stock=gt&qty=3,5") == ["Beta"]
-    assert names("stock=lt&qty=4") == ["Alpha"]
+    assert names("stock=zero&qty=0&sort=name") == ["Alpha", "Beta", "Gamma"]
     assert names("sort=stock&direction=desc") == ["Beta", "Alpha", "Gamma"]
     assert names("sort=price") == ["Beta", "Alpha", "Gamma"]
     assert names("sort=price&direction=desc") == ["Alpha", "Beta", "Gamma"]
