@@ -12,6 +12,7 @@ from zipfile import ZipFile
 
 from defusedxml.ElementTree import iterparse
 from openpyxl import load_workbook
+from openpyxl.utils import column_index_from_string
 
 from pack_v2.shared.errors import DomainError
 
@@ -86,7 +87,8 @@ def tabular(data, header):
                 raise DomainError("Слишком большой файл Excel")
         book = load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
         try:
-            for row in book.worksheets[0].iter_rows(min_row=header, max_col=256):
+            sheet = book.worksheets[0]
+            for row in sheet.iter_rows(min_row=header, max_col=min(sheet.max_column or 256, 256)):
                 yield [
                     str(c.value).zfill(len(c.number_format))
                     if isinstance(c.value, int) and c.number_format and not c.number_format.strip("0")
@@ -110,7 +112,19 @@ def tabular(data, header):
         yield from csv.reader(lines, delimiter=max(";\t,|", key=sample.count), strict=True)
 
 
-def raw_rows(data, header):
+def column_index(value):
+    if value.isascii() and value.isdecimal() and len(value) <= 5:
+        number = int(value)
+    elif value.isascii() and value.isalpha() and len(value) <= 3:
+        number = column_index_from_string(value.upper())
+    else:
+        number = 0
+    if not 1 <= number <= 16384:
+        raise DomainError("Укажите букву или номер столбца, например C или 3")
+    return number - 1
+
+
+def raw_rows(data, header, fields, positional):
     if data.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"):
         for _, node in iterparse(io.BytesIO(data), events=("end",)):
             if node.tag.split("}")[-1] == "offer":
@@ -123,20 +137,29 @@ def raw_rows(data, header):
                 yield row
                 node.clear()
         return
-    rows = tabular(data, header)
+    rows = tabular(data, max(1, header))
+    if positional:
+        positions = {v: column_index(v) for v in fields.values() if v}
+        if header:
+            next(rows, None)
+        for row in rows:
+            yield {v: row[i] for v, i in positions.items() if i < len(row)}
+        return
+    if not header:
+        raise DomainError("Для поиска по названию укажите строку заголовков")
     names = [str(v or "").strip() for v in next(rows, [])]
     for row in rows:
         yield {k: v for k, v in zip(names, row, strict=False) if k}
 
 
-def parse(data, fields, header=1):
+def parse(data, fields, header=1, *, positional=False):
     if not data or len(data) > LIMIT:
         raise DomainError("Выберите непустой файл до 12 МБ")
     if not (fields.get("article") or fields.get("barcode")) or not fields.get("stock"):
         raise DomainError("Укажите поле остатка и артикул или штрихкод")
     result = {}
     found = set()
-    for n, row in enumerate(raw_rows(data, header)):
+    for n, row in enumerate(raw_rows(data, header, fields, positional)):
         if n >= 50000:
             raise DomainError("В прайсе больше 50 000 строк")
         found.update(row)

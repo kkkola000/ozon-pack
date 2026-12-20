@@ -29,12 +29,16 @@
       <label>Ссылка на прайс<input type="url" name="link" maxlength="4096" placeholder="{{ 'Ссылка сохранена' if src and src.link else 'https://' }}"></label>
       <label>Или файл с компьютера<input type="file" name="file" accept=".xlsx,.csv,.yml,.xml"></label>
       <label>Интервал по ссылке, мин. (0 — вручную)<input type="number" min="0" max="525600" required name="minutes" value="{{ cfg.get('minutes',720) }}"></label>
-      <label>Строка заголовков Excel / CSV<input type="number" name="header" min="1" max="1000" value="{{ cfg.get('header',1) }}" required></label>
+      <label>Столбцы Excel / CSV<select name="positional">
+        <option value="true" {{ 'selected' if cfg.get('positional',not src) }}>По букве или номеру</option>
+        <option value="false" {{ 'selected' if not cfg.get('positional',not src) }}>По названию</option>
+      </select></label>
+      <label>Строка заголовков (0 — без заголовков)<input type="number" name="header" min="0" max="1000" value="{{ cfg.get('header',1) }}" required></label>
     </div>
     <h2>Поля прайса</h2>
-    <p class="muted small">Для XLSX и CSV укажите заголовки колонок. Для YML — названия тегов, атрибуты через @ или параметры через param:Название.</p>
+    <p class="muted small">Для Excel и CSV можно сочетать латинские буквы и номера столбцов. A = 1, B = 2, AA = 27. Для YML — названия тегов, атрибуты через @ или параметры через param:Название.</p>
     <div class="supply-grid">
-      {% for key,label in fields.items() %}<label>{{ label }}<input name="{{ key }}" maxlength="200" {{ 'required' if key=='stock' }} value="{{ cfg.get('fields',{}).get(key,'') }}" placeholder="{{ label }} или {{ ['vendorCode','barcode','name','@available','price','purchase_price'][loop.index0] }}"></label>{% endfor %}
+      {% for key,label in fields.items() %}<label>{{ label }}<input name="{{ key }}" maxlength="200" {{ 'required' if key=='stock' }} value="{{ cfg.get('fields',{}).get(key,'') }}" placeholder="{{ ['A','B','C','D','E','F'][loop.index0] }} · {{ label }} или {{ ['vendorCode','barcode','name','@available','price','purchase_price'][loop.index0] }}"></label>{% endfor %}
     </div>
     <button class="btn primary" type="submit">Сохранить и загрузить</button>
   </form>

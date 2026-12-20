@@ -63,7 +63,16 @@ def test_suppliers(client, owner, db, monkeypatch):
     assert client.post(url + "/match", data=dict(data, key=key, target=str(b))).status_code == 303
     assert "&gt;10" in client.get(url).text
     monkeypatch.setattr(supplier_feed, "download", lambda url: raw)
-    data.update(link="https://example.org/prices", minutes=60)
+    data.update(
+        link="https://example.org/prices",
+        minutes=60,
+        positional="true",
+        article="A",
+        barcode="2",
+        stock="c",
+        price="4",
+        cost="E",
+    )
     response = client.post(url + "/save", data=data, files={"file": ("", b"", "application/octet-stream")})
     assert response.status_code == 303, response.text
     with db.transaction() as tx:
@@ -88,3 +97,21 @@ def test_suppliers(client, owner, db, monkeypatch):
         assert not tx.get(Supplier, src.id).config["error"]
         updated = tx.get(SupplierLine, (src.id, key))
         assert updated.manual and updated.target == b and updated.data["stock"] == "0"
+
+
+def test_column_positions():
+    csv = "intro\nsku;sku;qty\nA;001;В наличии".encode()
+    fields = dict(article="a", barcode="2", stock="C")
+    result = supplier_feed.parse(csv, fields, 2, positional=True)
+    assert result[0]["barcode"] == "001" and result[0]["stock"] == "В наличии"
+    book = Workbook()
+    book.active.append(["X"] + [None] * 25 + [0])
+    fp = io.BytesIO()
+    book.save(fp)
+    assert (
+        supplier_feed.parse(fp.getvalue(), dict(article="1", stock="AA"), 0, positional=True)[0]["stock"]
+        == "0"
+    )
+    for invalid in ("0", "-1", "A3", "А", "100"):
+        with pytest.raises(DomainError):
+            supplier_feed.parse(csv, dict(article="A", stock=invalid), 2, positional=True)

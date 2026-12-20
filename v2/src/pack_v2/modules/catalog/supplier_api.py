@@ -117,7 +117,8 @@ def save(
     link: str = Form("", max_length=4096),
     file: UploadFile | None = None,
     minutes: int = Form(0, ge=0, le=525600),
-    header: int = Form(1, ge=1, le=1000),
+    header: int = Form(1, ge=0, le=1000),
+    positional: bool = Form(False),
     article: str = Form(""),
     barcode: str = Form(""),
     name: str = Form(""),
@@ -142,7 +143,10 @@ def save(
         raise DomainError("Выберите файл или укажите ссылку")
     fields = dict(article=article, barcode=barcode, name=name, stock=stock, price=price, cost=cost)
     config = dict(
-        fields={k: v.strip() for k, v in fields.items()}, minutes=minutes if link else 0, header=header
+        fields={k: v.strip() for k, v in fields.items()},
+        minutes=minutes if link else 0,
+        header=header,
+        positional=positional,
     )
     rows = read(config, data, link)
     with service.db.transaction(saved.user) as tx:

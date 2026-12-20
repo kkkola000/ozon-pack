@@ -79,7 +79,9 @@ def read(config, data=None, url=None):
     try:
         if data is None:
             data = supplier_feed.download(url)
-        return supplier_feed.parse(data, config["fields"], config["header"])
+        return supplier_feed.parse(
+            data, config["fields"], config["header"], positional=config.get("positional", False)
+        )
     except DomainError:
         raise
     except Exception as exc:
