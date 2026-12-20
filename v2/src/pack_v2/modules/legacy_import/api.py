@@ -5,6 +5,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response
 
 from pack_v2.web.deps import current
+from pack_v2.web.pagination import page_size
 from pack_v2.web.views import render
 
 
@@ -20,7 +21,9 @@ def build_router():
         page: int = Query(default=1, ge=1, le=10000),
     ):
         saved = current(request)
-        result = request.app.state.legacy_migration.listing(saved.user, category, page)
+        result = request.app.state.legacy_migration.listing(
+            saved.user, category, page, size=page_size(request)
+        )
         return render(
             request,
             "legacy_history.html",

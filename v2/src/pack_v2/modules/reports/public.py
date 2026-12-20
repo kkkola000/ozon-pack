@@ -150,7 +150,7 @@ class Reports:
             logging.warning("reports.backfill delayed; job=%s; type=%s", job.id, type(error).__name__)
             Queue(self.db).finish(job, retry=True)
 
-    def listing(self, actor, *, day=None, account_id=None, page=1):
+    def listing(self, actor, *, day=None, account_id=None, page=1, size=50):
         actor.require("reports")
         if not 1 <= page <= 10000:
             raise DomainError("Проверьте номер страницы")
@@ -168,8 +168,8 @@ class Reports:
                     select(ShipmentCompletion)
                     .where(*conditions)
                     .order_by(ShipmentCompletion.finished_at.desc(), ShipmentCompletion.id)
-                    .offset((page - 1) * 50)
-                    .limit(50)
+                    .offset((page - 1) * size)
+                    .limit(size)
                 )
             )
             actors = self.identity.actor_labels(tx, {r.actor_id for r in rows})
@@ -206,7 +206,7 @@ class Reports:
                 "items": items,
                 "total": total,
                 "page": page,
-                "pages": max(1, (total + 49) // 50),
+                "pages": max(1, (total + size - 1) // size),
                 "day": chosen.isoformat(),
                 "closed": chosen < current,
                 "days": [d.isoformat() for d in days],
@@ -255,7 +255,7 @@ class Reports:
                 break
         return ("\ufeff" + output.getvalue()).encode("utf-8")
 
-    def logs(self, actor, *, account_id=None, kind="", query="", page=1):
+    def logs(self, actor, *, account_id=None, kind="", query="", page=1, size=50):
         actor.require("logs")
         if len(query) > 256 or len(kind) > 80 or not 1 <= page <= 10000:
             raise DomainError("Проверьте фильтры журнала")
@@ -309,8 +309,8 @@ class Reports:
                     select(AuditEvent)
                     .where(*conditions)
                     .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
-                    .offset((page - 1) * 50)
-                    .limit(50)
+                    .offset((page - 1) * size)
+                    .limit(size)
                 )
             )
             total = tx.scalar(select(func.count()).select_from(AuditEvent).where(*conditions))
@@ -354,6 +354,6 @@ class Reports:
                 "items": result,
                 "total": total,
                 "page": page,
-                "pages": max(1, (total + 49) // 50),
+                "pages": max(1, (total + size - 1) // size),
                 "kinds": kinds,
             }

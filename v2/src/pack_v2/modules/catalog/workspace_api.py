@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from pack_v2.shared.errors import DomainError
 from pack_v2.web.deps import current, manager
+from pack_v2.web.pagination import page_size
 from pack_v2.web.query import SYNC_STATUSES, msk
 from pack_v2.web.views import render
 
@@ -123,7 +124,9 @@ def page(
         {"items": [], "total": 0, "page": page, "pages": 1, "offer_count": 0}
         if empty_scope
         else (
-            catalog.workspace.matches(saved.user, account_ids=effective_ids, query=q, view=view, page=page)
+            catalog.workspace.matches(
+                saved.user, account_ids=effective_ids, query=q, view=view, page=page, size=page_size(request)
+            )
             if tab == "match"
             else catalog.workspace.listing(
                 saved.user,
@@ -132,6 +135,7 @@ def page(
                 state=effective_state,
                 kind=("composed" if kind == "all" and tab == "sets" else kind),
                 page=page,
+                size=page_size(request),
                 link_state=tab if tab in ("linked", "unlinked") else "all",
             )
         )

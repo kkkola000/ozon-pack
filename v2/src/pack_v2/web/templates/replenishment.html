@@ -63,7 +63,7 @@
     <tbody>
     {% for item in result['items'] %}
       {% set product_row=loop.index %}
-      {% for supplier,line in item.prices or [('',{})] %}
+      {% for supplier,line in item.prices %}
       <tr>
         <td><div class="product-name products-name">{{ photo(item) }}<div>
           <strong>{{ item.name }}</strong>
@@ -86,22 +86,28 @@
     </tbody>
   </table></section>
   {% else %}
+    <script defer src="/static-v2/supplier-match.js?v={{ version }}"></script>
+    <dialog class="catalog-picker" data-supplier-picker aria-labelledby="pick-title">
+      <div class="section-heading"><h2 id="pick-title">Выберите товар</h2><button class="btn small" type="button" data-close aria-label="Закрыть">×</button></div>
+      <input type="search" maxlength="256" placeholder="Название, артикул или штрихкод" aria-label="Поиск по номенклатуре" autofocus>
+      <p class="muted small" role="status"></p>
+      <div data-options></div>
+      <button class="btn" type="button" data-more hidden>Ещё</button>
+    </dialog>
     {% for line,s,ids in result.choices %}
       <form class="panel products-filters catalog-filters" method="post" action="/replenishment/match">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sid" value="{{ s.id }}">
         <input type="hidden" name="revision" value="{{ s.revision }}"><input type="hidden" name="key" value="{{ line.key }}"><input type="hidden" name="selected" value="{{ sid }}">
         <div class="catalog-search"><strong>{{ line.data.name or s.title }}</strong><div class="muted small">{{ s.title }} · Артикул поставщика {{ line.data.article or '—' }} · ШК {{ line.data.barcode or '—' }}</div></div>
-        {% if ids %}
+        <input type="hidden" name="page" value="{{ page }}">
+        <button type="button" class="btn" data-find-product>Выбрать вручную</button>
         <label>Мой товар и артикул<select name="target" required><option value="">Выберите товар</option>{% for id in ids|sort %}<option value="{{ id }}">{{ result.labels[id] }}</option>{% endfor %}</select></label>
         <button class="btn primary">Сопоставить</button>
-        {% else %}<span class="muted">Нет совпадений</span>{% endif %}
+
       </form>
     {% else %}<p class="muted">Нет несопоставленных позиций</p>{% endfor %}
   {% endif %}
-  <div class="catalog-pagination"><span>Страница {{ page }} из {{ result.pages }}</span>
-    <div>{% if page>1 %}<a class="btn" href="{{ url(tab,sid,q,page-1) }}">Назад</a>{% endif %}
-    {% if page<result.pages %}<a class="btn" href="{{ url(tab,sid,q,page+1) }}">Ещё</a>{% endif %}</div>
-  </div>
+  {{ pager(page, result.pages, '') }}
   {% endif %}
 </section>
 {% endblock %}

@@ -7,6 +7,7 @@ from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from pack_v2.web.deps import check_csrf, current
+from pack_v2.web.pagination import page_size
 from pack_v2.web.query import SHIPMENT_STATES as STATES
 from pack_v2.web.query import AccountFilter, DayFilter, msk
 from pack_v2.web.views import render
@@ -129,7 +130,9 @@ def build_router():
             saved=saved,
             title="Отгруженные товары",
             active_tab="reports",
-            result=request.app.state.reports.listing(saved.user, day=day, account_id=account_id, page=page),
+            result=request.app.state.reports.listing(
+                saved.user, day=day, account_id=account_id, page=page, size=page_size(request)
+            ),
             accounts=request.app.state.connections.account_labels(saved.user, section="reports"),
             selected_account=account_id,
             page_url=lambda number: "/reports/shipped?" + urlencode(dict(request.query_params, page=number)),
@@ -165,7 +168,7 @@ def build_router():
             title="Акты возвратов",
             active_tab="reports",
             history=request.app.state.returns.act_history(
-                saved.user, account_id=account_id, day=day, page=page
+                saved.user, account_id=account_id, day=day, page=page, size=page_size(request)
             ),
             accounts=request.app.state.connections.account_labels(saved.user, section="reports"),
             selected_account=account_id,
@@ -236,7 +239,7 @@ def build_router():
             title="Журнал",
             active_tab="logs",
             result=request.app.state.reports.logs(
-                saved.user, account_id=account_id, kind=kind, query=q, page=page
+                saved.user, account_id=account_id, kind=kind, query=q, page=page, size=page_size(request)
             ),
             accounts=request.app.state.connections.account_labels(saved.user, section="logs"),
             selected_account=account_id,

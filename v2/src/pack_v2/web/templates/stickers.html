@@ -26,6 +26,7 @@
 </tr>{% else %}<tr data-stickers-empty><td colspan="7" class="muted">Стикеры за выбранный период не найдены.</td></tr>{% endfor %}
 </tbody></table></div>
 <div class="catalog-pagination"><span class="muted small" data-stickers-count>Показано: {{ result['items']|length }}</span>{% if next_url %}<a class="btn" href="{{ next_url }}" data-stickers-more>Ещё</a>{% endif %}</div>
+{{ pager(result.page,result.pages) }}
 </section>
 <dialog class="stickers-mark-modal" data-marking-dialog aria-labelledby="marking-title"><div class="stickers-modal-heading"><h2 id="marking-title">Честный знак</h2><button type="button" class="btn" data-marking-close aria-label="Закрыть">×</button></div><p class="notice error" data-marking-error role="status" hidden></p><div class="table-scroll"><table><thead><tr><th>Товар</th><th>GTIN / серия</th><th>Привязка</th><th>Проверка площадкой</th><th>Действия</th></tr></thead><tbody data-marking-rows></tbody></table></div><p class="notice" data-marking-print-notice role="status" hidden></p><div class="stickers-actions" data-marking-print-all></div><p class="muted small" data-marking-release-help hidden>Отвязка снимает привязку в панели и освобождает код для другого заказа. Данные в кабинете площадки остаются.</p></dialog>
 {% endblock %}

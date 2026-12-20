@@ -129,6 +129,8 @@
       const body = archive.querySelector('[data-stickers-rows]');
       const known = new Set([...body.querySelectorAll('[data-sticker-row]')].map(row => row.dataset.stickerRow));
       for (const row of added) if (!known.has(row.dataset.stickerRow)) body.append(document.importNode(row,true));
+      const pager = page.querySelector('[data-list-pager]');
+      if (pager) archive.querySelector('[data-list-pager]').replaceWith(document.importNode(pager,true));
       const next = page.querySelector('[data-stickers-more]');
       if (next) more.href = next.href; else more.remove();
       archive.querySelector('[data-stickers-count]').textContent = `Показано: ${body.querySelectorAll('[data-sticker-row]').length}`;

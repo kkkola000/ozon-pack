@@ -41,6 +41,11 @@
     }
     root.querySelector('[data-queue-count]').textContent = board.count;
     root.querySelector('[data-assembled-count]').textContent = board.assembled;
+    const pager = root.querySelector('[data-list-pager]');
+    if (pager && board.pager && (Number(pager.dataset.pages) !== board.pages || Number(pager.dataset.page) !== board.page)) {
+      const fragment = new DOMParser().parseFromString(board.pager, 'text/html');
+      pager.replaceWith(fragment.querySelector('[data-list-pager]'));
+    }
     const signature = JSON.stringify(board.queue);
     if (signature !== lastRows) {
       const focused = document.activeElement?.closest('[data-open-shipment]')?.dataset.openShipment;
@@ -106,6 +111,11 @@
     const requestedGeneration = generation;
     try {
       const query = new URLSearchParams();
+      const pager = root.querySelector('[data-list-pager]');
+      if (pager) {
+        query.set('page', pager.dataset.page);
+        query.set('page_size', pager.querySelector('select').value);
+      }
       if (root.dataset.account) query.set('account_id', root.dataset.account);
       for (const id of tracked) query.append('run_id', id);
       const response = await fetch('/api/v2/assembly/board?' + query, {signal:AbortSignal.timeout(15000)});

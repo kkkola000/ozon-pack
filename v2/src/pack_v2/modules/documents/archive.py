@@ -117,7 +117,7 @@ class StickerArchive:
             raise NotFound("Стикер не найден или срок хранения истёк")
         return row
 
-    def listing(self, saved, *, search_id=None, cursor=None):
+    def listing(self, saved, *, search_id=None, cursor=None, page=1, size=30):
         self._authorize(saved.user)
         with self.db.transaction(saved.user) as tx:
             chosen = self._filters(tx, saved, search_id)
@@ -158,6 +158,9 @@ class StickerArchive:
                         mark_match,
                     )
                 )
+            total = tx.scalar(select(func.count()).select_from(ShipmentLabel).where(*conditions))
+            pages = max(1, (total + size - 1) // size)
+            page = min(page, pages)
             if cursor:
                 try:
                     value = self.cursor.loads(cursor, max_age=7200)
@@ -175,9 +178,10 @@ class StickerArchive:
                 .options(defer(ShipmentLabel.encrypted_pdf))
                 .where(*conditions)
                 .order_by(activity.desc(), ShipmentLabel.id.desc())
-                .limit(31)
+                .offset(0 if cursor else (page - 1) * size)
+                .limit(size + 1)
             ).all()
-            more, selected = len(found) > 30, found[:30]
+            more, selected = len(found) > size, found[:size]
             rows = [row for row, _ in selected]
             available = {row.id: present for row, present in selected}
             info = self.orders.archive_info(tx, [r.shipment_id for r in rows])
@@ -218,7 +222,13 @@ class StickerArchive:
                 if more
                 else None
             )
-            return {"items": entries, "next_cursor": next_cursor, "filters": chosen}
+            return {
+                "page": page,
+                "pages": pages,
+                "items": entries,
+                "next_cursor": next_cursor,
+                "filters": chosen,
+            }
 
     def marking(self, actor, label_id):
         self._authorize(actor)

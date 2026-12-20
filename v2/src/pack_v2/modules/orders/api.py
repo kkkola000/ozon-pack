@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pack_v2.integrations.contracts import market_title
 from pack_v2.shared.errors import DomainError
 from pack_v2.web.deps import check_csrf, current
+from pack_v2.web.pagination import page_size
 from pack_v2.web.query import SHIPMENT_STATES as STATES
 from pack_v2.web.query import SYNC_STATUSES, AccountFilter, DayFilter, SyncRequest, money, msk
 from pack_v2.web.views import render
@@ -56,7 +57,14 @@ def build_router():
         default_period = since is None and until is None
         since, until = _list_period(since, until)
         result = service.list_shipments(
-            saved.user, account_id=account_id, query=q, state=state, page=page, since=since, until=until
+            saved.user,
+            account_id=account_id,
+            query=q,
+            state=state,
+            page=page,
+            size=page_size(request),
+            since=since,
+            until=until,
         )
         accounts = request.app.state.connections.account_labels(saved.user, section="orders")
         counts = service.shipment_counts(saved.user, account_id=account_id, query=q, since=since, until=until)

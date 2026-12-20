@@ -86,6 +86,6 @@
   </div>
 </header>
 {% endif %}
-<main class="wrap {% block wrap_class %}{% endblock %}">{% block content %}{% endblock %}</main>
+<main class="wrap {% block wrap_class %}{% endblock %}">{% from '_pagination.html' import pager with context %}{% block content %}{% endblock %}</main>
 <footer class="wrap muted small">Pack {{ version }} · Новая версия · Разработка</footer>
 </body></html>

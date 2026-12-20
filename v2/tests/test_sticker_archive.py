@@ -111,13 +111,13 @@ def make_rows(archive, ready_pipeline, owner, db, count=65):
         return result
 
 
-def test_page_has_only_requested_filters_empty_dates_and_thirty_rows(
+def test_page_has_only_requested_filters_empty_dates_and_twenty_rows(
     archive, ready_pipeline, owner, db, client
 ):
     make_rows(archive, ready_pipeline, owner, db)
     page = client.get("/reports/stickers")
     assert page.status_code == 200
-    assert len(re.findall("data-sticker-row=", page.text)) == 30
+    assert len(re.findall("data-sticker-row=", page.text)) == 20
     assert "data-stickers-more" in page.text
     assert 'name="since" value=""' in page.text and 'name="until" value=""' in page.text
     assert "Площадка" not in page.text and 'name="state"' not in page.text

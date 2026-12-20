@@ -132,7 +132,9 @@ class Warehouse:
             lock(tx, shared=True)
             return queries.totals(tx, account_ids=account_ids)
 
-    def listing(self, actor, *, query="", account_ids=(), state="all", kind="all", page=1, link_state="all"):
+    def listing(
+        self, actor, *, query="", account_ids=(), state="all", kind="all", page=1, size=30, link_state="all"
+    ):
         actor.require("products")
         if (
             state not in ("all", "active", "archived", "missing")
@@ -154,6 +156,7 @@ class Warehouse:
                 state=state,
                 kind=kind,
                 page=page,
+                size=size,
                 link_state=link_state,
             )
             enrich(tx, result["items"], actor, account_ids)
@@ -199,7 +202,7 @@ class Warehouse:
                 "pages": max(1, (total + 29) // 30),
             }
 
-    def matches(self, actor, *, account_ids=(), query="", view="new", page=1):
+    def matches(self, actor, *, account_ids=(), query="", view="new", page=1, size=30):
         actor.require("products")
         if (
             view not in ("new", "linked", "skipped")
@@ -213,10 +216,12 @@ class Warehouse:
             if view == "linked":
                 # Same paginated grouped catalogue, restricted to linked warehouse rows.
                 result = queries.listing(
-                    tx, query=query, account_ids=account_ids, page=page, linked_only=True
+                    tx, query=query, account_ids=account_ids, page=page, size=size, linked_only=True
                 )
                 return result
-            return queries.suggestions(tx, account_ids=account_ids, query=query.strip(), view=view, page=page)
+            return queries.suggestions(
+                tx, account_ids=account_ids, query=query.strip(), view=view, page=page, size=size
+            )
 
     @staticmethod
     def _codes(tx, product, values):

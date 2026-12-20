@@ -377,7 +377,7 @@ class Returns:
             # Absence from an API page or a changed status never implies receipt or releases a code.
         tx.flush()
 
-    def listing(self, actor, *, account_id=None, state="pickup", query="", page=1):
+    def listing(self, actor, *, account_id=None, state="pickup", query="", page=1, size=50):
         accounts = self.accounts(actor, account_id)
         if (
             state not in ("all", "pickup", "received", "transit", "unknown", "closed")
@@ -408,15 +408,15 @@ class Returns:
                     ReturnRecord.received_at.desc().nulls_last(),
                     ReturnRecord.id,
                 )
-                .offset((page - 1) * 50)
-                .limit(50)
+                .offset((page - 1) * size)
+                .limit(size)
             ).all()
             codes = self._barcodes(tx, accounts, rows)
             return {
                 "items": [dict(self._record(r, accounts), **codes[r.id]) for r in rows],
                 "total": total,
                 "page": page,
-                "pages": max(1, (total + 49) // 50),
+                "pages": max(1, (total + size - 1) // size),
             }
 
     def trip(self, actor, account_id=None):
@@ -767,22 +767,34 @@ class Returns:
             "observed_at": row.observed_at.isoformat(),
         }
 
-    def acts(self, actor, *, confirmed=False, account_id=None, section="returns"):
+    def acts(self, actor, *, confirmed=False, account_id=None, section="returns", page=None, size=50):
         accounts = self.accounts(actor, account_id, section=section)
         with self.db.transaction(actor) as tx:
-            rows = tx.scalars(
+            statement = (
                 select(ReturnAct)
                 .where(
                     ReturnAct.account_id.in_([account_id] if account_id else accounts),
                     ReturnAct.confirmed_at.is_not(None) if confirmed else ReturnAct.confirmed_at.is_(None),
                     ReturnAct.voided_at.is_(None),
                 )
-                .order_by(ReturnAct.created_at.desc())
-                .limit(200)
+                .order_by(ReturnAct.created_at.desc(), ReturnAct.id)
             )
-            return [self._act(tx, row, accounts, details=False) for row in rows]
+            if page is None:
+                return [
+                    self._act(tx, row, accounts, details=False) for row in tx.scalars(statement.limit(200))
+                ]
+            total = tx.scalar(select(func.count()).select_from(statement.order_by(None).subquery()))
+            pages = max(1, (total + size - 1) // size)
+            page = min(page, pages)
+            rows = tx.scalars(statement.offset((page - 1) * size).limit(size))
+            return dict(
+                items=[self._act(tx, row, accounts, details=False) for row in rows],
+                page=page,
+                pages=pages,
+                total=total,
+            )
 
-    def act_history(self, actor, *, account_id=None, day=None, page=1):
+    def act_history(self, actor, *, account_id=None, day=None, page=1, size=50):
         accounts = self.accounts(actor, account_id, section="reports")
         if not 1 <= page <= 10000:
             raise DomainError("Проверьте страницу актов")
@@ -800,8 +812,8 @@ class Returns:
                     select(ReturnAct)
                     .where(*conditions)
                     .order_by(ReturnAct.confirmed_at.desc(), ReturnAct.id)
-                    .offset((page - 1) * 50)
-                    .limit(50)
+                    .offset((page - 1) * size)
+                    .limit(size)
                 )
             )
             counts = {
@@ -826,7 +838,7 @@ class Returns:
                 ],
                 "total": total,
                 "page": page,
-                "pages": max(1, (total + 49) // 50),
+                "pages": max(1, (total + size - 1) // size),
             }
 
     def _act(self, tx, row, accounts, *, details=True):

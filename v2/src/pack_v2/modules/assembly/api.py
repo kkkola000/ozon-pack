@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from pack_v2.web.deps import check_csrf, current
+from pack_v2.web.pagination import SIZES, links, page_size
 from pack_v2.web.query import AccountFilter, SyncRequest, msk
 from pack_v2.web.views import render
 
@@ -90,8 +91,20 @@ def build_router():
             )
         )
 
+    def paged_board(request, actor, account_id, page, run_ids=None):
+        data = request.app.state.assembly.board(actor, account_id, run_ids=run_ids)
+        size = page_size(request)
+        pages = max(1, (len(data["queue"]) + size - 1) // size)
+        page = min(page, pages)
+        return dict(data, queue=data["queue"][(page - 1) * size : page * size], page=page, pages=pages)
+
     @router.get("/pack")
-    def page(request: Request, account_id: AccountFilter = None, shipment_id: UUID | None = None):
+    def page(
+        request: Request,
+        account_id: AccountFilter = None,
+        shipment_id: UUID | None = None,
+        page: int = Query(1, ge=1, le=10000),
+    ):
         saved = _actor(request)
         service = request.app.state.assembly
         return render(
@@ -100,7 +113,7 @@ def build_router():
             saved=saved,
             title="Сборка",
             active_tab="pack",
-            board=service.board(saved.user, account_id),
+            board=paged_board(request, saved.user, account_id, page),
             session=service.current(saved.user),
             accounts=request.app.state.connections.account_labels(saved.user, section="pack"),
             selected_account=account_id,
@@ -112,9 +125,24 @@ def build_router():
     def board(
         request: Request,
         account_id: AccountFilter = None,
+        page: int | None = Query(None, ge=1, le=10000),
         run_id: Annotated[list[UUID] | None, Query(max_length=100)] = None,
     ):
-        return request.app.state.assembly.board(_actor(request).user, account_id, run_ids=run_id)
+        actor = _actor(request).user
+        if page is None:
+            return request.app.state.assembly.board(actor, account_id, run_ids=run_id)
+        data = paged_board(request, actor, account_id, page, run_id)
+        template = request.app.state.templates.env.get_template("_pagination.html")
+        module = template.make_module(
+            dict(
+                request=request,
+                page_sizes=SIZES,
+                current_size=page_size(request),
+                page_links=lambda *args: links(*args, path="/pack"),
+            )
+        )
+        data["pager"] = module.pager(data["page"], data["pages"])
+        return data
 
     @router.post("/api/v2/assembly/refresh", status_code=202)
     def refresh(request: Request, payload: SyncRequest):

@@ -182,3 +182,14 @@ document.querySelectorAll('[data-marketplace]').forEach((select) => {
   select.addEventListener('change', update);
   update();
 });
+
+document.addEventListener('change', event => {
+  const select = event.target.closest('[data-page-size]');
+  if (!select || !['10','20','50','100'].includes(select.value)) return;
+  const url = new URL(location.href);
+  for (const name of ['page','review_page','cursor','shipment_id','queued']) url.searchParams.delete(name);
+  url.searchParams.set('page_size',select.value);
+  document.cookie = 'pack_page_size=' + select.value + '; Path=/; SameSite=Lax; Max-Age=31536000' +
+    (location.protocol === 'https:' ? '; Secure' : '');
+  location.assign(url);
+});

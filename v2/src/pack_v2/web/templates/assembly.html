@@ -29,7 +29,7 @@
 <td>{{ products(shipment['items'], large=true) }}</td>
 <td><b>{{ shipment.account_title }}</b><div class="muted small">{{ market_title(shipment.marketplace) }} · {{ shipment.warehouse or '—' }}</div></td><td><span class="badge shipment-status {{ 'shipment-awaiting-assembly' if shipment.state == 'awaiting_assembly' else 'shipment-awaiting-dispatch' }}" title="{{ shipment.source_status or '' }}{{ ' / ' ~ shipment.source_substatus if shipment.source_substatus else '' }}">{{ 'Ожидает сборки' if shipment.state == 'awaiting_assembly' else 'На сборке' if shipment.marketplace == 'wildberries' else 'Ожидает отгрузки' }}</span></td><td class="assembly-queue-action"><button class="btn small icon-only assembly-queue-open" type="button" aria-label="Перейти к сборке отправления {{ shipment.posting_number }}" {% if shipment.busy and not shipment.mine %}disabled{% endif %}>{{ icon('arrow') }}</button></td></tr>
 {% else %}<tr><td colspan="5" class="muted">Заказов к сборке нет. Нажмите «Обновить заказы».</td></tr>{% endfor %}
-</tbody></table></div></section>
+</tbody></table></div>{{ pager(board.page,board.pages) }}</section>
 <div class="assembly-backdrop" hidden data-assembly-backdrop></div>
 <section class="assembly-modal" hidden data-assembly-modal role="dialog" aria-modal="true" aria-labelledby="assembly-number">
 <header class="assembly-modal-header"><div><div class="muted" data-assembly-account></div><h1 id="assembly-number" data-assembly-number class="shipment-number"></h1></div><div class="assembly-header-actions"><div class="assembly-document-buttons" data-label-buttons></div><button class="btn assembly-cancel" type="button" data-assembly-action="cancel">Отменить сборку</button></div></header>

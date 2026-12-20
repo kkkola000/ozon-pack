@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 
 from pack_v2.infrastructure.models import AuditEvent, Job
@@ -390,7 +390,7 @@ class LegacyMigration:
             )
         )
 
-    def listing(self, actor, category="shipped_items", page=1):
+    def listing(self, actor, category="shipped_items", page=1, *, size=50):
         if actor.account_ids is not None:
             raise Forbidden("У записей старого архива нет проверенной привязки к кабинетам")
         actor.require("logs" if category == "events" else "stickers" if category == "stickers" else "reports")
@@ -409,21 +409,30 @@ class LegacyMigration:
         ):
             raise DomainError("Проверьте раздел архива и страницу")
         with self.db.transaction() as tx:
+            total = tx.scalar(
+                select(func.count()).select_from(LegacyArchive).where(LegacyArchive.category == category)
+            )
             rows = list(
                 tx.scalars(
                     select(LegacyArchive)
                     .where(LegacyArchive.category == category)
                     .order_by(LegacyArchive.created_at.desc(), LegacyArchive.id)
-                    .offset((page - 1) * 50)
-                    .limit(51)
+                    .offset((page - 1) * size)
+                    .limit(size)
                 )
             )
             result = []
-            for row in rows[:50]:
+            for row in rows:
                 value = json.loads(self.box.open(row.encrypted_values))
                 value.pop("pdf", None)
                 result.append({"id": str(row.id), "data": value})
-            return {"items": result, "more": len(rows) > 50, "page": page, "category": category}
+            return {
+                "items": result,
+                "more": page * size < total,
+                "pages": max(1, (total + size - 1) // size),
+                "page": page,
+                "category": category,
+            }
 
     def file(self, actor, record_id):
         if actor.account_ids is not None:

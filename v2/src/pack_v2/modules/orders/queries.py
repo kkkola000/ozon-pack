@@ -144,7 +144,7 @@ def counts(tx, catalog, *, account_id, query, since=None, until=None):
     return {"awaiting_assembly": 0, "awaiting_dispatch": 0, **dict(rows.all())}
 
 
-def listing(tx, catalog, *, account_id, query, state, page, since=None, until=None):
+def listing(tx, catalog, *, account_id, query, state, page, size=30, since=None, until=None):
     conditions = filters(tx, catalog, account_id=account_id, query=query, since=since, until=until)
     if state == "review":
         conditions.append(Shipment.needs_review.is_(True))
@@ -159,9 +159,9 @@ def listing(tx, catalog, *, account_id, query, state, page, since=None, until=No
     if state in ("awaiting_assembly", "awaiting_dispatch"):
         order.insert(0, Shipment.deadline.asc().nulls_last())
     rows = tx.scalars(
-        select(Shipment).where(*conditions).order_by(*order).offset((page - 1) * 30).limit(30)
+        select(Shipment).where(*conditions).order_by(*order).offset((page - 1) * size).limit(size)
     ).all()
-    return ShipmentPage(views(tx, rows, catalog), total, page, max(1, (total + 29) // 30))
+    return ShipmentPage(views(tx, rows, catalog), total, page, max(1, (total + size - 1) // size))
 
 
 def detail(tx, catalog, shipment_id):

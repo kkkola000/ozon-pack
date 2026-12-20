@@ -41,7 +41,7 @@
   <td class="orders-open"><a class="btn icon-only" href="/orders/{{ shipment.id }}" aria-label="Открыть отправление {{ shipment.posting_number }}">{{ icon('arrow') }}</a></td>
 </tr>{% else %}<tr><td colspan="6" class="muted">{% if not accounts %}Добавьте кабинет площадки в настройках.{% else %}Отправления по выбранным условиям не найдены.{% endif %}</td></tr>{% endfor %}
   </tbody></table></div>
-  <div class="catalog-pagination"><span>Отправлений: {{ result.total }} · Страница {{ result.page }} из {{ result.pages }}</span><div>{% if result.page > 1 %}<a class="btn" href="{{ page_url(result.page-1) }}">Назад</a>{% endif %}{% if result.page < result.pages %}<a class="btn" href="{{ page_url(result.page+1) }}">Ещё</a>{% endif %}</div></div>
+  {{ pager(result.page, result.pages, 'Отправлений: '~result.total) }}
 </section>
 </section>
 {% endblock %}

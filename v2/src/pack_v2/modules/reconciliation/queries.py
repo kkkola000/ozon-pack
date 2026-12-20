@@ -81,6 +81,7 @@ def listing(
     until=None,
     q="",
     page=1,
+    size=PAGE_SIZE,
 ):
     if basis not in ("shipment", "report"):
         raise DomainError("Выберите дату отправления или дату отчёта")
@@ -225,7 +226,7 @@ def listing(
         all=totals["all"], document=totals["all"] - totals["missing"], missing=totals["missing"]
     )
     count = tab_counts[tab] if tab in TABS else totals[tab]
-    pages = max(1, (count + PAGE_SIZE - 1) // PAGE_SIZE)
+    pages = max(1, (count + size - 1) // size)
     page = min(page, pages)
     query = select(rows).where(*criteria)
     if tab != "all":
@@ -233,9 +234,7 @@ def listing(
     items = [
         dict(row)
         for row in tx.execute(
-            query.order_by(rows.c.day.desc().nullslast(), rows.c.number)
-            .offset((page - 1) * PAGE_SIZE)
-            .limit(PAGE_SIZE)
+            query.order_by(rows.c.day.desc().nullslast(), rows.c.number).offset((page - 1) * size).limit(size)
         ).mappings()
     ]
     if items:

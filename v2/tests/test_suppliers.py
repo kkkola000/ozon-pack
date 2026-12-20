@@ -164,3 +164,40 @@ def test_preview(client, owner, db):
     ][0]["samples"] == ["001"]
     with db.transaction() as tx:
         assert not tx.scalar(select(Supplier))
+
+
+def test_unmatched_supplier_manual_link(client, owner, db):
+    login(client)
+    url = "/replenishment"
+    with db.transaction() as tx:
+        product = Product(name="Other", article="LOCAL-55")
+        tx.add(product)
+        tx.add_all([Product(name=f"Hidden {i}") for i in range(30)])
+    csrf = client.get("/api/v2/me").json()["csrf"]
+    config = dict(csrf=csrf, title="Vendor", article="sku", stock="qty")
+
+    def upload(qty):
+        return client.post(
+            url + "/save", data=config, files={"file": ("stock.csv", f"sku;qty\nDIFFERENT;{qty}".encode())}
+        )
+
+    assert upload(7).status_code == 303
+    assert "LOCAL-55" not in client.get(url).text
+    assert "DIFFERENT" in client.get(url + "?tab=match").text
+    with db.transaction() as tx:
+        supplier = tx.scalar(select(Supplier))
+        line = tx.scalar(select(SupplierLine))
+    config.update(sid=str(supplier.id), revision=str(supplier.revision))
+    assert (
+        client.post(url + "/match", data=dict(config, key=line.key, target=str(uuid4()))).status_code == 409
+    )
+    assert (
+        client.post(url + "/match", data=dict(config, key=line.key, target=str(product.id))).status_code
+        == 303
+    )
+    assert upload(12).status_code == 303
+    page = client.get(url + "?page_size=10").text
+    assert "LOCAL-55" in page and "DIFFERENT" in page and "Hidden " not in page
+    with db.transaction() as tx:
+        updated = tx.get(SupplierLine, (supplier.id, line.key))
+        assert updated.manual and updated.target == product.id and updated.data["stock"] == "12"

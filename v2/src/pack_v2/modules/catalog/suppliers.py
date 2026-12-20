@@ -59,7 +59,7 @@ def snapshot(tx, source, rows):
         key = hashlib.sha256((item["article"] + "\0" + item["barcode"]).encode()).hexdigest()
         candidates = matches(idx, item)
         chosen = manual.get(key)
-        confirmed = chosen in candidates
+        confirmed = chosen in idx[2]
         target = chosen if confirmed else next(iter(candidates)) if len(candidates) == 1 else None
         batch.append(dict(supplier=source.id, key=key, target=target, manual=confirmed, data=item))
     tx.flush()

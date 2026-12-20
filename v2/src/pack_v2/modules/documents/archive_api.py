@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pack_v2.integrations.contracts import market_title
 from pack_v2.web.deps import check_csrf, current
+from pack_v2.web.pagination import page_size
 from pack_v2.web.query import SHIPMENT_STATES, msk
 from pack_v2.web.views import render
 
@@ -40,23 +41,20 @@ def build_router():
     def page(
         request: Request,
         search: UUID | None = None,
+        page: int = Query(1, ge=1, le=10000),
         cursor: str | None = Query(default=None, max_length=4096),
     ):
         saved = current(request)
         saved.user.require("stickers")
         archive = request.app.state.sticker_archive
-        result = archive.listing(saved, search_id=search, cursor=cursor)
+        result = archive.listing(saved, search_id=search, cursor=cursor, page=page, size=page_size(request))
         accounts = request.app.state.connections.account_labels(saved.user, section="stickers")
-        next_url = (
-            "/reports/stickers?"
-            + urlencode(
-                {"search": str(search), "cursor": result["next_cursor"]}
-                if search
-                else {"cursor": result["next_cursor"]}
-            )
-            if result["next_cursor"]
-            else None
-        )
+        next_url = None
+        if result["next_cursor"]:
+            params = dict(cursor=result["next_cursor"], page=result["page"] + 1, page_size=page_size(request))
+            if search:
+                params["search"] = str(search)
+            next_url = "/reports/stickers?" + urlencode(params)
         return render(
             request,
             "stickers.html",

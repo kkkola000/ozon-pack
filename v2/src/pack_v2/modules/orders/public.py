@@ -770,7 +770,16 @@ class Orders:
             )
 
     def list_shipments(
-        self, actor: Principal, *, account_id=None, query="", state="all", page=1, since=None, until=None
+        self,
+        actor: Principal,
+        *,
+        account_id=None,
+        query="",
+        state="all",
+        page=1,
+        size=30,
+        since=None,
+        until=None,
     ):
         actor.require("orders")
         if state not in STATES or not 1 <= page <= 10000 or len(query) > 512:
@@ -785,6 +794,7 @@ class Orders:
                 query=query.strip(),
                 state=state,
                 page=page,
+                size=size,
                 since=since,
                 until=until,
             )

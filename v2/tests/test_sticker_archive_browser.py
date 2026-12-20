@@ -64,9 +64,11 @@ def test_more_appends_and_date_search_uses_original_style(archive, ready_pipelin
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto("/reports/stickers")
-    expect(page.locator("[data-sticker-row]")).to_have_count(30)
+    expect(page.locator("[data-sticker-row]")).to_have_count(20)
     expect(page.locator("input[name=since]")).to_have_value("")
     expect(page.locator("input[name=until]")).to_have_value("")
+    page.get_by_role("link", name="Ещё", exact=True).click()
+    expect(page.locator("[data-sticker-row]")).to_have_count(40)
     page.get_by_role("link", name="Ещё", exact=True).click()
     expect(page.locator("[data-sticker-row]")).to_have_count(60)
     page.get_by_role("link", name="Ещё", exact=True).click()

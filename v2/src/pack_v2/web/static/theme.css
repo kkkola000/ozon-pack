@@ -451,3 +451,18 @@ tbody td .btn { margin:2px 0; }
 .commerce-form label:first-of-type, .commerce-form label:nth-of-type(2), .commerce-form p, .commerce-form>div { grid-column:1/-1; }
 .commerce-form label:first-of-type { display:flex; align-items:center; flex-direction:row; color:inherit; }
 .commerce-form label:first-of-type input[type=checkbox] { width:17px; min-height:17px; height:17px; }
+
+.list-pager { display:flex; flex-wrap:wrap; align-items:center; gap:12px 20px; margin:18px 0; font-size:13px; color:var(--muted); }
+.panel > .list-pager { margin:0; padding:16px 22px; border-top:1px solid var(--line); }
+.list-pager .pager-caption { margin-right:auto; }
+.list-pager label,.list-pager nav { display:flex; flex-wrap:wrap; align-items:center; margin:0; gap:8px; }
+.list-pager nav { gap:4px; }
+.wrap .list-pager select { margin:0; min-height:34px; height:34px; width:76px; padding-block:4px; background-color:var(--surface); }
+.list-pager nav a { display:inline-flex; justify-content:center; align-items:center; min-width:34px; height:34px; padding:0 7px; border-radius:8px; text-decoration:none; color:var(--text); font-weight:600; }
+.list-pager nav a:hover { background:var(--surface-2); }
+.list-pager nav a[aria-current] { background:var(--text); color:var(--surface); }
+@media(max-width:650px) {
+  .panel > .list-pager { padding:14px; }
+  .list-pager { gap:12px; justify-content:space-between; }
+  .list-pager nav { width:100%; justify-content:center; gap:2px; }
+}

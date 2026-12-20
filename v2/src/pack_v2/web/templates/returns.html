@@ -42,7 +42,7 @@
     </table></div></div>
   </section>
   {% else %}<section class="panel returns-empty"><p class="muted">{% if q %}Под выбранными условиями возвратов нет.{% else %}Возвратов к выдаче нет.{% endif %}</p></section>{% endfor %}
-  <div class="catalog-pagination"><span>Возвратов: {{ result.total }} · Страница {{ result.page }} из {{ result.pages }}</span><div>{% if result.page > 1 %}<a class="btn" href="{{ page_url(result.page-1) }}">Назад</a>{% endif %}{% if result.page < result.pages %}<a class="btn" href="{{ page_url(result.page+1) }}">Ещё</a>{% endif %}</div></div>
+  {{ pager(result.page, result.pages, 'Возвратов: '~result.total) }}
   {% else %}
   <section class="panel returns-scanner-panel">
     <div class="returns-scanner-heading"><label for="return-sticker">{{ icon('scan') }} Стикер отправления или возврата</label><span class="scanner-ready"><i></i> Сканер готов</span></div>
@@ -52,16 +52,18 @@
   <section class="panel returns-create">
     <div class="returns-create-controls"><label>Дата получения · МСК<input type="date" data-return-day name="day" value="{{ selected_day }}" max="{{ today }}" aria-label="Дата получения" required></label><button class="btn primary" type="button" data-return-daily disabled>Составить акт</button><span class="muted small" data-return-preview role="status"></span></div>
   </section>
-  <section class="returns-acts" id="return-acts"><div class="returns-group-heading"><h2>Ожидают подтверждения <span class="returns-count">{{ acts|length }}</span></h2></div>
-    {% for act in acts %}<article class="panel returns-act-card" data-act-card="{{ act.id }}">
+  <section class="returns-acts" id="return-acts"><div class="returns-group-heading"><h2>Ожидают подтверждения <span class="returns-count">{{ acts.total }}</span></h2></div>
+    {% for act in acts['items'] %}<article class="panel returns-act-card" data-act-card="{{ act.id }}">
       <div><h3>Акт №{{ act.sequence }} · {{ act.day[8:10] }}.{{ act.day[5:7] }}.{{ act.day[:4] }}</h3><p class="muted small">{{ act.account_title }} · Создал: {{ act.created_by }}</p></div>
       <div class="returns-act-progress"><span class="muted small" data-act-progress>Отмечено {{ act.marked }} из {{ act.total }}</span><progress max="{{ act.total }}" value="{{ act.marked }}" aria-label="Приёмка акта {{ act.sequence }}"></progress></div>
       <a class="btn" href="/returns/acts/{{ act.id }}">Открыть акт {{ icon('arrow') }}</a>
     </article>{% else %}<div class="panel returns-empty"><p class="muted">Неподтверждённых актов нет.</p></div>{% endfor %}
   </section>
+  {{ pager(acts.page,acts.pages) }}
   {% include '_return_dialog.html' %}
-  {% if review.total %}<details class="panel returns-policy"><summary>Требуют подтверждения получения · {{ review.total }}</summary>
+  {% if review.total %}<details class="panel returns-policy" {{ 'open' if request.query_params.get('review_page') }}><summary>Требуют подтверждения получения · {{ review.total }}</summary>
     {% for row in review['items'] %}<div class="returns-review-row"><div><b class="shipment-number">{{ row.posting_number }}</b><div class="muted small">{{ row.account_title }} · {{ row.external_id }}</div></div><button class="btn small" type="button" data-return-receive="{{ row.id }}" data-observed="{{ row.observed_at }}">Подтвердить получение</button></div>{% endfor %}
+    {% if review.pages>1 %}{{ pager(review.page,review.pages,'','review_page') }}{% endif %}
   </details>{% endif %}
   {% endif %}
 </section>

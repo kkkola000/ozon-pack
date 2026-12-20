@@ -4,6 +4,7 @@ from fastapi import Request
 
 from pack_v2.modules.identity.public import ROLES, SECTION_LABELS, Authenticated
 from pack_v2.shared.document_basis import document_basis
+from pack_v2.web.pagination import SIZES, links, page_size
 
 NAV = (
     ("pack", "Сборка", "/pack"),
@@ -55,6 +56,9 @@ def render(request: Request, template: str, *, saved: Authenticated | None = Non
         name=template,
         context={
             "user": user,
+            "page_links": links,
+            "page_sizes": SIZES,
+            "current_size": page_size(request),
             "csrf": saved.csrf_token if saved else "",
             "roles": ROLES,
             "nav": [v for v in NAV if user and user.can(v[0])],

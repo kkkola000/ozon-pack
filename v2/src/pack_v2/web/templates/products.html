@@ -82,9 +82,9 @@
         <td><a class="btn small" href="{{ href }}">Открыть</a></td>
       </tr>
     {% else %}<tr><td colspan="5" class="muted">Товары по выбранным условиям не найдены. Добавьте кабинет или обновите каталог.</td></tr>{% endfor %}</tbody>
-  </table></div><div class="catalog-pagination"><span>Товаров: {{ result.total }} · Страница {{ result.page }} из {{ result.pages }}</span><div>{% if result.page>1 %}<a class="btn" href="{{ url(page=result.page-1) }}">Назад</a>{% endif %}{% if result.page<result.pages %}<a class="btn" href="{{ url(page=result.page+1) }}">Ещё</a>{% endif %}</div></div></section>
+  </table></div>{{ pager(result.page, result.pages, 'Товаров: '~result.total) }}</section>
   {% endif %}
-  {% if tab=='match' and view in ('new','skipped') %}<div class="catalog-pagination"><span>Страница {{ result.page }} из {{ result.pages }}</span><div>{% if result.page>1 %}<a class="btn" href="{{ url(page=result.page-1) }}">Назад</a>{% endif %}{% if result.page<result.pages %}<a class="btn" href="{{ url(page=result.page+1) }}">Ещё</a>{% endif %}</div></div>{% endif %}
+  {% if tab=='match' and view in ('new','skipped') %}{{ pager(result.page,result.pages) }}{% endif %}
   {% if user.can('settings') %}{{ picker(accounts) }}{% endif %}
 </section>
 {% endblock %}

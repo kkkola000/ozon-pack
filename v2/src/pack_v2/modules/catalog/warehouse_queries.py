@@ -268,7 +268,17 @@ def totals(tx, *, account_ids=()):
 
 
 def listing(
-    tx, *, query="", account_ids=(), state="all", kind="all", page=1, linked_only=False, link_state="all"
+    tx,
+    *,
+    query="",
+    account_ids=(),
+    state="all",
+    kind="all",
+    page=1,
+    size=30,
+    targets=None,
+    linked_only=False,
+    link_state="all",
 ):
     union, product_filter, cond = _selection(
         query=query,
@@ -277,9 +287,11 @@ def listing(
         kind=kind,
         link_state="linked" if linked_only else link_state,
     )
+    if targets is not None:
+        union = select(union).where(union.c.id.in_(targets)).subquery()
     total = tx.scalar(select(func.count()).select_from(union))
     selected = tx.execute(
-        select(union).order_by(union.c.created_at.desc(), union.c.id).offset((page - 1) * 30).limit(30)
+        select(union).order_by(union.c.created_at.desc(), union.c.id).offset((page - 1) * size).limit(size)
     ).all()
     products = list(
         tx.scalars(select(Product).where(Product.id.in_([r.id for r in selected if r.warehouse])))
@@ -307,7 +319,7 @@ def listing(
         "items": [index[str(r.id)] for r in selected],
         "total": total,
         "page": page,
-        "pages": max(1, (total + 29) // 30),
+        "pages": max(1, (total + size - 1) // size),
         "offer_count": tx.scalar(
             select(func.count())
             .select_from(Offer)
@@ -321,9 +333,9 @@ def listing(
     }
 
 
-def suggestions(tx, *, account_ids=(), query="", view="new", page=1):
+def suggestions(tx, *, account_ids=(), query="", view="new", page=1, size=30):
     if view != "skipped":
-        return exact_suggestions(tx, account_ids=account_ids, query=query, page=page)
+        return exact_suggestions(tx, account_ids=account_ids, query=query, page=page, size=size)
     normalized = func.lower(func.trim(Offer.article))
     # Exclusions survive archival/disappearance, so an administrator can undo them.
     eligible = select(LinkSkip.article.label("article"))
@@ -342,7 +354,9 @@ def suggestions(tx, *, account_ids=(), query="", view="new", page=1):
     articles = eligible.subquery()
     total = tx.scalar(select(func.count()).select_from(articles))
     values = list(
-        tx.scalars(select(articles.c.article).order_by(articles.c.article).offset((page - 1) * 30).limit(30))
+        tx.scalars(
+            select(articles.c.article).order_by(articles.c.article).offset((page - 1) * size).limit(size)
+        )
     )
     offers = list(
         tx.scalars(
@@ -367,10 +381,10 @@ def suggestions(tx, *, account_ids=(), query="", view="new", page=1):
                 "different_codes": len(code_sets) > 1,
             }
         )
-    return {"items": groups, "total": total, "page": page, "pages": max(1, (total + 29) // 30)}
+    return {"items": groups, "total": total, "page": page, "pages": max(1, (total + size - 1) // size)}
 
 
-def exact_suggestions(tx, *, account_ids=(), query="", page=1):
+def exact_suggestions(tx, *, account_ids=(), query="", page=1, size=30):
     """Group cards by one shared identifier and merge identical sets of cards."""
     eligible = (
         select(Offer.id, Offer.account_id, Offer.product_id, Offer.article)
@@ -429,8 +443,8 @@ def exact_suggestions(tx, *, account_ids=(), query="", page=1):
         tx.execute(
             select(unique)
             .order_by(unique.c.article, unique.c.barcode, unique.c.offer_ids)
-            .offset((page - 1) * 30)
-            .limit(30)
+            .offset((page - 1) * size)
+            .limit(size)
         )
     )
     ids = {oid for group in selected for oid in group.offer_ids}
@@ -454,4 +468,4 @@ def exact_suggestions(tx, *, account_ids=(), query="", page=1):
                 "different_codes": not group.barcode and len(code_sets) > 1,
             }
         )
-    return {"items": groups, "total": total, "page": page, "pages": max(1, (total + 29) // 30)}
+    return {"items": groups, "total": total, "page": page, "pages": max(1, (total + size - 1) // size)}

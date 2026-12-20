@@ -1,0 +1,17 @@
+{% macro pager(current, pages, caption='', param='page') -%}
+{% set p = page_links(request,current,pages,param) %}
+<div class="list-pager" data-list-pager data-page="{{ p.page }}" data-pages="{{ p.pages }}">
+  {% if caption %}<span class="pager-caption">{{ caption }}</span>{% endif %}
+  <label>На странице<select data-page-size aria-label="Количество на странице">
+    {% for n in page_sizes %}<option value="{{ n }}" {{ 'selected' if n==current_size }}>{{ n }}</option>{% endfor %}
+  </select></label>
+  <nav aria-label="Страницы">
+    {% if p.page>1 %}<a href="{{ p.href(p.page-1) }}" aria-label="Предыдущая страница">‹</a>{% endif %}
+    {% for n in p.numbers %}
+      {% if not loop.first and n>loop.previtem+1 %}<span>…</span>{% endif %}
+      <a href="{{ p.href(n) }}" aria-label="Страница {{ n }}" {% if n==p.page %}aria-current="page"{% endif %}>{{ n }}</a>
+    {% endfor %}
+    {% if p.page<p.pages %}<a href="{{ p.href(p.page+1) }}" aria-label="Следующая страница">›</a>{% endif %}
+  </nav>
+</div>
+{%- endmacro %}

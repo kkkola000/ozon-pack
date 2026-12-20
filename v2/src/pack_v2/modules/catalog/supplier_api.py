@@ -9,10 +9,13 @@ from sqlalchemy import func, select
 
 from pack_v2.shared.errors import Conflict, DomainError
 from pack_v2.web.deps import manager
+from pack_v2.web.pagination import page_size
 from pack_v2.web.query import msk
 from pack_v2.web.views import render
 
-from . import supplier_feed
+from . import supplier_feed, warehouse_queries
+from .commerce import enrich
+from .locking import lock
 from .models import Offer, Product, Supplier, SupplierLine
 from .supplier_feed import FIELDS, LIMIT
 from .suppliers import index, matches, read, snapshot
@@ -40,9 +43,8 @@ def view(
 ):
     saved = access(request)
     catalog = request.app.state.catalog
+    size = page_size(request)
     result = {}
-    if tab == "list":
-        result = catalog.workspace.listing(saved.user, state="active", query=q, page=page)
     with catalog.db.transaction(saved.user) as tx:
         sources = {str(s.id): s for s in tx.scalars(select(Supplier).order_by(Supplier.title))}
         if sid and sid not in sources:
@@ -52,6 +54,12 @@ def view(
         pending = base & SupplierLine.target.is_(None)
         count = tx.scalar(select(func.count()).select_from(SupplierLine).where(pending))
         if tab == "list":
+            lock(tx, shared=True)
+            targets = select(SupplierLine.target).where(base, SupplierLine.target.is_not(None))
+            result = warehouse_queries.listing(
+                tx, query=q.strip(), state="active", page=page, size=size, targets=targets
+            )
+            enrich(tx, result["items"], saved.user, ())
             items = {UUID(i["id"] or i["offer_id"]): i for i in result["items"]}
             for item in items.values():
                 item["prices"] = []
@@ -62,13 +70,15 @@ def view(
             ):
                 items[line.target]["prices"].append((sources[str(line.supplier)].title, line.data))
         elif tab == "match":
+            pages = max(1, (count + size - 1) // size)
+            page = min(page, pages)
             lines = list(
                 tx.scalars(
                     select(SupplierLine)
                     .where(pending)
                     .order_by(SupplierLine.supplier, SupplierLine.key)
-                    .offset((page - 1) * 30)
-                    .limit(30)
+                    .offset((page - 1) * size)
+                    .limit(size)
                 )
             )
             idx = index(tx)
@@ -80,7 +90,7 @@ def view(
                     select(model.id, model.name, model.article).where(model.id.in_(keys))
                 ):
                     labels[key] = f"{name} · {article or '—'} · {str(key)[:8]}"
-            result = dict(choices=choices, labels=labels, pages=max(1, (count + 29) // 30))
+            result = dict(choices=choices, labels=labels, pages=pages)
         return render(
             request,
             "replenishment.html",
@@ -201,13 +211,16 @@ def match(
     key: str = Form(),
     target: UUID = Form(),
     selected: str = Form(""),
+    page: int = Form(1, ge=1, le=10000),
 ):
     saved = access(request, csrf)
     with request.app.state.db.transaction(saved.user) as tx:
         checked(tx, sid, revision, True)
         line = tx.get(SupplierLine, (sid, key))
-        if not line or line.target or target not in matches(index(tx), line.data):
+        lock(tx, shared=True)
+        active, _, _ = warehouse_queries._selection(state="active")
+        if not line or line.target or not tx.scalar(select(active.c.id).where(active.c.id == target)):
             raise Conflict("Проверьте совпадение и обновите страницу")
         line.target = target
         line.manual = True
-    return RedirectResponse(url("match", selected), 303)
+    return RedirectResponse(url("match", selected, page=page), 303)

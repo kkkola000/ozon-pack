@@ -455,3 +455,54 @@ def test_replenishment_warehouse_popover(theme_page, db):
     expect(tip).to_contain_text("Москва")
     stock.locator(".supplier-stock").hover()
     expect(tip).not_to_be_visible()
+
+
+def test_manual_supplier_picker(theme_page, db):
+    from uuid import uuid4
+
+    from pack_v2.modules.catalog.models import Product, Supplier, SupplierLine
+
+    sid = uuid4()
+    with db.transaction() as tx:
+        tx.add(Product(name="Мой товар", article="LOCAL-123"))
+        tx.add(Supplier(id=sid, title="Vendor", config={}, revision=uuid4()))
+        tx.flush()
+        tx.add(
+            SupplierLine(
+                supplier=sid,
+                key="x",
+                target=None,
+                manual=False,
+                data={"article": "External", "barcode": "", "stock": "В наличии"},
+            )
+        )
+    page = theme_page
+    page.goto("http://testserver/replenishment?tab=match")
+    page.get_by_role("button", name="Выбрать вручную").click()
+    dialog = page.locator("[data-supplier-picker]")
+    dialog.locator("input").fill("LOCAL-123")
+    dialog.get_by_role("button", name="Мой товар · LOCAL-123").click(timeout=5000)
+    expect(page.locator("select[name=target] option:checked")).to_have_text("Мой товар · LOCAL-123")
+    page.get_by_role("button", name="Сопоставить", exact=True).click()
+    expect(page.locator("[data-find-product]")).to_have_count(0)
+    page.goto("http://testserver/replenishment")
+    expect(page.locator(".supply tbody")).to_contain_text("External")
+
+
+def test_list_pager(theme_page, db, client):
+    from pack_v2.modules.catalog.models import Product
+
+    with db.transaction() as tx:
+        tx.add_all([Product(name=f"PagerItem {i}") for i in range(108)])
+    page = theme_page
+    page.context.add_cookies(
+        [{"name": k, "value": v, "url": "http://testserver/"} for k, v in client.cookies.items()]
+    )
+    page.goto("http://testserver/products?q=PagerItem")
+    rows = page.locator("[data-product-select]")
+    expect(rows).to_have_count(20)
+    page.locator("[data-page-size]").select_option("10")
+    expect(rows).to_have_count(10)
+    page.get_by_role("link", name="Страница 3", exact=True).click(timeout=5000)
+    expect(page.locator(".list-pager [aria-current]")).to_have_text("3")
+    assert "q=PagerItem" in page.url

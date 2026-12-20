@@ -7,6 +7,7 @@ from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 
 from pack_v2.shared.errors import DomainError
 from pack_v2.web.deps import check_csrf, current
+from pack_v2.web.pagination import page_size
 from pack_v2.web.query import SHIPMENT_STATES, SYNC_STATUSES, AccountFilter, DayFilter, msk
 from pack_v2.web.views import render
 
@@ -68,7 +69,11 @@ def build_router():
                 + urlencode({key: value for key, value in params.items() if value not in (None, "")})
             )
 
-        result = service.listing(saved.user, account_id, **filters) if account_id else None
+        result = (
+            service.listing(saved.user, account_id, size=page_size(request), **filters)
+            if account_id
+            else None
+        )
         sync = service.status(saved.user, account_id) if account_id else None
         today = datetime.now(MSK).date()
         first = today.replace(day=1)

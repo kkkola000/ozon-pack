@@ -119,3 +119,6 @@ button.balance-row:not(:disabled):hover span:last-child { text-decoration:underl
 .supply .supplier-stock { cursor:default; font-size:13px; }
 .supply .supplier-stock span { min-width:0; white-space:normal; overflow-wrap:anywhere; }
 .supply .supplier-stock span:last-child { font-weight:600; }
+[data-supplier-picker] input { width:100%; }
+[data-supplier-picker] [data-options] { display:grid; gap:6px; margin-bottom:14px; }
+[data-supplier-picker] [data-options] button { justify-content:flex-start; height:auto; white-space:normal; text-align:left; overflow-wrap:anywhere; }

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pack_v2.integrations.contracts import MARKET_TITLES
 from pack_v2.shared.errors import DomainError
 from pack_v2.web.deps import check_csrf, current
+from pack_v2.web.pagination import page_size
 from pack_v2.web.query import AccountFilter, DayFilter, SyncRequest, msk
 from pack_v2.web.views import render
 
@@ -87,6 +88,7 @@ def build_router():
         state: str = "pickup",
         q: Annotated[str, Query(max_length=256)] = "",
         page: Annotated[int, Query(ge=1, le=10000)] = 1,
+        review_page: Annotated[int, Query(ge=1, le=10000)] = 1,
         tab: str | None = None,
         day: DayFilter = None,
     ):
@@ -105,7 +107,9 @@ def build_router():
             raise DomainError("Проверьте вкладку возвратов")
         accounts = list(service.accounts(saved.user).values())
         counts = service.workspace_counts(saved.user, selected_day)
-        result = service.listing(saved.user, account_id=account_id, state="pickup", query=q, page=page)
+        result = service.listing(
+            saved.user, account_id=account_id, state="pickup", query=q, page=page, size=page_size(request)
+        )
         groups = [
             {
                 "account": account,
@@ -125,8 +129,12 @@ def build_router():
             counts=counts,
             selected_day=selected_day.isoformat(),
             selected_tab=selected_tab,
-            acts=service.acts(saved.user, account_id=account_id),
-            review=service.listing(saved.user, account_id=account_id, state="unknown")
+            acts=service.acts(saved.user, account_id=account_id, page=page, size=page_size(request))
+            if selected_tab == "acceptance"
+            else None,
+            review=service.listing(
+                saved.user, account_id=account_id, state="unknown", page=review_page, size=page_size(request)
+            )
             if selected_tab == "acceptance"
             else None,
             accounts=accounts,
