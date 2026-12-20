@@ -38,6 +38,17 @@ def parse(data, config, *, exchange=None):
             if ident and name:
                 names[ident] = name
         config[key] = names
+    groups = dict(config.get("groups", {}))
+    stack = [(node, "") for node in root.findall(".//Классификатор/Группы/Группа")]
+    while stack:
+        node, parent = stack.pop()
+        ident = field(node, "Ид")
+        if not ident or len(ident) > 256:
+            continue
+        groups[ident] = [field(node, "Наименование") or ident, field(node, "ИдРодителя") or parent]
+        stack.extend((child, ident) for child in node.findall("Группы/Группа"))
+    if groups:
+        config["groups"] = groups
     changes = {}
     for path in (".//Товары/Товар", ".//Предложения/Предложение"):
         for node in root.findall(path):
@@ -49,6 +60,9 @@ def parse(data, config, *, exchange=None):
                 values.update(deleted=True, balances={}, prices={})
                 continue
             values["deleted"] = False
+            if node.find("Группы") is not None:
+                ids = [(n.text or "").strip() for n in node.findall("Группы/Ид")]
+                values["groups"] = list(dict.fromkeys(i for i in ids if i and len(i) <= 256))
             for key, tag in (("name", "Наименование"), ("article", "Артикул")):
                 if field(node, tag):
                     values[key] = field(node, tag)
@@ -114,6 +128,8 @@ def parse(data, config, *, exchange=None):
         config["catalog_scopes"] = scopes
         for node in catalog.findall("Товары/Товар"):
             values = changes[field(node, "Ид")]
+            if scopes[scope]:
+                values.setdefault("groups", [])
             values.update(catalog_scope=scope, catalog_batch=snapshot, catalog_deleted=values["deleted"])
     return changes
 

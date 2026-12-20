@@ -614,3 +614,55 @@ def test_replenishment_badges_align(theme_page, db, client):
     expect(badges).to_have_count(1)
     page.goto("http://testserver/replenishment")
     expect(badges).to_have_count(1)
+
+
+def test_replenishment_groups(theme_page, db):
+    from uuid import uuid4
+
+    from pack_v2.modules.catalog.commerce import import_xml
+    from pack_v2.modules.catalog.models import CommerceSettings, Product, Supplier, SupplierLine
+
+    sid = uuid4()
+    with db.transaction() as tx:
+        cfg = {}
+        import_xml(
+            tx,
+            """<КоммерческаяИнформация xmlns="urn:1C">
+        <Классификатор><Группы><Группа><Ид>root</Ид><Наименование>Коляски</Наименование>
+        <Группы><Группа><Ид>child</Ид><Наименование>Прогулочные</Наименование></Группа></Группы>
+        </Группа></Группы></Классификатор>
+        <Каталог><Товары>
+        <Товар><Ид>one</Ид><Наименование>Model One</Наименование><Группы><Ид>child</Ид></Группы></Товар>
+        <Товар><Ид>two</Ид><Наименование>Model Two</Наименование><Группы><Ид>root</Ид></Группы></Товар>
+        <Товар><Ид>three</Ид><Наименование>Model Three</Наименование></Товар>
+        </Товары></Каталог></КоммерческаяИнформация>""".encode(),
+            cfg,
+        )
+        import_xml(
+            tx,
+            """<КоммерческаяИнформация><ПакетПредложений><Предложения>
+        <Предложение><Ид>one</Ид><Количество>5</Количество></Предложение>
+        </Предложения></ПакетПредложений></КоммерческаяИнформация>""".encode(),
+            cfg,
+        )
+        tx.add(CommerceSettings(id=1, config=cfg))
+        tx.add(Supplier(id=sid, title="Samples", config={}, revision=uuid4()))
+        tx.flush()
+        from sqlalchemy import select
+
+        for product in tx.scalars(select(Product).where(Product.name.like("Model %"))):
+            tx.add(SupplierLine(supplier=sid, target=product.id, key=product.name, manual=False, data={}))
+    page = theme_page
+    page.goto(f"http://testserver/replenishment?sid={sid}")
+    rows = page.locator(".supply-list tbody tr")
+    group = page.locator("select[name=group]")
+    expect(rows).to_have_count(3)
+    expect(group.locator("option")).to_have_text(["Все группы", "Коляски", "Коляски / Прогулочные"])
+    group.select_option("root")
+    expect(rows).to_have_count(2)
+    group.select_option("child")
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text("Model One")
+    page.locator(".supply-chips").get_by_text("Коляски / Прогулочные").click(timeout=5000)
+    expect(rows).to_have_count(3)
+    expect(page.locator("select[name=sid]")).to_have_value(str(sid))

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Form, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import Numeric, case, delete, func, select, true
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import aliased
 
 from pack_v2.shared.errors import Conflict, DomainError
 from pack_v2.web.deps import manager
@@ -18,7 +19,16 @@ from pack_v2.web.views import render
 from . import stock_norms, supplier_feed, warehouse_queries
 from .commerce import display, enrich
 from .locking import lock
-from .models import CommerceItem, Offer, Product, StockNorm, Supplier, SupplierLine, SupplyArchive
+from .models import (
+    CommerceItem,
+    CommerceSettings,
+    Offer,
+    Product,
+    StockNorm,
+    Supplier,
+    SupplierLine,
+    SupplyArchive,
+)
 from .supplier_feed import FIELDS, LIMIT
 from .suppliers import index, matches, read, snapshot
 
@@ -40,6 +50,7 @@ def view(
     request: Request,
     tab: Literal["list", "settings", "match", "norms", "archive"] = "list",
     sid: str = "",
+    group: str = Query("", max_length=256),
     q: str = Query("", max_length=256),
     sort: Literal["default", "name", "price", "stock", "need"] = "name",
     need: Literal["all", "buy", "enough", "unset"] = "all",
@@ -73,6 +84,7 @@ def view(
                 need,
                 page,
                 size,
+                group=group,
                 archived=tab == "archive",
             )
             page = result["page"]
@@ -107,6 +119,7 @@ def view(
             sources=sources,
             src=sources.get(sid),
             sid=sid,
+            group=group,
             tab=tab,
             q=q,
             sort=sort,
@@ -269,7 +282,7 @@ def stock_totals():
     )
 
 
-def supply_list(tx, user, sources, base, query, sort, direction, need, page, size, *, archived):
+def supply_list(tx, user, sources, base, query, sort, direction, need, page, size, *, group, archived):
     active, _, _ = warehouse_queries._selection(query=query, state="active")
     stmt = (
         select(active, SupplierLine)
@@ -278,6 +291,9 @@ def supply_list(tx, user, sources, base, query, sort, direction, need, page, siz
     )
     hidden = select(SupplyArchive.target).where(SupplyArchive.target == active.c.id).exists()
     stmt = stmt.where(hidden if archived else ~hidden)
+    groups, members = supply_groups(tx, stmt, active, group)
+    if group:
+        stmt = stmt.where(active.c.id.in_(members))
     totals = stock_totals()
     norm = StockNorm.quantity
     shortage = case(
@@ -328,7 +344,7 @@ def supply_list(tx, user, sources, base, query, sort, direction, need, page, siz
                 prices=[(sources[str(line.supplier)].title, line.data)],
             )
         )
-    return dict(items=result, pages=pages, page=page, total=total)
+    return dict(items=result, pages=pages, page=page, total=total, groups=groups)
 
 
 def money(value):
@@ -396,7 +412,47 @@ def archive_products(
     params = {
         k: v
         for k, v in request.query_params.items()
-        if k in ("sid", "q", "sort", "direction", "need", "page", "page_size")
+        if k in ("sid", "group", "q", "sort", "direction", "need", "page", "page_size")
     }
     params["tab"] = "archive" if operation == "restore" else "list"
     return RedirectResponse("/replenishment?" + urlencode(params), 303)
+
+
+def supply_groups(tx, stmt, active, selected):
+    """Resolve CommerceML groups for the visible supplier scope, including variant parents."""
+    settings = tx.get(CommerceSettings, 1)
+    tree = settings.config.get("groups", {}) if settings else {}
+    parent = aliased(CommerceItem)
+    target = func.coalesce(CommerceItem.product_id, Offer.product_id, CommerceItem.offer_id)
+    ids = func.coalesce(CommerceItem.payload["groups"], parent.payload["groups"])
+    membership = (
+        select(target.label("target"), func.jsonb_array_elements_text(ids).label("gid"))
+        .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
+        .outerjoin(
+            parent,
+            (func.strpos(CommerceItem.external_id, "#") > 0)
+            & (parent.external_id == func.split_part(CommerceItem.external_id, "#", 1)),
+        )
+        .where(CommerceItem.payload["deleted"].astext.is_distinct_from("true"))
+        .subquery()
+    )
+    visible = stmt.with_only_columns(active.c.id, maintain_column_froms=True)
+    used = tx.scalars(select(membership.c.gid).where(membership.c.target.in_(visible)).distinct())
+    labels = {}
+    descendants = []
+    for gid in used:
+        chain = []
+        key = gid
+        while key and key not in chain and len(chain) < 64:
+            chain.append(key)
+            key = tree.get(key, ("", ""))[1]
+        if selected in chain:
+            descendants.append(gid)
+        path = []
+        for key in reversed(chain):
+            path.append(tree.get(key, (key, ""))[0])
+            labels[key] = " / ".join(path)
+    if selected and selected not in labels:
+        labels[selected] = tree.get(selected, (selected, ""))[0]
+    options = dict(sorted(labels.items(), key=lambda pair: pair[1].casefold()))
+    return options, select(membership.c.target).where(membership.c.gid.in_(descendants))
