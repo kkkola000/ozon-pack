@@ -634,7 +634,9 @@ def test_replenishment_groups(theme_page, db):
         <Каталог><Товары>
         <Товар><Ид>one</Ид><Наименование>Model One</Наименование><Группы><Ид>child</Ид></Группы></Товар>
         <Товар><Ид>two</Ид><Наименование>Model Two</Наименование><Группы><Ид>root</Ид></Группы></Товар>
-        <Товар><Ид>three</Ид><Наименование>Model Three</Наименование></Товар>
+        <Товар><Ид>three</Ид><Наименование>Model Three</Наименование>
+        <Группы><Группа><Ид>c01e8e3e-d1ae-11eb-80a1-94085327b448</Ид>
+        <Наименование>Anex</Наименование></Группа></Группы></Товар>
         </Товары></Каталог></КоммерческаяИнформация>""".encode(),
             cfg,
         )
@@ -657,7 +659,10 @@ def test_replenishment_groups(theme_page, db):
     rows = page.locator(".supply-list tbody tr")
     group = page.locator("select[name=group]")
     expect(rows).to_have_count(3)
-    expect(group.locator("option")).to_have_text(["Все группы", "Коляски", "Коляски / Прогулочные"])
+    expect(group.locator("option")).to_have_text(["Все группы", "Anex", "Коляски", "Коляски / Прогулочные"])
+    group.select_option(label="Anex")
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text("Model Three")
     group.select_option("root")
     expect(rows).to_have_count(2)
     group.select_option("child")

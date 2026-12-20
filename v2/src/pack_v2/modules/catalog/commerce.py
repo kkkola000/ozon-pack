@@ -47,8 +47,6 @@ def parse(data, config, *, exchange=None):
             continue
         groups[ident] = [field(node, "Наименование") or ident, field(node, "ИдРодителя") or parent]
         stack.extend((child, ident) for child in node.findall("Группы/Группа"))
-    if groups:
-        config["groups"] = groups
     changes = {}
     for path in (".//Товары/Товар", ".//Предложения/Предложение"):
         for node in root.findall(path):
@@ -62,6 +60,17 @@ def parse(data, config, *, exchange=None):
             values["deleted"] = False
             if node.find("Группы") is not None:
                 ids = [(n.text or "").strip() for n in node.findall("Группы/Ид")]
+                for entry in node.findall("Группы/Группа"):
+                    gid = field(entry, "Ид")
+                    if not gid or len(gid) > 256:
+                        continue
+                    ids.append(gid)
+                    # Inline labels fill gaps without flattening the classifier hierarchy.
+                    if gid not in groups or groups[gid][0] == gid:
+                        groups[gid] = [
+                            field(entry, "Наименование") or gid,
+                            field(entry, "ИдРодителя") or groups.get(gid, ("", ""))[1],
+                        ]
                 values["groups"] = list(dict.fromkeys(i for i in ids if i and len(i) <= 256))
             for key, tag in (("name", "Наименование"), ("article", "Артикул")):
                 if field(node, tag):
@@ -131,6 +140,8 @@ def parse(data, config, *, exchange=None):
             if scopes[scope]:
                 values.setdefault("groups", [])
             values.update(catalog_scope=scope, catalog_batch=snapshot, catalog_deleted=values["deleted"])
+    if groups:
+        config["groups"] = groups
     return changes
 
 
