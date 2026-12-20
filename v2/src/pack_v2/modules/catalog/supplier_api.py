@@ -1,11 +1,12 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Form, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import Numeric, case, func, select, true
 
 from pack_v2.shared.errors import Conflict, DomainError
 from pack_v2.web.deps import manager
@@ -16,7 +17,7 @@ from pack_v2.web.views import render
 from . import supplier_feed, warehouse_queries
 from .commerce import enrich
 from .locking import lock
-from .models import Offer, Product, Supplier, SupplierLine
+from .models import CommerceItem, Offer, Product, Supplier, SupplierLine
 from .supplier_feed import FIELDS, LIMIT
 from .suppliers import index, matches, read, snapshot
 
@@ -39,6 +40,10 @@ def view(
     tab: Literal["list", "settings", "match"] = "list",
     sid: str = "",
     q: str = Query("", max_length=256),
+    stock: Literal["all", "gt", "lt", "zero"] = "all",
+    qty: str = Query("0", pattern=r"^-?[0-9]{1,15}([.,][0-9]{1,6})?$"),
+    sort: Literal["default", "name", "price", "stock"] = "default",
+    direction: Literal["asc", "desc"] = "asc",
     page: int = Query(1, ge=1, le=10000),
 ):
     saved = access(request)
@@ -55,20 +60,20 @@ def view(
         count = tx.scalar(select(func.count()).select_from(SupplierLine).where(pending))
         if tab == "list":
             lock(tx, shared=True)
-            targets = select(SupplierLine.target).where(base, SupplierLine.target.is_not(None))
-            result = warehouse_queries.listing(
-                tx, query=q.strip(), state="active", page=page, size=size, targets=targets
+            result = supply_list(
+                tx,
+                saved.user,
+                sources,
+                base,
+                q.strip(),
+                stock,
+                Decimal(qty.replace(",", ".")),
+                sort,
+                direction,
+                page,
+                size,
             )
-            enrich(tx, result["items"], saved.user, ())
-            items = {UUID(i["id"] or i["offer_id"]): i for i in result["items"]}
-            for item in items.values():
-                item["prices"] = []
-            for line in tx.scalars(
-                select(SupplierLine)
-                .where(base, SupplierLine.target.in_(items.keys()))
-                .order_by(SupplierLine.supplier, SupplierLine.key)
-            ):
-                items[line.target]["prices"].append((sources[str(line.supplier)].title, line.data))
+            page = result["page"]
         elif tab == "match":
             pages = max(1, (count + size - 1) // size)
             page = min(page, pages)
@@ -102,6 +107,10 @@ def view(
             sid=sid,
             tab=tab,
             q=q,
+            stock=stock,
+            qty=qty,
+            sort=sort,
+            direction=direction,
             page=page,
             result=result,
             count=count,
@@ -224,3 +233,77 @@ def match(
         line.target = target
         line.manual = True
     return RedirectResponse(url("match", selected, page=page), 303)
+
+
+def stock_totals():
+    # Mirror commerce.enrich: linked cards roll up to their product, variants replace the parent.
+    rows = (
+        select(
+            func.coalesce(CommerceItem.product_id, Offer.product_id, CommerceItem.offer_id).label("target"),
+            CommerceItem.external_id.label("ext"),
+            CommerceItem.payload["balances"].label("balances"),
+        )
+        .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
+        .where(CommerceItem.payload["deleted"].astext.is_distinct_from("true"))
+        .cte()
+    )
+    variant = rows.alias()
+    parent = (
+        select(1)
+        .where(
+            variant.c.target == rows.c.target,
+            func.strpos(variant.c.ext, "#") > 0,
+            func.split_part(variant.c.ext, "#", 1) == rows.c.ext,
+        )
+        .exists()
+    )
+    parts = func.jsonb_each_text(rows.c.balances).table_valued("key", "value")
+    return (
+        select(rows.c.target, func.sum(parts.c.value.cast(Numeric)).label("qty"))
+        .select_from(rows.join(parts, true()))
+        .where(~parent)
+        .group_by(rows.c.target)
+        .subquery()
+    )
+
+
+def supply_list(tx, user, sources, base, query, stock, qty, sort, direction, page, size):
+    active, _, _ = warehouse_queries._selection(query=query, state="active")
+    stmt = (
+        select(active, SupplierLine)
+        .join_from(active, SupplierLine, SupplierLine.target == active.c.id)
+        .where(base)
+    )
+    order = active.c.created_at
+    if stock != "all" or sort == "stock":
+        totals = stock_totals()
+        stmt = stmt.outerjoin(totals, totals.c.target == active.c.id)
+        amount = totals.c.qty
+        if stock != "all":
+            stmt = stmt.where({"gt": amount > qty, "lt": amount < qty, "zero": amount == 0}[stock])
+        if sort == "stock":
+            order = amount
+    if sort == "name":
+        stmt = stmt.outerjoin(Product, Product.id == active.c.id).outerjoin(Offer, Offer.id == active.c.id)
+        order = func.lower(func.coalesce(Product.name, Offer.name))
+    elif sort == "price":
+        # Keep original supplier text for display and put missing/non-numeric prices last.
+        raw = func.regexp_replace(SupplierLine.data["price"].astext, r"[[:space:]  ]", "", "g")
+        value = func.replace(func.regexp_replace(raw, "(₽|руб[.]?|RUB)$", "", "i"), ",", ".")
+        order = case((value.op("~")(r"^-?[0-9]{1,24}([.][0-9]{1,12})?$"), value.cast(Numeric)))
+    total = tx.scalar(select(func.count()).select_from(stmt.subquery()))
+    pages = max(1, (total + size - 1) // size)
+    page = min(page, pages)
+    primary = order.desc() if sort == "default" or direction == "desc" else order.asc()
+    selected = tx.execute(
+        stmt.order_by(primary.nulls_last(), active.c.id, SupplierLine.supplier, SupplierLine.key)
+        .offset((page - 1) * size)
+        .limit(size)
+    ).all()
+    items = warehouse_queries.page_items(tx, selected)
+    enrich(tx, list({row.id: item for row, item in zip(selected, items, strict=True)}.values()), user, ())
+    result = []
+    for row, item in zip(selected, items, strict=True):
+        line = row.SupplierLine
+        result.append(dict(item, prices=[(sources[str(line.supplier)].title, line.data)]))
+    return dict(items=result, pages=pages, page=page, total=total)

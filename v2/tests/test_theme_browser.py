@@ -466,6 +466,20 @@ def test_replenishment_warehouse_popover(theme_page, db):
     stock.locator(".supplier-stock").hover()
     expect(tip).not_to_be_visible()
 
+    page.locator("select[name=stock]").select_option("lt")
+    qty = page.locator("input[name=qty]")
+    expect(qty).to_be_visible()
+    expect(stock).to_have_count(0)
+    qty.fill("1")
+    expect(stock).to_have_count(1)
+    page.locator("select[name=sort]").select_option("price")
+    direction = page.locator("select[name=direction]")
+    expect(direction).to_be_visible()
+    direction.select_option("desc")
+    page.wait_for_url("**/*direction=desc*", timeout=5000)
+    expect(qty).to_have_value("1")
+    expect(page.locator("input[name=q]")).to_have_value("SKU-001")
+
 
 def test_manual_supplier_picker(theme_page, db):
     from uuid import uuid4

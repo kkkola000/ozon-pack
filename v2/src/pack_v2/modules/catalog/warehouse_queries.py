@@ -276,7 +276,6 @@ def listing(
     kind="all",
     page=1,
     size=30,
-    targets=None,
     linked_only=False,
     link_state="all",
 ):
@@ -287,12 +286,29 @@ def listing(
         kind=kind,
         link_state="linked" if linked_only else link_state,
     )
-    if targets is not None:
-        union = select(union).where(union.c.id.in_(targets)).subquery()
     total = tx.scalar(select(func.count()).select_from(union))
     selected = tx.execute(
         select(union).order_by(union.c.created_at.desc(), union.c.id).offset((page - 1) * size).limit(size)
     ).all()
+    return {
+        "items": page_items(tx, selected),
+        "total": total,
+        "page": page,
+        "pages": max(1, (total + size - 1) // size),
+        "offer_count": tx.scalar(
+            select(func.count())
+            .select_from(Offer)
+            .where(
+                or_(
+                    Offer.product_id.in_(select(Product.id).where(*product_filter)),
+                    (Offer.product_id.is_(None) & and_(True, *cond)),
+                )
+            )
+        ),
+    }
+
+
+def page_items(tx, selected):
     products = list(
         tx.scalars(select(Product).where(Product.id.in_([r.id for r in selected if r.warehouse])))
     )
@@ -315,22 +331,7 @@ def listing(
             "component_count": 0,
             "archived": o.archived is True,
         }
-    return {
-        "items": [index[str(r.id)] for r in selected],
-        "total": total,
-        "page": page,
-        "pages": max(1, (total + size - 1) // size),
-        "offer_count": tx.scalar(
-            select(func.count())
-            .select_from(Offer)
-            .where(
-                or_(
-                    Offer.product_id.in_(select(Product.id).where(*product_filter)),
-                    (Offer.product_id.is_(None) & and_(True, *cond)),
-                )
-            )
-        ),
-    }
+    return [index[str(r.id)] for r in selected]
 
 
 def suggestions(tx, *, account_ids=(), query="", view="new", page=1, size=30):

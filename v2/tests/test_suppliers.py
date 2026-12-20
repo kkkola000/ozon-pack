@@ -201,3 +201,42 @@ def test_unmatched_supplier_manual_link(client, owner, db):
     with db.transaction() as tx:
         updated = tx.get(SupplierLine, (supplier.id, line.key))
         assert updated.manual and updated.target == product.id and updated.data["stock"] == "12"
+
+
+def test_stock_and_price_filters(client, owner, db):
+    from pack_v2.modules.catalog.models import CommerceItem
+
+    login(client)
+    sid = uuid4()
+    with db.transaction() as tx:
+        tx.add(Supplier(id=sid, title="Supply", config={}, revision=uuid4()))
+        for name, qty, price in [("Alpha", "0", "1 200,50 ₽"), ("Beta", "2", "90"), ("Gamma", None, "—")]:
+            pid = uuid4()
+            tx.add(Product(id=pid, name=name))
+            tx.flush()
+            tx.add(SupplierLine(supplier=sid, target=pid, key=name, manual=False, data={"price": price}))
+            if qty:
+                tx.add(
+                    CommerceItem(external_id=name, product_id=pid, payload={"balances": {"A": qty, "B": qty}})
+                )
+
+    def names(params):
+        r = client.get("/replenishment?" + params)
+        assert r.status_code == 200
+        return re.findall(r"<strong>(Alpha|Beta|Gamma)</strong>", r.text)
+
+    assert names("stock=zero") == ["Alpha"]
+    assert names("stock=gt&qty=3,5") == ["Beta"]
+    assert names("stock=lt&qty=4") == ["Alpha"]
+    assert names("sort=stock&direction=desc") == ["Beta", "Alpha", "Gamma"]
+    assert names("sort=price") == ["Beta", "Alpha", "Gamma"]
+    assert names("sort=price&direction=desc") == ["Alpha", "Beta", "Gamma"]
+    assert names("sort=name&direction=desc&sid=" + str(sid)) == ["Gamma", "Beta", "Alpha"]
+
+    other = uuid4()
+    with db.transaction() as tx:
+        tx.add(Supplier(id=other, title="Second", config={}, revision=uuid4()))
+        tx.flush()
+        tx.add(SupplierLine(supplier=other, target=pid, key="Gamma", manual=False, data={"price": "100"}))
+    assert names("sort=price") == ["Beta", "Gamma", "Alpha", "Gamma"]
+    assert names("sort=price&sid=" + str(sid)) == ["Beta", "Alpha", "Gamma"]

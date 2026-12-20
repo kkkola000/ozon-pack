@@ -54,7 +54,24 @@
   <form class="panel products-filters catalog-filters" method="get" data-auto-filters>
     <input type="hidden" name="tab" value="{{ tab }}">
     <label>Поставщик<select name="sid"><option value="">Все поставщики</option>{% for id,s in sources.items() %}<option value="{{ id }}" {{ 'selected' if sid==id }}>{{ s.title }}</option>{% endfor %}</select></label>
-    {% if tab=='list' %}<label class="catalog-search">Поиск<input type="search" name="q" maxlength="256" value="{{ q }}" placeholder="Название, артикул или штрихкод"></label>{% endif %}
+    {% if tab=='list' %}
+    <label>Остаток 1С<select name="stock">
+      {% for key,title in [('all','Любой'),('gt','Более'),('lt','Менее'),('zero','Без остатка')] %}
+        <option value="{{ key }}" {{ 'selected' if stock==key }}>{{ title }}</option>
+      {% endfor %}
+    </select></label>
+    {% if stock in ('gt','lt') %}
+    <label>Количество<input name="qty" type="text" inputmode="decimal" value="{{ qty }}" required pattern="-?[0-9]{1,15}([.,][0-9]{1,6})?"></label>
+    {% endif %}
+    <label>Сортировка<select name="sort">
+      {% for key,title in [('default','По умолчанию'),('price','По цене'),('stock','По остатку 1С'),('name','По названию')] %}
+        <option value="{{ key }}" {{ 'selected' if sort==key }}>{{ title }}</option>
+      {% endfor %}
+    </select></label>
+    {% if sort != 'default' %}
+    <label>Порядок<select name="direction"><option value="asc">По возрастанию</option><option value="desc" {{ 'selected' if direction=='desc' }}>По убыванию</option></select></label>
+    {% endif %}
+    <label class="catalog-search">Поиск<input type="search" name="q" maxlength="256" value="{{ q }}" placeholder="Название, артикул или штрихкод"></label>{% endif %}
     <button class="btn primary" type="submit">Найти</button>
   </form>
   {% if tab=='list' %}
