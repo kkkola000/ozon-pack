@@ -439,7 +439,7 @@ def test_replenishment_warehouse_popover(theme_page, db):
                 key="1",
                 target=pid,
                 manual=False,
-                data={"article": "SKU-001", "stock": "В наличии"},
+                data={"article": "SKU-001", "stock": "В наличии", "price": "77 900,00 RUB", "cost": "55000₽"},
             )
         )
     page = theme_page
@@ -456,12 +456,13 @@ def test_replenishment_warehouse_popover(theme_page, db):
     }""")
     stock = page.locator(".supply-balances")
     button = stock.locator("button")
-    expect(button).to_have_text("0 шт.")
+    expect(button).to_have_text("Мой: 0 шт.")
     expect(table.locator(".zero-stock")).to_have_count(0)
-    expect(table.locator("th")).to_have_count(5)
-    expect(table.locator("tbody td")).to_have_count(5)
-    expect(table.locator(".supplier-stock strong")).to_have_text("В наличии")
-    expect(table.locator(".supplier-stock .muted")).to_have_text("Поставщик")
+    expect(table.locator("th")).to_have_count(3)
+    expect(table.locator("tbody td")).to_have_count(3)
+    expect(table.locator(".supply-price strong")).to_have_text("Цена: 77900₽")
+    expect(table.locator(".supply-price .muted")).to_have_text("Себестоимость: 55000₽")
+    expect(stock.locator(".supplier-stock.muted")).to_have_text("Поставщик: В наличии")
     button.hover()
     tip = stock.locator(".balance-detail")
     expect(tip).to_be_visible()
@@ -471,7 +472,7 @@ def test_replenishment_warehouse_popover(theme_page, db):
     expect(tip).not_to_be_visible()
 
     expect(page.locator("select[name=stock], input[name=qty]")).to_have_count(0)
-    expect(page.get_by_role("button", name="Остаток 1С")).to_be_visible()
+    expect(page.get_by_role("button", name="Остаток")).to_be_visible()
     page.get_by_role("button", name="Цена", exact=True).click(timeout=5000)
     menu = page.locator("#sort-price")
     expect(menu).to_be_visible()

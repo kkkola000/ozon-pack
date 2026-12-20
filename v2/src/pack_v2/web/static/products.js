@@ -279,7 +279,7 @@ document.querySelectorAll('[data-stock-tip]').forEach(button => {
   function position() {
     const rect = button.getBoundingClientRect();
     const gap = 8;
-    const supplier = button.closest(".supply-balances")?.nextElementSibling;
+    const supplier = button.closest(".supply-balances")?.querySelector(".supplier-stock");
     const right = Math.max(rect.right, supplier?.getBoundingClientRect().right ?? rect.right);
     const room = document.documentElement.clientWidth - right - 2 * gap;
     tip.style.maxWidth = room >= 220 ? room + 'px' : '';

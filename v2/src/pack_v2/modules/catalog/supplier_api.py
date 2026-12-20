@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from typing import Literal
 from urllib.parse import urlencode
@@ -108,6 +109,7 @@ def view(
             result=result,
             count=count,
             fields=FIELDS,
+            money=money,
             url=url,
             last=lambda s: msk(datetime.fromisoformat(s.config["last"])),
         )
@@ -296,3 +298,14 @@ def supply_list(tx, user, sources, base, query, sort, direction, page, size):
         line = row.SupplierLine
         result.append(dict(item, prices=[(sources[str(line.supplier)].title, line.data)]))
     return dict(items=result, pages=pages, page=page, total=total)
+
+
+def money(value):
+    raw = str(value).strip() if value is not None else ""
+    if not raw:
+        return "—"
+    match = re.fullmatch(r"([+-]?[0-9]+)(?:[.,]([0-9]+))?(?:₽|руб[.]?|RUB|RUR)?", "".join(raw.split()), re.I)
+    if not match:
+        return raw
+    whole, fraction = match.groups()
+    return whole + ("," + fraction if fraction and fraction.strip("0") else "") + "₽"
