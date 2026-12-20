@@ -77,7 +77,7 @@ def view(
                 tx,
                 saved.user,
                 sources,
-                base,
+                base if sid else None,
                 q.strip(),
                 sort,
                 direction,
@@ -250,6 +250,15 @@ def match(
     return RedirectResponse(url("match", selected, page=page), 303)
 
 
+def commerce_targets():
+    return (
+        select(func.coalesce(CommerceItem.product_id, Offer.product_id, CommerceItem.offer_id))
+        .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
+        .where(CommerceItem.payload["deleted"].astext.is_distinct_from("true"))
+        .correlate(None)
+    )
+
+
 def stock_totals():
     # Mirror commerce.enrich: linked cards roll up to their product, variants replace the parent.
     rows = (
@@ -284,11 +293,13 @@ def stock_totals():
 
 def supply_list(tx, user, sources, base, query, sort, direction, need, page, size, *, group, archived):
     active, _, _ = warehouse_queries._selection(query=query, state="active")
-    stmt = (
-        select(active, SupplierLine)
-        .join_from(active, SupplierLine, SupplierLine.target == active.c.id)
-        .where(base)
+    stmt = select(active, SupplierLine).join_from(
+        active, SupplierLine, SupplierLine.target == active.c.id, isouter=base is None
     )
+    if base is None:
+        stmt = stmt.where(SupplierLine.target.is_not(None) | active.c.id.in_(commerce_targets()))
+    else:
+        stmt = stmt.where(base)
     hidden = select(SupplyArchive.target).where(SupplyArchive.target == active.c.id).exists()
     stmt = stmt.where(hidden if archived else ~hidden)
     groups, members = supply_groups(tx, stmt, active, group)
@@ -341,7 +352,7 @@ def supply_list(tx, user, sources, base, query, sort, direction, need, page, siz
                 item,
                 norm=row.quantity,
                 shortage=display(row.shortage) if row.shortage is not None else None,
-                prices=[(sources[str(line.supplier)].title, line.data)],
+                prices=[(sources[str(line.supplier)].title, line.data)] if line else [(None, {})],
             )
         )
     return dict(items=result, pages=pages, page=page, total=total, groups=groups)
@@ -397,7 +408,8 @@ def archive_products(
             active, _, _ = warehouse_queries._selection(state="active")
             current = (
                 select(active.c.id)
-                .join_from(active, SupplierLine, SupplierLine.target == active.c.id)
+                .outerjoin(SupplierLine, SupplierLine.target == active.c.id)
+                .where(SupplierLine.target.is_not(None) | active.c.id.in_(commerce_targets()))
                 .where(active.c.id.in_(keys))
             )
             if set(tx.scalars(current)) != keys:
