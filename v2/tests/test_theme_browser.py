@@ -295,6 +295,7 @@ def test_all_sections_fit_and_icons_stay_centered(theme_page, width):
     for label, route in (
         ("Акты возвратов", "/reports/returns"),
         ("Отгруженные товары", "/reports/shipped"),
+        ("Пополнение запасов", "/replenishment"),
         ("Стикеры", "/reports/stickers"),
     ):
         summary = page.locator(".reports-menu>summary")
@@ -315,7 +316,8 @@ def test_all_sections_fit_and_icons_stay_centered(theme_page, width):
         expect(menu.locator(f'a[href="{route}"]')).to_have_attribute("aria-current", "page")
         if label != "Стикеры":
             expect(page.get_by_role("heading", name=label, exact=True)).to_be_visible()
-            expect(page.locator("main .tabs")).to_have_count(0)
+            if route != "/replenishment":
+                expect(page.locator("main .tabs")).to_have_count(0)
 
 
 def test_mobile_menu_keeps_staff_access_and_supports_touch_and_keyboard(filter_page, client, identity, owner):

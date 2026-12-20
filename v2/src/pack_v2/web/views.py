@@ -15,6 +15,7 @@ REPORTS = (
     ("reports", "Акты возвратов", "/reports/returns"),
     ("reports", "Отгруженные товары", "/reports/shipped"),
     ("reports", "Сверка", "/reports/reconciliation"),
+    ("products", "Пополнение запасов", "/replenishment"),
     ("economics", "Экономика", "/reports/economics"),
     ("logs", "Журнал", "/logs"),
     ("stickers", "Стикеры", "/reports/stickers"),
@@ -57,7 +58,9 @@ def render(request: Request, template: str, *, saved: Authenticated | None = Non
             "csrf": saved.csrf_token if saved else "",
             "roles": ROLES,
             "nav": [v for v in NAV if user and user.can(v[0])],
-            "reports_nav": [v for v in REPORTS if user and user.can(v[0])],
+            "reports_nav": [
+                v for v in REPORTS if user and user.can(v[0]) and (v[0] != "products" or user.can("settings"))
+            ],
             "active_tab": "",
             "document_basis": document_basis,
             **context,
