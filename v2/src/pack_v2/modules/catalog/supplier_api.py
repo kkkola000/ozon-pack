@@ -41,12 +41,14 @@ def view(
     tab: Literal["list", "settings", "match", "norms", "archive"] = "list",
     sid: str = "",
     q: str = Query("", max_length=256),
-    sort: Literal["default", "name", "price", "stock", "need"] = "default",
+    sort: Literal["default", "name", "price", "stock", "need"] = "name",
     need: Literal["all", "buy", "enough", "unset"] = "all",
     direction: Literal["asc", "desc"] = "asc",
     page: int = Query(1, ge=1, le=10000),
 ):
     saved = access(request)
+    if sort == "default":
+        sort, direction = "name", "asc"
     catalog = request.app.state.catalog
     size = page_size(request)
     result = {}
@@ -276,7 +278,6 @@ def supply_list(tx, user, sources, base, query, sort, direction, need, page, siz
     )
     hidden = select(SupplyArchive.target).where(SupplyArchive.target == active.c.id).exists()
     stmt = stmt.where(hidden if archived else ~hidden)
-    order = active.c.created_at
     totals = stock_totals()
     norm = StockNorm.quantity
     shortage = case(
@@ -293,9 +294,13 @@ def supply_list(tx, user, sources, base, query, sort, direction, need, page, siz
         order = totals.c.qty
     elif sort == "need":
         order = shortage
-    if sort == "name":
-        stmt = stmt.outerjoin(Product, Product.id == active.c.id).outerjoin(Offer, Offer.id == active.c.id)
-        order = func.lower(func.coalesce(Product.name, Offer.name))
+    elif sort == "name":
+        # Match the displayed name, including products named from their main card.
+        stmt = stmt.outerjoin(Product, Product.id == active.c.id).outerjoin(
+            Offer, Offer.id == case((active.c.warehouse, Product.main_offer_id), else_=active.c.id)
+        )
+        name = func.coalesce(case((Product.use_source_name, Offer.name)), Product.name, Offer.name)
+        order = func.replace(func.lower(func.trim(name)), "ё", "е")
     elif sort == "price":
         # Keep original supplier text for display and put missing/non-numeric prices last.
         raw = func.regexp_replace(SupplierLine.data["price"].astext, r"[[:space:]  ]", "", "g")
@@ -304,7 +309,7 @@ def supply_list(tx, user, sources, base, query, sort, direction, need, page, siz
     total = tx.scalar(select(func.count()).select_from(stmt.subquery()))
     pages = max(1, (total + size - 1) // size)
     page = min(page, pages)
-    primary = order.desc() if sort == "default" or direction == "desc" else order.asc()
+    primary = order.desc() if direction == "desc" else order.asc()
     selected = tx.execute(
         stmt.order_by(primary.nulls_last(), active.c.id, SupplierLine.supplier, SupplierLine.key)
         .offset((page - 1) * size)

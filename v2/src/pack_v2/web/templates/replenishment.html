@@ -82,7 +82,8 @@
     <button class="btn primary" type="submit">Найти</button>
   </form>
   {% if tab in ('list','archive') %}
-  {% if sid or q or need!='all' or sort!='default' %}
+  {% set custom_sort = sort!='name' or direction!='asc' %}
+  {% if sid or q or need!='all' or custom_sort %}
   {% macro chip(label, fields) %}
     <a href="?{{ request.url.remove_query_params(fields).include_query_params(page=1).query }}" aria-label="Убрать {{ label }}">{{ label }}<span aria-hidden="true">×</span></a>
   {% endmacro %}
@@ -91,7 +92,7 @@
     {% if q %}{{ chip('Поиск · '~q, ['q']) }}{% endif %}
     {% set filters={'buy':'К закупке','enough':'Достаточно','unset':'Без норматива'} %}
     {% if need!='all' %}{{ chip(filters[need], ['need']) }}{% endif %}
-    {% if sort!='default' %}
+    {% if custom_sort %}
       {{ chip({'need':'Потребность','price':'Цена','stock':'Остаток 1С','name':'Товар'}[sort]~' · '~(('А → Я' if direction=='asc' else 'Я → А') if sort=='name' else ('По возрастанию' if direction=='asc' else 'По убыванию')), ['sort','direction']) }}
     {% endif %}
     <a href="/replenishment?tab={{ tab }}&amp;page_size={{ current_size }}">Сбросить фильтры</a>

@@ -502,7 +502,7 @@ def test_replenishment_warehouse_popover(theme_page, db):
     chips = page.locator(".supply-chips")
     expect(chips.locator("a")).to_have_count(3)
     chips.get_by_text("Цена · По убыванию").click(timeout=5000)
-    expect(page.locator("th[aria-sort]")).to_have_count(0)
+    expect(page.locator("th[aria-sort=ascending] button")).to_have_text("Товар")
     chips.get_by_text("Сбросить фильтры").click(timeout=5000)
     expect(chips).to_have_count(0)
     expect(page.locator("input[name=q]")).to_have_value("")
