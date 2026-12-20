@@ -200,3 +200,10 @@ class SupplierLine(Base):
     target: Mapped[UUID | None] = mapped_column(index=True)
     manual: Mapped[bool]
     data: Mapped[dict] = mapped_column(JSONB)
+
+
+class StockNorm(Base):
+    __tablename__ = "stock_norms"
+    # Same local product or standalone offer ID as SupplierLine.target.
+    target: Mapped[UUID] = mapped_column(primary_key=True)
+    quantity: Mapped[int] = mapped_column(Integer, CheckConstraint("quantity >= 0", name="nonnegative_norm"))

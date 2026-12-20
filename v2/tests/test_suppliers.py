@@ -244,3 +244,60 @@ def test_stock_and_price_filters(client, owner, db):
         tx.add(SupplierLine(supplier=other, target=pid, key="Gamma", manual=False, data={"price": "100"}))
     assert names("sort=price") == ["Beta", "Gamma", "Alpha", "Gamma"]
     assert names("sort=price&sid=" + str(sid)) == ["Beta", "Alpha", "Gamma"]
+
+
+def test_stock_norm_roundtrip(client, owner, db):
+    from openpyxl import load_workbook
+
+    from pack_v2.modules.catalog.models import CommerceItem
+
+    login(client)
+    csrf = client.get("/api/v2/me").json()["csrf"]
+    url = "/replenishment"
+    with db.transaction() as tx:
+        pid = uuid4()
+        tx.add(Product(id=pid, name="Test1", article="ABC"))
+        tx.add(Product(name="Test2", article="XYZ"))
+        tx.flush()
+        tx.add(CommerceItem(external_id="sku", product_id=pid, payload={"balances": {"a": "2", "b": "4"}}))
+    assert (
+        client.post(
+            url + "/save",
+            data=dict(csrf=csrf, title="Anex", article="sku", stock="qty"),
+            files={"file": ("s.csv", b"sku;qty\nABC;0\nXYZ;7")},
+        ).status_code
+        == 303
+    )
+    assert "Нормативы запасов" in client.get(url + "?tab=settings").text
+    assert "Скачать Excel" in client.get(url + "?tab=norms").text
+
+    def download():
+        return load_workbook(io.BytesIO(client.get(url + "/norms.xlsx").content))
+
+    book = download()
+    assert book.active.max_row == 3
+    a, b = sorted(list(book.active.rows)[1:], key=lambda row: row[0].value)
+    assert a[0].value == "ABC"
+
+    def upload():
+        buf = io.BytesIO()
+        book.save(buf)
+        return client.post(url + "/norms", data={"csrf": csrf}, files={"file": ("n.xlsx", buf.getvalue())})
+
+    a[3].value = 10
+    b[3].value = -1
+    assert upload().status_code >= 400
+    assert "Можно заказать:" not in client.get(url).text
+    b[3].value = None
+    assert upload().status_code == 303
+    assert download().active[a[3].coordinate].value == 10
+    text = client.get(url + "?need=buy&sort=need").text
+    assert "Можно заказать: 4 шт." in text and "Test2" not in text
+    assert "Test2" in client.get(url + "?need=unset").text
+    with db.transaction() as tx:
+        tx.get(CommerceItem, "sku").payload = {"balances": {"a": "10"}}
+    assert "Test1" in client.get(url + "?need=enough").text
+    assert "Test1" not in client.get(url + "?need=buy").text
+    a[3].value = None
+    assert upload().status_code == 303
+    assert "Test1" in client.get(url + "?need=unset").text

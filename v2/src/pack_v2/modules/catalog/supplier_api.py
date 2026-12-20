@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Form, Query, Request, UploadFile
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import Numeric, case, func, select, true
 
 from pack_v2.shared.errors import Conflict, DomainError
@@ -14,10 +14,10 @@ from pack_v2.web.pagination import page_size
 from pack_v2.web.query import msk
 from pack_v2.web.views import render
 
-from . import supplier_feed, warehouse_queries
-from .commerce import enrich
+from . import stock_norms, supplier_feed, warehouse_queries
+from .commerce import display, enrich
 from .locking import lock
-from .models import CommerceItem, Offer, Product, Supplier, SupplierLine
+from .models import CommerceItem, Offer, Product, StockNorm, Supplier, SupplierLine
 from .supplier_feed import FIELDS, LIMIT
 from .suppliers import index, matches, read, snapshot
 
@@ -37,10 +37,11 @@ def url(tab, sid=None, q="", page=1):
 @router.get("")
 def view(
     request: Request,
-    tab: Literal["list", "settings", "match"] = "list",
+    tab: Literal["list", "settings", "match", "norms"] = "list",
     sid: str = "",
     q: str = Query("", max_length=256),
-    sort: Literal["default", "name", "price", "stock"] = "default",
+    sort: Literal["default", "name", "price", "stock", "need"] = "default",
+    need: Literal["all", "buy", "enough", "unset"] = "all",
     direction: Literal["asc", "desc"] = "asc",
     page: int = Query(1, ge=1, le=10000),
 ):
@@ -66,6 +67,7 @@ def view(
                 q.strip(),
                 sort,
                 direction,
+                need,
                 page,
                 size,
             )
@@ -105,6 +107,7 @@ def view(
             q=q,
             sort=sort,
             direction=direction,
+            need=need,
             page=page,
             result=result,
             count=count,
@@ -262,7 +265,7 @@ def stock_totals():
     )
 
 
-def supply_list(tx, user, sources, base, query, sort, direction, page, size):
+def supply_list(tx, user, sources, base, query, sort, direction, need, page, size):
     active, _, _ = warehouse_queries._selection(query=query, state="active")
     stmt = (
         select(active, SupplierLine)
@@ -270,10 +273,22 @@ def supply_list(tx, user, sources, base, query, sort, direction, page, size):
         .where(base)
     )
     order = active.c.created_at
+    totals = stock_totals()
+    norm = StockNorm.quantity
+    shortage = case(
+        ((norm.is_not(None)) & (totals.c.qty.is_not(None)), func.greatest(norm - totals.c.qty, 0))
+    ).label("shortage")
+    stmt = (
+        stmt.outerjoin(StockNorm, StockNorm.target == active.c.id)
+        .outerjoin(totals, totals.c.target == active.c.id)
+        .add_columns(norm, shortage)
+    )
+    if need != "all":
+        stmt = stmt.where({"buy": shortage > 0, "enough": shortage == 0, "unset": norm.is_(None)}[need])
     if sort == "stock":
-        totals = stock_totals()
-        stmt = stmt.outerjoin(totals, totals.c.target == active.c.id)
         order = totals.c.qty
+    elif sort == "need":
+        order = shortage
     if sort == "name":
         stmt = stmt.outerjoin(Product, Product.id == active.c.id).outerjoin(Offer, Offer.id == active.c.id)
         order = func.lower(func.coalesce(Product.name, Offer.name))
@@ -296,7 +311,14 @@ def supply_list(tx, user, sources, base, query, sort, direction, page, size):
     result = []
     for row, item in zip(selected, items, strict=True):
         line = row.SupplierLine
-        result.append(dict(item, prices=[(sources[str(line.supplier)].title, line.data)]))
+        result.append(
+            dict(
+                item,
+                norm=row.quantity,
+                shortage=display(row.shortage) if row.shortage is not None else None,
+                prices=[(sources[str(line.supplier)].title, line.data)],
+            )
+        )
     return dict(items=result, pages=pages, page=page, total=total)
 
 
@@ -309,3 +331,27 @@ def money(value):
         return raw
     whole, fraction = match.groups()
     return whole + ("," + fraction if fraction and fraction.strip("0") else "") + "₽"
+
+
+@router.get("/norms.xlsx")
+def download_norms(request: Request):
+    saved = access(request)
+    with request.app.state.db.transaction(saved.user) as tx:
+        data = stock_norms.export(tx, saved.user)
+    return Response(
+        data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": 'attachment; filename="stock-norms.xlsx"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/norms")
+def upload_norms(request: Request, file: UploadFile, csrf: str = Form("")):
+    saved = access(request, csrf)
+    changes = stock_norms.parse(file.file.read(stock_norms.LIMIT + 1))
+    with request.app.state.db.transaction(saved.user) as tx:
+        stock_norms.save(tx, changes)
+    return RedirectResponse(url("norms") + "&saved_norms=1", 303)

@@ -4,13 +4,32 @@
 <section class="products-page supply">
   <div class="section-heading products-heading">
     <div><p class="eyebrow">Товары и поставщики</p><h1>Пополнение запасов</h1></div>
-    <a class="btn {{ 'primary' if tab=='settings' }}" href="{{ url('settings',sid) }}">Настройки</a>
+    <a class="btn {{ 'primary' if tab in ('settings','norms') }}" href="{{ url('settings',sid) }}">Настройки</a>
   </div>
   <nav class="tabs products-tabs">
     <a class="tab {{ 'active' if tab=='list' }}" href="{{ url('list',sid) }}">Номенклатура</a>
     <a class="tab {{ 'active' if tab=='match' }}" href="{{ url('match',sid) }}">Сопоставление <span class="products-tab-count">{{ count }}</span></a>
   </nav>
-  {% if tab=='settings' %}
+  {% if tab in ('settings','norms') %}
+  <nav class="catalog-actions products-actions" aria-label="Настройки пополнения">
+    <a class="btn {{ 'primary' if tab=='settings' }}" href="{{ url('settings',sid) }}">Поставщики</a>
+    <a class="btn {{ 'primary' if tab=='norms' }}" href="{{ url('norms') }}">Нормативы запасов</a>
+  </nav>
+  {% endif %}
+  {% if tab=='norms' %}
+  <section class="panel">
+    <div class="section-heading"><h2>Нормативы запасов</h2>
+      <a class="btn" href="/replenishment/norms.xlsx">Скачать Excel</a>
+    </div>
+    <p class="muted small">Заполните столбец «Норматив, шт.» целыми числами. Пустая ячейка удалит норматив товара.</p>
+    <form class="catalog-filters" method="post" enctype="multipart/form-data" action="/replenishment/norms">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Таблица нормативов<input type="file" name="file" accept=".xlsx" required></label>
+      <button class="btn primary" type="submit">Загрузить Excel</button>
+    </form>
+    {% if request.query_params.get('saved_norms')=='1' %}<p role="status">Нормативы сохранены</p>{% endif %}
+  </section>
+  {% elif tab=='settings' %}
   <div class="catalog-actions products-actions">
     {% for id,s in sources.items() %}<a class="btn {{ 'primary' if id==sid }}" href="{{ url('settings',id) }}">{{ s.title }}</a>{% endfor %}
     <a class="btn" href="{{ url('settings') }}">{{ icon('plus') }} Добавить поставщика</a>
@@ -55,21 +74,24 @@
     <input type="hidden" name="tab" value="{{ tab }}">
     <label>Поставщик<select name="sid"><option value="">Все поставщики</option>{% for id,s in sources.items() %}<option value="{{ id }}" {{ 'selected' if sid==id }}>{{ s.title }}</option>{% endfor %}</select></label>
     {% if tab=='list' %}
+    <input type="hidden" name="need" value="{{ need }}">
     <input type="hidden" name="sort" value="{{ sort }}">
     <input type="hidden" name="direction" value="{{ direction }}">
     <label class="catalog-search">Поиск<input type="search" name="q" maxlength="256" value="{{ q }}" placeholder="Название, артикул или штрихкод"></label>{% endif %}
     <button class="btn primary" type="submit">Найти</button>
   </form>
   {% if tab=='list' %}
-  {% if sid or q or sort!='default' %}
+  {% if sid or q or need!='all' or sort!='default' %}
   {% macro chip(label, fields) %}
     <a href="?{{ request.url.remove_query_params(fields).include_query_params(page=1).query }}" aria-label="Убрать {{ label }}">{{ label }}<span aria-hidden="true">×</span></a>
   {% endmacro %}
   <div class="supply-chips" role="group" aria-label="Активные фильтры и сортировка">
     {% if sid %}{{ chip(src.title, ['sid']) }}{% endif %}
     {% if q %}{{ chip('Поиск · '~q, ['q']) }}{% endif %}
+    {% set filters={'buy':'К закупке','enough':'Достаточно','unset':'Без норматива'} %}
+    {% if need!='all' %}{{ chip(filters[need], ['need']) }}{% endif %}
     {% if sort!='default' %}
-      {{ chip({'price':'Цена','stock':'Остаток 1С','name':'Товар'}[sort]~' · '~(('А → Я' if direction=='asc' else 'Я → А') if sort=='name' else ('По возрастанию' if direction=='asc' else 'По убыванию')), ['sort','direction']) }}
+      {{ chip({'need':'Потребность','price':'Цена','stock':'Остаток 1С','name':'Товар'}[sort]~' · '~(('А → Я' if direction=='asc' else 'Я → А') if sort=='name' else ('По возрастанию' if direction=='asc' else 'По убыванию')), ['sort','direction']) }}
     {% endif %}
     <a href="/replenishment?page_size={{ current_size }}">Сбросить фильтры</a>
   </div>
@@ -77,12 +99,21 @@
   <section class="panel"><div class="table-scroll"><table class="supply-list">
     <thead><tr>
     {% for key,title in [('name','Товар'),('stock','Остаток'),('price','Цена')] %}
-      <th scope="col" class="supply-sort" {% if sort==key %}aria-sort="{{ 'ascending' if direction=='asc' else 'descending' }}"{% endif %}>
+      <th scope="col" class="supply-sort" {% if sort==key or (key=='stock' and sort=='need') %}aria-sort="{{ 'ascending' if direction=='asc' else 'descending' }}"{% endif %}>
         <button type="button" popovertarget="sort-{{ key }}">{{ title }}<span aria-hidden="true"></span></button>
         <div popover class="supply-sort-menu" id="sort-{{ key }}">
           {% for value,arrow,label in [('asc','↓','От А до Я' if key=='name' else 'По возрастанию'),('desc','↑','От Я до А' if key=='name' else 'По убыванию')] %}
             <a href="?{{ request.url.include_query_params(sort=key,direction=value,page=1).query }}" {% if sort==key and direction==value %}aria-current="true"{% endif %}><span aria-hidden="true">{{ arrow }}</span>{{ label }}</a>
           {% endfor %}
+          {% if key=='stock' %}
+            <div class="need-heading">Потребность</div>
+            {% for value,text in [('desc','Сначала большая'),('asc','Сначала меньшая')] %}
+              <a href="?{{ request.url.include_query_params(sort='need',direction=value,page=1).query }}" {% if sort=='need' and direction==value %}aria-current="true"{% endif %}>{{ text }}</a>
+            {% endfor %}
+            {% for code,text in [('buy','К закупке'),('enough','Достаточно'),('unset','Без норматива')] %}
+              <a href="?{{ request.url.include_query_params(need=code,page=1).query }}" {% if need==code %}aria-current="true"{% endif %}>{{ text }}</a>
+            {% endfor %}
+          {% endif %}
         </div>
       </th>
     {% endfor %}
@@ -98,10 +129,15 @@
           <div class="muted small products-article">Артикул поставщика · {{ line.article or '—' }}</div>
         </div></div></td>
         <td class="supply-balances">
+          <div class="own-stock">
           {% set supplier_row=loop.index %}
           {% for label,total,parts in item.balances if label=='1С' %}
             {{ balance(label,total,parts,'supply-stock-'~product_row~'-'~supplier_row,prefix="Мой: ") }}
           {% endfor %}
+          {% if item.shortage is not none %}
+            <span class="need-badge" title="Норматив: {{ item.norm }} шт.">{% if item.shortage=='0' %}Достаточно{% else %}Можно заказать: {{ item.shortage }} шт.{% endif %}</span>
+          {% endif %}
+          </div>
           <div class="supplier-stock muted">{{ supplier }}: {{ line.stock or "—" }}</div>
         </td>
         <td class="supply-price">

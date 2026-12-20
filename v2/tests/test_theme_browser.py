@@ -421,11 +421,12 @@ def test_supplier_preview_mapping(theme_page):
 def test_replenishment_warehouse_popover(theme_page, db):
     from uuid import uuid4
 
-    from pack_v2.modules.catalog.models import CommerceItem, Product, Supplier, SupplierLine
+    from pack_v2.modules.catalog.models import CommerceItem, Product, StockNorm, Supplier, SupplierLine
 
     pid, sid = uuid4(), uuid4()
     with db.transaction() as tx:
         tx.add(Product(id=pid, name="Sample", article="SKU-001"))
+        tx.add(StockNorm(target=pid, quantity=4))
         tx.add(Supplier(id=sid, title="Поставщик", config={}, revision=uuid4()))
         tx.flush()
         tx.add(
@@ -457,6 +458,10 @@ def test_replenishment_warehouse_popover(theme_page, db):
     stock = page.locator(".supply-balances")
     button = stock.locator("button")
     expect(button).to_have_text("Мой: 0 шт.")
+    badge = stock.locator(".need-badge")
+    expect(badge).to_have_text("Можно заказать: 4 шт.")
+    assert badge.bounding_box()["x"] > button.bounding_box()["x"]
+    assert abs(badge.bounding_box()["y"] - button.bounding_box()["y"]) < 5
     expect(table.locator(".zero-stock")).to_have_count(0)
     expect(table.locator("th")).to_have_count(3)
     expect(table.locator("tbody td")).to_have_count(3)
