@@ -278,9 +278,24 @@ document.querySelectorAll('[data-stock-tip]').forEach(button => {
   let timer;
   function position() {
     const rect = button.getBoundingClientRect();
-    tip.style.left = Math.max(6, Math.min(rect.left, innerWidth - tip.offsetWidth - 8)) + 'px';
-    tip.style.top = Math.max(6, rect.bottom + tip.offsetHeight + 8 < innerHeight
-      ? rect.bottom + 6 : rect.top - tip.offsetHeight - 6) + 'px';
+    const gap = 8;
+    const room = document.documentElement.clientWidth - rect.right - 2 * gap;
+    tip.style.maxWidth = room >= 220 ? room + 'px' : '';
+    const maxLeft = document.documentElement.clientWidth - tip.offsetWidth - gap;
+    const maxTop = innerHeight - tip.offsetHeight - gap;
+    let left = rect.right + gap;
+    let top = rect.top;
+    if (left > maxLeft) {
+      left = rect.left - tip.offsetWidth - gap;
+      if (left < gap) {
+        // On narrow screens keep the whole stack of stock buttons clear.
+        const cell = button.closest('td').getBoundingClientRect();
+        left = Math.min(rect.left, maxLeft);
+        top = cell.bottom + gap <= maxTop ? cell.bottom + gap : cell.top - tip.offsetHeight - gap;
+      }
+    }
+    tip.style.left = Math.max(gap, left) + 'px';
+    tip.style.top = Math.max(gap, Math.min(top, maxTop)) + 'px';
   }
   tip.addEventListener('toggle', () => {
     if (tip.matches(':popover-open')) {
