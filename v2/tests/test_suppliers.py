@@ -52,7 +52,13 @@ def test_suppliers(client, owner, db, monkeypatch):
     page = client.get(url).text
     assert all(
         s in page
-        for s in ["В наличии", "Мой артикул · MY-1", "Артикул поставщика · THEIR-1", "Закупочная · 14"]
+        for s in [
+            "В наличии",
+            "Мой артикул · MY-1",
+            "Артикул поставщика · THEIR-1",
+            "Закупочная цена",
+            '<td class="supply-price">14</td>',
+        ]
     )
     assert "&gt;10" not in page
     assert "Выберите товар" in client.get(url + "?tab=match").text

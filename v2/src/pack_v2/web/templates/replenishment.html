@@ -85,9 +85,9 @@
     <a href="/replenishment?page_size={{ current_size }}">Сбросить фильтры</a>
   </div>
   {% endif %}
-  <section class="panel"><div class="table-scroll"><table>
+  <section class="panel"><div class="table-scroll"><table class="supply-list">
     <thead><tr>
-    {% for key,title in [('name','Товар'),('stock','Остаток'),('price','Цена')] %}
+    {% for key,title in [('name','Товар'),('stock','Остаток 1С'),('price','Цена')] %}
       <th scope="col" class="supply-sort" {% if sort==key %}aria-sort="{{ 'ascending' if direction=='asc' else 'descending' }}"{% endif %}>
         <button type="button" popovertarget="sort-{{ key }}">{{ title }}<span aria-hidden="true"></span></button>
         <div popover class="supply-sort-menu" id="sort-{{ key }}">
@@ -96,7 +96,9 @@
           {% endfor %}
         </div>
       </th>
+      {% if key=='stock' %}<th scope="col">Поставщик</th>{% endif %}
     {% endfor %}
+    <th scope="col">Закупочная цена</th>
     </tr></thead>
     <tbody>
     {% for item in result['items'] %}
@@ -111,16 +113,18 @@
         <td class="supply-balances">
           {% set supplier_row=loop.index %}
           {% for label,total,parts in item.balances if label=='1С' %}
-            {{ balance(label,total,parts,'supply-stock-'~product_row~'-'~supplier_row) }}
+            {{ balance(label,total,parts,'supply-stock-'~product_row~'-'~supplier_row,standalone=true) }}
           {% endfor %}
-          {% if supplier %}
-            <div class="balance-row supplier-stock"><span>{{ supplier }}</span><span class="{{ 'zero-stock' if line.stock in ('0','0.0','0,0','0 шт.') }}">{{ line.stock or '—' }}</span></div>
-          {% endif %}
         </td>
-        <td><strong>{{ line.price or '—' }}</strong><div class="muted small products-article">Закупочная · {{ line.cost or '—' }}</div></td>
+        <td class="supplier-stock">
+          <strong>{{ line.stock or '—' }}</strong>
+          <div class="muted small">{{ supplier }}</div>
+        </td>
+        <td class="supply-price"><strong>{{ line.price or '—' }}</strong></td>
+        <td class="supply-price">{{ line.cost or '—' }}</td>
       </tr>
       {% endfor %}
-    {% else %}<tr><td colspan="3">Товары не найдены</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="5">Товары не найдены</td></tr>{% endfor %}
     </tbody>
   </table></div>{{ pager(page, result.pages) }}</section>
   {% else %}
