@@ -444,6 +444,16 @@ def test_replenishment_warehouse_popover(theme_page, db):
         )
     page = theme_page
     page.goto("http://testserver/replenishment?q=SKU-001")
+    table = page.locator(".supply .panel > .table-scroll > table")
+    assert table.evaluate("""table => {
+        const panel = table.parentElement.parentElement;
+        const box = panel.getBoundingClientRect();
+        return [table.tHead, table.tBodies[0].rows[0]].every(row => {
+            const rect = row.getBoundingClientRect();
+            return Math.abs(rect.left - box.left - panel.clientLeft) < 1 &&
+                   Math.abs(rect.width - panel.clientWidth) < 1;
+        }) && Math.abs(table.getBoundingClientRect().top - box.top - panel.clientTop) < 1;
+    }""")
     stock = page.locator(".supply-balances")
     button = stock.locator("button")
     expect(button.locator(".zero-stock")).to_have_text("0 шт.")

@@ -58,7 +58,7 @@
     <button class="btn primary" type="submit">Найти</button>
   </form>
   {% if tab=='list' %}
-  <section class="panel table-scroll"><table>
+  <section class="panel"><div class="table-scroll"><table>
     <thead><tr><th>Товар</th><th>Остаток</th><th>Цена</th></tr></thead>
     <tbody>
     {% for item in result['items'] %}
@@ -84,7 +84,7 @@
       {% endfor %}
     {% else %}<tr><td colspan="3">Товары не найдены</td></tr>{% endfor %}
     </tbody>
-  </table></section>
+  </table></div>{{ pager(page, result.pages) }}</section>
   {% else %}
     <script defer src="/static-v2/supplier-match.js?v={{ version }}"></script>
     <dialog class="catalog-picker" data-supplier-picker aria-labelledby="pick-title">
@@ -106,8 +106,8 @@
 
       </form>
     {% else %}<p class="muted">Нет несопоставленных позиций</p>{% endfor %}
+    {{ pager(page, result.pages) }}
   {% endif %}
-  {{ pager(page, result.pages, '') }}
   {% endif %}
 </section>
 {% endblock %}
