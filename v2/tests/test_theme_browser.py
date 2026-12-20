@@ -396,6 +396,20 @@ def test_supplier_preview_mapping(theme_page):
     )
     page.get_by_role("button", name="Предпросмотр полей").click()
     row = page.locator(".supply-preview tbody tr").nth(1)
+    expect(row).to_be_visible()
+    for width in (1440, 860, 390):
+        page.set_viewport_size({"width": width, "height": 900})
+        form = page.locator("form:has(.supply-grid)")
+        left = form.locator("h2").first.bounding_box()["x"]
+        assert left - form.bounding_box()["x"] >= 16
+        for grid in form.locator(".supply-grid").all():
+            controls = grid.locator("input,select").all()
+            assert controls[0].bounding_box()["x"] == left
+            assert len({c.bounding_box()["height"] for c in controls}) == 1
+            assert len({c.bounding_box()["y"] for c in controls}) == (
+                2 if width == 1440 else 3 if width == 860 else 6
+            )
+        assert not geometry(page)["overflow"]
     expect(row).to_contain_text("B · 2")
     expect(row).to_contain_text("В наличии")
     page.locator("input[name=stock]").fill("2")

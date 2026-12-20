@@ -27,7 +27,7 @@
     <h2>{{ src.title if src else 'Новый поставщик' }}</h2>
     <div class="supply-grid">
       <label>Поставщик<input required name="title" maxlength="160" value="{{ src.title if src else '' }}"></label>
-      <label>Ссылка на файл, Google Таблицы или Яндекс Диск<input type="url" name="link" maxlength="4096" placeholder="{{ 'Ссылка сохранена' if src and src.link else 'https://' }}"></label>
+      <label>Ссылка на прайс<input type="url" name="link" maxlength="4096" placeholder="{{ 'Ссылка сохранена' if src and src.link else 'https://' }}"></label>
       <label>Или файл с компьютера<input type="file" name="file" accept=".xlsx,.csv,.yml,.xml"></label>
       <label>Интервал по ссылке, мин. (0 — вручную)<input type="number" min="0" max="525600" required name="minutes" value="{{ cfg.get('minutes',720) }}"></label>
       <label>Столбцы таблицы<select name="positional">
@@ -38,9 +38,9 @@
     </div>
     <div class="catalog-actions">
       <button class="btn" type="button" data-preview>Предпросмотр полей</button>
-      <span class="muted small" data-preview-status role="status">Для облачной таблицы разрешите скачивание по ссылке без входа.</span>
+      <span class="muted small" data-preview-status role="status">Для Google Таблиц и Яндекс Диска разрешите скачивание по ссылке без входа.</span>
     </div>
-    <div class="table-scroll supply-preview" hidden>
+    <div class="supply-preview" hidden>
       <table><thead><tr><th>Столбец</th><th>Заголовок</th><th>Примеры значений</th><th>Поле прайса</th></tr></thead><tbody></tbody></table>
     </div>
     <h2>Поля прайса</h2>
