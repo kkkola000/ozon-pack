@@ -9,6 +9,7 @@
   <nav class="tabs products-tabs">
     <a class="tab {{ 'active' if tab=='list' }}" href="{{ url('list',sid) }}">Номенклатура</a>
     <a class="tab {{ 'active' if tab=='match' }}" href="{{ url('match',sid) }}">Сопоставление <span class="products-tab-count">{{ count }}</span></a>
+    <a class="tab {{ 'active' if tab=='archive' }}" href="{{ url('archive',sid) }}">Архив</a>
   </nav>
   {% if tab in ('settings','norms') %}
   <nav class="catalog-actions products-actions" aria-label="Настройки пополнения">
@@ -73,14 +74,14 @@
   <form class="panel products-filters catalog-filters" method="get" data-auto-filters>
     <input type="hidden" name="tab" value="{{ tab }}">
     <label>Поставщик<select name="sid"><option value="">Все поставщики</option>{% for id,s in sources.items() %}<option value="{{ id }}" {{ 'selected' if sid==id }}>{{ s.title }}</option>{% endfor %}</select></label>
-    {% if tab=='list' %}
+    {% if tab in ('list','archive') %}
     <input type="hidden" name="need" value="{{ need }}">
     <input type="hidden" name="sort" value="{{ sort }}">
     <input type="hidden" name="direction" value="{{ direction }}">
     <label class="catalog-search">Поиск<input type="search" name="q" maxlength="256" value="{{ q }}" placeholder="Название, артикул или штрихкод"></label>{% endif %}
     <button class="btn primary" type="submit">Найти</button>
   </form>
-  {% if tab=='list' %}
+  {% if tab in ('list','archive') %}
   {% if sid or q or need!='all' or sort!='default' %}
   {% macro chip(label, fields) %}
     <a href="?{{ request.url.remove_query_params(fields).include_query_params(page=1).query }}" aria-label="Убрать {{ label }}">{{ label }}<span aria-hidden="true">×</span></a>
@@ -93,8 +94,16 @@
     {% if sort!='default' %}
       {{ chip({'need':'Потребность','price':'Цена','stock':'Остаток 1С','name':'Товар'}[sort]~' · '~(('А → Я' if direction=='asc' else 'Я → А') if sort=='name' else ('По возрастанию' if direction=='asc' else 'По убыванию')), ['sort','direction']) }}
     {% endif %}
-    <a href="/replenishment?page_size={{ current_size }}">Сбросить фильтры</a>
+    <a href="/replenishment?tab={{ tab }}&amp;page_size={{ current_size }}">Сбросить фильтры</a>
   </div>
+  {% endif %}
+  {% if result['items'] %}
+  <form class="supply-bulk" id="supply-bulk" method="post" action="/replenishment/archive?{{ request.url.query }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="operation" value="{{ 'restore' if tab=='archive' else 'archive' }}">
+    <label><input type="checkbox" data-supply-all> Выделить все</label>
+    <button class="btn small" disabled>{{ 'Вернуть из архива' if tab=='archive' else 'В архив' }}</button>
+  </form>
   {% endif %}
   <section class="panel"><div class="table-scroll"><table class="supply-list">
     <thead><tr>
@@ -123,9 +132,15 @@
       {% set product_row=loop.index %}
       {% for supplier,line in item.prices %}
       <tr>
-        <td><div class="product-name products-name">{{ photo(item) }}<div>
-          <strong>{{ item.name }}</strong>
-          <div class="muted small products-article">Мой артикул · {{ item.article or '—' }}</div>
+        <td><div class="product-name products-name"><input type="checkbox" form="supply-bulk" name="targets" value="{{ item.id or item.offer_id }}" aria-label="Выбрать {{ item.name }}" data-supply-item>{{ photo(item) }}<div>
+          <div class="supply-copy-line">
+            <strong>{{ item.name }}</strong>
+            {% if item.name %}<button type="button" class="supply-copy" data-copy-value="{{ item.name }}" aria-label="Копировать название товара" title="Копировать название товара">{{ icon('copy') }}</button>{% endif %}
+          </div>
+          <div class="muted small products-article supply-copy-line">
+            <span>Мой артикул · {{ item.article or '—' }}</span>
+            {% if item.article and item.article != '—' %}<button type="button" class="supply-copy" data-copy-value="{{ item.article }}" aria-label="Копировать мой артикул" title="Копировать мой артикул">{{ icon('copy') }}</button>{% endif %}
+          </div>
           <div class="muted small products-article">Артикул поставщика · {{ line.article or '—' }}</div>
         </div></div></td>
         <td class="supply-balances">

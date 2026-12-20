@@ -169,3 +169,11 @@ button.balance-row:not(:disabled):hover span:last-child { text-decoration:underl
 #sort-stock { max-height:calc(100dvh - 16px); overflow:auto; }
 .need-badge.is-short { color:var(--err); background:var(--err-soft); }
 .need-badge.is-enough { color:var(--ok); background:var(--ok-soft); }
+.supply .supply-copy-line { display:flex; align-items:center; gap:5px; flex-wrap:nowrap; }
+.supply-copy { flex:none; display:inline-grid; place-items:center; width:24px; height:24px; border:0; padding:0; border-radius:6px; background:none; cursor:pointer; color:var(--muted); }
+.supply-copy .ui-icon { width:15px; height:15px; }
+.supply-copy:is(:hover,:focus-visible) { background:var(--surface); color:var(--text); }
+.supply-copy.copied { color:var(--ok); }
+.supply-bulk { display:flex; align-items:center; flex-wrap:wrap; gap:16px; margin:0 0 12px; padding:0 24px; }
+.supply-bulk label { display:flex; align-items:center; gap:10px; cursor:pointer; font-size:13px; }
+.supply-bulk input { margin:0; }

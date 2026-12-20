@@ -455,6 +455,15 @@ def test_replenishment_warehouse_popover(theme_page, db):
                    Math.abs(rect.width - panel.clientWidth) < 1;
         }) && Math.abs(table.getBoundingClientRect().top - box.top - panel.clientTop) < 1;
     }""")
+    page.evaluate("""Object.defineProperty(navigator, 'clipboard', {
+        value: {writeText: async value => {window.copied = value}}
+    })""")
+    expect(table.locator(".supply-copy")).to_have_count(2)
+    for label, value in [("Копировать название товара", "Sample"), ("Копировать мой артикул", "SKU-001")]:
+        copy = table.get_by_role("button", name=label)
+        copy.click(timeout=5000)
+        expect(copy.locator("use")).to_have_attribute("href", "#ui-check")
+        assert page.evaluate("window.copied") == value
     stock = page.locator(".supply-balances")
     button = stock.locator("button")
     expect(button).to_have_text("Мой: 0 шт.")
@@ -550,7 +559,7 @@ def test_list_pager(theme_page, db, client):
     assert "q=PagerItem" in page.url
 
 
-def test_replenishment_badges_align(theme_page, db):
+def test_replenishment_badges_align(theme_page, db, client):
     from uuid import uuid4
 
     from pack_v2.modules.catalog.models import CommerceItem, Product, StockNorm, Supplier, SupplierLine
@@ -579,3 +588,29 @@ def test_replenishment_badges_align(theme_page, db):
             rect = button.bounding_box()
             assert rect["x"] + rect["width"] < box["x"]
             assert abs(box["y"] + box["height"] / 2 - rect["y"] - rect["height"] / 2) < 1
+
+    # Playwright only intercepts the first request in an HTTP redirect chain.
+    def archive_request(route):
+        req = route.request
+        response = client.post(req.url, headers=req.headers, content=req.post_data_buffer)
+        assert response.status_code == 303
+        destination = client.get(response.headers["location"])
+        route.fulfill(status=destination.status_code, content_type="text/html", body=destination.content)
+
+    page.route("http://testserver/replenishment/archive**", archive_request)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.locator("[data-supply-item]").first.check(timeout=5000)
+    expect(page.locator("#supply-bulk button")).to_be_enabled()
+    page.locator("[data-supply-all]").check(timeout=5000)
+    expect(page.locator("[data-supply-item]:checked")).to_have_count(2)
+    page.get_by_role("button", name="В архив", exact=True).click(timeout=5000)
+    expect(badges).to_have_count(0)
+    with db.transaction() as tx:
+        assert not tx.get(Product, pid).archived
+    page.goto("http://testserver/replenishment?tab=archive")
+    expect(badges).to_have_count(2)
+    page.locator("[data-supply-item]").first.check(timeout=5000)
+    page.get_by_role("button", name="Вернуть из архива").click(timeout=5000)
+    expect(badges).to_have_count(1)
+    page.goto("http://testserver/replenishment")
+    expect(badges).to_have_count(1)

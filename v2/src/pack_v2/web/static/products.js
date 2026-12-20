@@ -342,3 +342,56 @@ document.querySelectorAll('.supply-sort > button').forEach(button => {
     }
   });
 });
+
+document.querySelector('.supply-list')?.addEventListener('click', async event => {
+  const button = event.target.closest('[data-copy-value]');
+  if (!button) return;
+  const value = button.dataset.copyValue;
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    const field = document.createElement('textarea');
+    field.value = value;
+    field.readOnly = true;
+    field.style.position = 'fixed';
+    document.body.append(field);
+    try {
+      field.select();
+      if (!document.execCommand('copy')) return;
+    } finally {
+      field.remove();
+      button.focus({preventScroll:true});
+    }
+  }
+  const icon = button.querySelector('use');
+  icon.setAttribute('href', '#ui-check');
+  button.classList.add('copied');
+  setTimeout(() => {
+    icon.setAttribute('href', '#ui-copy');
+    button.classList.remove('copied');
+  }, 1300);
+});
+
+(() => {
+  const bulk = document.getElementById('supply-bulk');
+  if (!bulk) return;
+  const all = bulk.querySelector('[data-supply-all]');
+  const items = [...document.querySelectorAll('[data-supply-item]')];
+  function update() {
+    const selected = items.filter(item => item.checked).length;
+    all.checked = selected === items.length;
+    all.indeterminate = selected > 0 && !all.checked;
+    bulk.querySelector('button').disabled = !selected;
+  }
+  all.addEventListener('change', () => {
+    items.forEach(item => { item.checked = all.checked; });
+    update();
+  });
+  items.forEach(item => item.addEventListener('change', () => {
+    // One product can have several supplier rows.
+    items.forEach(peer => { if (peer.value === item.value) peer.checked = item.checked; });
+    update();
+  }));
+  window.addEventListener('pageshow', update);
+  update();
+})();

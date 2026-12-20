@@ -207,3 +207,8 @@ class StockNorm(Base):
     # Same local product or standalone offer ID as SupplierLine.target.
     target: Mapped[UUID] = mapped_column(primary_key=True)
     quantity: Mapped[int] = mapped_column(Integer, CheckConstraint("quantity >= 0", name="nonnegative_norm"))
+
+
+class SupplyArchive(Base):
+    __tablename__ = "supply_archive"
+    target: Mapped[UUID] = mapped_column(primary_key=True)

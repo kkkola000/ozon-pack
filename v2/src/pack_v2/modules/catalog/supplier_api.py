@@ -6,7 +6,8 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Form, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
-from sqlalchemy import Numeric, case, func, select, true
+from sqlalchemy import Numeric, case, delete, func, select, true
+from sqlalchemy.dialects.postgresql import insert
 
 from pack_v2.shared.errors import Conflict, DomainError
 from pack_v2.web.deps import manager
@@ -17,7 +18,7 @@ from pack_v2.web.views import render
 from . import stock_norms, supplier_feed, warehouse_queries
 from .commerce import display, enrich
 from .locking import lock
-from .models import CommerceItem, Offer, Product, StockNorm, Supplier, SupplierLine
+from .models import CommerceItem, Offer, Product, StockNorm, Supplier, SupplierLine, SupplyArchive
 from .supplier_feed import FIELDS, LIMIT
 from .suppliers import index, matches, read, snapshot
 
@@ -37,7 +38,7 @@ def url(tab, sid=None, q="", page=1):
 @router.get("")
 def view(
     request: Request,
-    tab: Literal["list", "settings", "match", "norms"] = "list",
+    tab: Literal["list", "settings", "match", "norms", "archive"] = "list",
     sid: str = "",
     q: str = Query("", max_length=256),
     sort: Literal["default", "name", "price", "stock", "need"] = "default",
@@ -57,7 +58,7 @@ def view(
         base = SupplierLine.supplier.in_(ids)
         pending = base & SupplierLine.target.is_(None)
         count = tx.scalar(select(func.count()).select_from(SupplierLine).where(pending))
-        if tab == "list":
+        if tab in ("list", "archive"):
             lock(tx, shared=True)
             result = supply_list(
                 tx,
@@ -70,6 +71,7 @@ def view(
                 need,
                 page,
                 size,
+                archived=tab == "archive",
             )
             page = result["page"]
         elif tab == "match":
@@ -265,13 +267,15 @@ def stock_totals():
     )
 
 
-def supply_list(tx, user, sources, base, query, sort, direction, need, page, size):
+def supply_list(tx, user, sources, base, query, sort, direction, need, page, size, *, archived):
     active, _, _ = warehouse_queries._selection(query=query, state="active")
     stmt = (
         select(active, SupplierLine)
         .join_from(active, SupplierLine, SupplierLine.target == active.c.id)
         .where(base)
     )
+    hidden = select(SupplyArchive.target).where(SupplyArchive.target == active.c.id).exists()
+    stmt = stmt.where(hidden if archived else ~hidden)
     order = active.c.created_at
     totals = stock_totals()
     norm = StockNorm.quantity
@@ -355,3 +359,35 @@ def upload_norms(request: Request, file: UploadFile, csrf: str = Form("")):
     with request.app.state.db.transaction(saved.user) as tx:
         stock_norms.save(tx, changes)
     return RedirectResponse(url("norms") + "&saved_norms=1", 303)
+
+
+@router.post("/archive")
+def archive_products(
+    request: Request,
+    targets: list[UUID] = Form(..., min_length=1, max_length=100),
+    operation: Literal["archive", "restore"] = Form(...),
+    csrf: str = Form(""),
+):
+    saved = access(request, csrf)
+    keys = set(targets)
+    with request.app.state.db.transaction(saved.user) as tx:
+        lock(tx)
+        if operation == "archive":
+            active, _, _ = warehouse_queries._selection(state="active")
+            current = (
+                select(active.c.id)
+                .join_from(active, SupplierLine, SupplierLine.target == active.c.id)
+                .where(active.c.id.in_(keys))
+            )
+            if set(tx.scalars(current)) != keys:
+                raise Conflict("Список товаров изменился. Обновите страницу")
+            tx.execute(insert(SupplyArchive).values([dict(target=k) for k in keys]).on_conflict_do_nothing())
+        else:
+            tx.execute(delete(SupplyArchive).where(SupplyArchive.target.in_(keys)))
+    params = {
+        k: v
+        for k, v in request.query_params.items()
+        if k in ("sid", "q", "sort", "direction", "need", "page", "page_size")
+    }
+    params["tab"] = "archive" if operation == "restore" else "list"
+    return RedirectResponse("/replenishment?" + urlencode(params), 303)
