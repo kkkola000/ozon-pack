@@ -319,3 +319,26 @@ document.querySelectorAll('[data-stock-tip]').forEach(button => {
     });
   }
 });
+
+// Keep the header menu outside the horizontal table's clipping area.
+document.querySelectorAll('.supply-sort > button').forEach(button => {
+  const menu = button.popoverTargetElement;
+  if (!menu) return;
+  function place() {
+    const rect = button.getBoundingClientRect();
+    const left = Math.min(rect.left, document.documentElement.clientWidth - menu.offsetWidth - 8);
+    const above = rect.bottom + menu.offsetHeight + 12 > window.innerHeight;
+    menu.style.left = Math.max(8, left) + 'px';
+    menu.style.top = Math.max(8, above ? rect.top - menu.offsetHeight - 4 : rect.bottom + 4) + 'px';
+  }
+  menu.addEventListener('toggle', () => {
+    if (menu.matches(':popover-open')) {
+      place();
+      window.addEventListener('resize', place);
+      window.addEventListener('scroll', place, true);
+    } else {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    }
+  });
+});

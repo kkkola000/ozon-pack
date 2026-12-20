@@ -122,3 +122,41 @@ button.balance-row:not(:disabled):hover span:last-child { text-decoration:underl
 [data-supplier-picker] input { width:100%; }
 [data-supplier-picker] [data-options] { display:grid; gap:6px; margin-bottom:14px; }
 [data-supplier-picker] [data-options] button { justify-content:flex-start; height:auto; white-space:normal; text-align:left; overflow-wrap:anywhere; }
+
+.supply th.supply-sort { padding:0; }
+.supply-sort > button {
+  display:flex; align-items:center; gap:8px; width:100%; padding:16px 20px;
+  font:inherit; letter-spacing:inherit; text-transform:inherit; color:inherit;
+  border:0; background:transparent; cursor:pointer;
+}
+.supply-sort > button span {
+  width:7px; height:7px; border:solid currentColor; border-width:0 1.5px 1.5px 0;
+  transform:translateY(-2px) rotate(45deg);
+}
+.supply-sort[aria-sort] > button, .supply-sort > button:is(:hover,:focus-visible,:has(+ :popover-open)) {
+  color:var(--text); background:var(--surface-2); box-shadow:inset 0 -2px var(--text);
+}
+.supply-sort[aria-sort=ascending] > button span, .supply-sort > button:has(+ :popover-open) span {
+  transform:translateY(2px) rotate(225deg);
+}
+.supply-sort-menu {
+  position:fixed; inset:auto; margin:0; padding:6px; width:212px; max-width:calc(100vw - 16px);
+  border:1px solid var(--line); border-radius:14px; background:var(--bg); box-shadow:var(--shadow);
+  font-size:13px; font-weight:500; text-transform:none; letter-spacing:normal;
+}
+.supply-sort-menu a {
+  display:flex; align-items:center; gap:10px; padding:10px 12px; color:var(--text);
+  text-decoration:none; border-radius:9px; white-space:nowrap;
+}
+.supply-sort-menu a span { font-size:18px; line-height:1; color:var(--muted); }
+.supply-sort-menu a:is(:hover,:focus-visible,[aria-current]) { background:var(--surface); }
+.supply-sort-menu a[aria-current]::after { content:'✓'; margin-left:auto; }
+@media(max-width:760px) { .supply-sort > button { padding:15px 14px; } }
+.supply-chips { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 16px; }
+.supply-chips a {
+  display:inline-flex; align-items:center; gap:8px; max-width:100%; padding:6px 11px;
+  background:var(--surface-2); color:var(--text); border-radius:9px;
+  text-decoration:none; font-size:13px; font-weight:600; overflow-wrap:anywhere;
+}
+.supply-chips a span { font-size:18px; line-height:1; color:var(--muted); }
+.supply-chips a:is(:hover,:focus-visible) { box-shadow:inset 0 0 0 1px var(--line-strong); }
