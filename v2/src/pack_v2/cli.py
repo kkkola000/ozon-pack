@@ -147,6 +147,7 @@ def worker(
                 (orders, orders_minutes, "orders.sync"),
                 (returns, returns_minutes, "returns.sync"),
                 (catalog, catalog_minutes, "catalog.sync"),
+                (getattr(catalog, "suppliers", None), 1, "supplier.sync"),
                 (orders.warehouses if orders and not once else None, 720, "warehouses.sync"),
             ):
                 if service and (kind not in scheduled_at or time.monotonic() - scheduled_at[kind] >= 60):
@@ -167,6 +168,7 @@ def worker(
                     "returns.release": returns,
                     "reports.backfill": reports,
                     "catalog.sync": catalog,
+                    "supplier.sync": getattr(catalog, "suppliers", None),
                     "orders.sync": orders,
                     "warehouses.sync": orders.warehouses if orders else None,
                     "reconciliation.sync": reconciliation,

@@ -31,6 +31,9 @@ class Catalog:
 
     def __init__(self, db: Database, connections: Connections):
         self.db, self.connections = db, connections
+        from .suppliers import SupplierSync
+
+        self.suppliers = SupplierSync(db, getattr(connections, "box", None))
         self.workspace = Warehouse(db, connections)
         self.sync = AccountSync(
             db,

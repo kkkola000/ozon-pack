@@ -181,3 +181,22 @@ class CommerceItem(Base):
     product_id: Mapped[UUID | None] = mapped_column(ForeignKey("pack_v2.products.id"), index=True)
     offer_id: Mapped[UUID | None] = mapped_column(ForeignKey("pack_v2.offers.id"), index=True)
     payload: Mapped[dict] = mapped_column(JSONB)
+
+
+class Supplier(Base):
+    __tablename__ = "suppliers"
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(160))
+    config: Mapped[dict] = mapped_column(JSONB)
+    link: Mapped[bytes | None]
+    due: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revision: Mapped[UUID]
+
+
+class SupplierLine(Base):
+    __tablename__ = "supplier_lines"
+    supplier: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.suppliers.id"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    target: Mapped[UUID | None] = mapped_column(index=True)
+    manual: Mapped[bool]
+    data: Mapped[dict] = mapped_column(JSONB)

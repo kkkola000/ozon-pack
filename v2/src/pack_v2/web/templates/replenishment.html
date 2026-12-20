@@ -1,0 +1,86 @@
+{% extends 'base.html' %}
+{% from '_product_ui.html' import photo %}
+{% block content %}
+<section class="products-page supply">
+  <div class="section-heading products-heading">
+    <div><p class="eyebrow">Товары и поставщики</p><h1>Пополнение запасов</h1></div>
+    <a class="btn {{ 'primary' if tab=='settings' }}" href="{{ url('settings',sid) }}">Настройки</a>
+  </div>
+  <nav class="tabs products-tabs">
+    <a class="tab {{ 'active' if tab=='list' }}" href="{{ url('list',sid) }}">Номенклатура</a>
+    <a class="tab {{ 'active' if tab=='match' }}" href="{{ url('match',sid) }}">Сопоставление <span class="products-tab-count">{{ count }}</span></a>
+  </nav>
+  {% if tab=='settings' %}
+  <div class="catalog-actions products-actions">
+    {% for id,s in sources.items() %}<a class="btn {{ 'primary' if id==sid }}" href="{{ url('settings',id) }}">{{ s.title }}</a>{% endfor %}
+    <a class="btn" href="{{ url('settings') }}">{{ icon('plus') }} Добавить поставщика</a>
+  </div>
+  {% set cfg=src.config if src else {} %}
+  <form class="panel products-filters" method="post" enctype="multipart/form-data" action="/replenishment/save">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if src %}
+      <input type="hidden" name="sid" value="{{ src.id }}"><input type="hidden" name="revision" value="{{ src.revision }}">
+      <p class="muted small">Загружено {{ cfg.count }} · {{ last(src) }} МСК · {{ 'По ссылке' if src.link else 'Из файла' }}</p>
+      {% if cfg.error %}<p role="alert" class="notice error">{{ cfg.error }}</p>{% endif %}
+    {% endif %}
+    <h2>{{ src.title if src else 'Новый поставщик' }}</h2>
+    <div class="supply-grid">
+      <label>Поставщик<input required name="title" maxlength="160" value="{{ src.title if src else '' }}"></label>
+      <label>Ссылка на прайс<input type="url" name="link" maxlength="4096" placeholder="{{ 'Ссылка сохранена' if src and src.link else 'https://' }}"></label>
+      <label>Или файл с компьютера<input type="file" name="file" accept=".xlsx,.csv,.yml,.xml"></label>
+      <label>Интервал по ссылке, мин. (0 — вручную)<input type="number" min="0" max="525600" required name="minutes" value="{{ cfg.get('minutes',720) }}"></label>
+      <label>Строка заголовков Excel / CSV<input type="number" name="header" min="1" max="1000" value="{{ cfg.get('header',1) }}" required></label>
+    </div>
+    <h2>Поля прайса</h2>
+    <p class="muted small">Для XLSX и CSV укажите заголовки колонок. Для YML — названия тегов, атрибуты через @ или параметры через param:Название.</p>
+    <div class="supply-grid">
+      {% for key,label in fields.items() %}<label>{{ label }}<input name="{{ key }}" maxlength="200" {{ 'required' if key=='stock' }} value="{{ cfg.get('fields',{}).get(key,'') }}" placeholder="{{ label }} или {{ ['vendorCode','barcode','name','@available','price','purchase_price'][loop.index0] }}"></label>{% endfor %}
+    </div>
+    <button class="btn primary" type="submit">Сохранить и загрузить</button>
+  </form>
+  {% else %}
+  <form class="panel products-filters catalog-filters" method="get" data-auto-filters>
+    <input type="hidden" name="tab" value="{{ tab }}">
+    <label>Поставщик<select name="sid"><option value="">Все поставщики</option>{% for id,s in sources.items() %}<option value="{{ id }}" {{ 'selected' if sid==id }}>{{ s.title }}</option>{% endfor %}</select></label>
+    {% if tab=='list' %}<label class="catalog-search">Поиск<input type="search" name="q" maxlength="256" value="{{ q }}" placeholder="Название, артикул или штрихкод"></label>{% endif %}
+    <button class="btn primary" type="submit">Найти</button>
+  </form>
+  {% if tab=='list' %}
+  <section class="panel table-scroll"><table>
+    <thead><tr><th>Товар</th><th>Остаток</th><th>Цена</th></tr></thead>
+    <tbody>
+    {% for item in result['items'] %}
+      {% for supplier,line in item.prices or [('',{})] %}
+      <tr>
+        <td><div class="product-name products-name">{{ photo(item) }}<div>
+          <strong>{{ item.name }}</strong>
+          <div class="muted small products-article">Мой артикул · {{ item.article or '—' }}</div>
+          <div class="muted small products-article">Артикул поставщика · {{ line.article or '—' }}</div>
+        </div></div></td>
+        <td><strong>{{ line.stock or '—' }}</strong><div class="muted small products-article">{{ supplier }}</div></td>
+        <td><strong>{{ line.price or '—' }}</strong><div class="muted small products-article">Закупочная · {{ line.cost or '—' }}</div></td>
+      </tr>
+      {% endfor %}
+    {% else %}<tr><td colspan="3">Товары не найдены</td></tr>{% endfor %}
+    </tbody>
+  </table></section>
+  {% else %}
+    {% for line,s,ids in result.choices %}
+      <form class="panel products-filters catalog-filters" method="post" action="/replenishment/match">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sid" value="{{ s.id }}">
+        <input type="hidden" name="revision" value="{{ s.revision }}"><input type="hidden" name="key" value="{{ line.key }}"><input type="hidden" name="selected" value="{{ sid }}">
+        <div class="catalog-search"><strong>{{ line.data.name or s.title }}</strong><div class="muted small">{{ s.title }} · Артикул поставщика {{ line.data.article or '—' }} · ШК {{ line.data.barcode or '—' }}</div></div>
+        {% if ids %}
+        <label>Мой товар и артикул<select name="target" required><option value="">Выберите товар</option>{% for id in ids|sort %}<option value="{{ id }}">{{ result.labels[id] }}</option>{% endfor %}</select></label>
+        <button class="btn primary">Сопоставить</button>
+        {% else %}<span class="muted">Нет совпадений</span>{% endif %}
+      </form>
+    {% else %}<p class="muted">Нет несопоставленных позиций</p>{% endfor %}
+  {% endif %}
+  <div class="catalog-pagination"><span>Страница {{ page }} из {{ result.pages }}</span>
+    <div>{% if page>1 %}<a class="btn" href="{{ url(tab,sid,q,page-1) }}">Назад</a>{% endif %}
+    {% if page<result.pages %}<a class="btn" href="{{ url(tab,sid,q,page+1) }}">Ещё</a>{% endif %}</div>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -86,3 +86,13 @@ body.matching-table-is-open { overflow:hidden; }
 .products-table td.products-balances, .products-table td.product-price { vertical-align:top; padding-top:25px; }
 .products-table td.product-price { padding-top:29px; font-size:14px; overflow-wrap:anywhere; }
 .balance-row:first-child, .product-price strong { line-height:20px; }
+
+.supply-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr)); gap:18px; margin:18px 0 26px; }
+.supply-grid input,.supply .catalog-search input { width:100%; min-width:0; }
+.supply .catalog-search { flex:1; min-width:min(240px,100%); }
+.supply .catalog-filters label { max-width:100%; }
+.supply table { min-width:670px; table-layout:fixed; }
+.supply th:first-child { width:52%; }
+.supply td,.supply .catalog-search { overflow-wrap:anywhere; }
+.supply td { padding-block:20px; }
+.supply-grid input[type=file]::file-selector-button { border:0; border-radius:6px; padding:4px 9px; margin-right:10px; font:inherit; background:var(--surface-2); color:var(--text); cursor:pointer; }

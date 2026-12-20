@@ -27,6 +27,9 @@ def build_router() -> APIRouter:
     from .commerce_api import router as commerce_router
 
     router.include_router(commerce_router)
+    from .supplier_api import router as supplier_router
+
+    router.include_router(supplier_router)
 
     @router.get("/products")
     def products(
