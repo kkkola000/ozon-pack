@@ -137,6 +137,8 @@ class OfferSnapshot:
     observed_at: datetime = field(compare=False, repr=False)
 
     marking_declared: bool | None = None
+    balances: dict | None = field(default=None, compare=False, repr=False)
+    size_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

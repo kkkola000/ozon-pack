@@ -145,7 +145,9 @@ class Warehouse:
             raise DomainError("Проверьте фильтры каталога")
         with self.db.transaction(actor) as tx:
             lock(tx, shared=True)
-            return queries.listing(
+            from .commerce import enrich
+
+            result = queries.listing(
                 tx,
                 query=query.strip(),
                 account_ids=account_ids,
@@ -154,6 +156,8 @@ class Warehouse:
                 page=page,
                 link_state=link_state,
             )
+            enrich(tx, result["items"], actor, account_ids)
+            return result
 
     def offer(self, actor, offer_id):
         actor.require("products")

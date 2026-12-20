@@ -1,0 +1,12 @@
+<section class="panel">
+<h2>Загрузка товаров из 1С</h2>
+<form method="post" action="/api/v2/catalog/commerce" class="account-form commerce-form">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label><input type="checkbox" name="enabled" value="true" {% if commerce.enabled %}checked{% endif %}> Включить обмен</label>
+<label>Адрес обмена<input readonly value="{{ request.url_for('exchange') }}"></label>
+<label>Логин обмена<input name="login" required pattern="[A-Za-z0-9_.\-]{1,64}" value="{{ commerce.login or 'commerce' }}" autocomplete="off"></label>
+<label>Пароль обмена<input name="password" type="password" minlength="16" maxlength="128" autocomplete="new-password" placeholder="{{ 'Оставьте пустым, чтобы сохранить пароль' if commerce.login else 'От 16 символов, латиница, цифры и знаки' }}"></label>
+<label>Вид цены<select name="price"><option value="">Автоматически при одном виде цены</option>{% for key,name in commerce.get('types',{}).items() %}<option value="{{ key }}" {% if commerce.price==key %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+{% if commerce.last %}<p class="muted">Последний файл {{ commerce.filename }} · {{ commerce.last[:16]|replace('T',' ') }} UTC · Позиций {{ commerce.count }}</p>{% endif %}
+<div><button class="btn primary">Сохранить</button></div>
+</form></section>

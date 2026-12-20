@@ -270,3 +270,35 @@
   });
   ownRows(); renderParts(); syncSelection(); syncPickerSelection();
 })();
+
+// Use the top layer so the warehouse list is not clipped by the scrolling table.
+document.querySelectorAll('[data-stock-tip]').forEach(button => {
+  const tip = button.popoverTargetElement;
+  if (!tip) return;
+  let timer;
+  function position() {
+    const rect = button.getBoundingClientRect();
+    tip.style.left = Math.max(6, Math.min(rect.left, innerWidth - tip.offsetWidth - 8)) + 'px';
+    tip.style.top = Math.max(6, rect.bottom + tip.offsetHeight + 8 < innerHeight
+      ? rect.bottom + 6 : rect.top - tip.offsetHeight - 6) + 'px';
+  }
+  tip.addEventListener('toggle', () => {
+    if (tip.matches(':popover-open')) {
+      position();
+      window.addEventListener('scroll', position, true);
+      window.addEventListener('resize', position);
+    } else {
+      window.removeEventListener('scroll', position, true);
+      window.removeEventListener('resize', position);
+    }
+  });
+  for (const node of [button, tip]) {
+    node.addEventListener('pointerenter', event => {
+      clearTimeout(timer);
+      if (event.pointerType === 'mouse') tip.showPopover();
+    });
+    node.addEventListener('pointerleave', event => {
+      if (event.pointerType === 'mouse') timer = setTimeout(() => tip.hidePopover(), 180);
+    });
+  }
+});

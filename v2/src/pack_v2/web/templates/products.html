@@ -56,12 +56,14 @@
   {% else %}
   {% if user.can('settings') and result['items'] %}<div class="catalog-summary products-selection-bar">{{ selection() }}<button class="btn small" type="button" data-catalog-link-selected disabled>Сопоставить выбранные</button></div>{% endif %}
   <section class="panel products-table"><div class="table-scroll"><table>
-    <thead><tr><th>Товар</th><th>Карточки площадок</th><th>Тип товара</th><th></th></tr></thead>
+    <thead><tr><th>Товар</th><th>Карточки площадок</th><th>Остаток</th><th>Цена</th><th></th></tr></thead>
     <tbody>{% for item in result['items'] %}{% set href='/products/items/'~item.id if item.id else '/products/offers/'~item.offer_id %}
       <tr data-product-row>
         <td><div class="product-name products-name">{% if user.can('settings') %}<input type="checkbox" data-product-select="{{ item.cards|tojson|forceescape }}" aria-label="Выбрать товар {{ item.name }}">{% endif %}{{ photo(item) }}<div>
           <a class="warehouse-name" href="{{ href }}">{{ item.name }}</a>
-          <div class="muted small products-article">Артикул {{ item.article or '—' }}</div>
+          <div class="muted small products-article"><span>Артикул {{ item.article or '—' }}</span> {% if item.composition_kind in ('set','kit') %}<a class="products-type" href="/products/items/{{ item.id }}/composition">{{ 'Набор' if item.composition_kind=='set' else 'Комплект' }}</a><div class="muted small">{{ item.component_count }} частей{{ ' · отключён' if not item.composition_active }}</div>{% else %}<span class="products-type">Обычный</span>{% endif %}
+          {% if item.cards|selectattr('marking_declared','equalto',true)|list %}<div class="muted small">Честный знак</div>{% endif %}
+        </div>
           <div class="products-codes">{% for code in item.codes[:3] %}<div class="code-value">{{ code }}</div>{% else %}<span class="muted small">Штрихкод не указан</span>{% endfor %}
           {% if item.codes|length>3 %}<details><summary>Ещё {{ item.codes|length-3 }}</summary>{% for code in item.codes[3:] %}<div class="code-value">{{ code }}</div>{% endfor %}</details>{% endif %}</div>
           {% if item.archived %}<span class="badge plain">В архиве</span>{% endif %}
@@ -70,12 +72,23 @@
           <div class="muted small">{% if item.cards|length>1 %}Сопоставлено карточек: {{ item.cards|length }}{% elif item.cards %}1 карточка площадки{% else %}Без карточки площадки{% endif %}</div>
           {% if item.cards %}<details class="warehouse-source products-source"><summary>Карточки и SKU</summary>{% for c in item.cards %}<div>{{ shop(c) }}<div class="muted small">{{ c.article or '—' }}</div>{% for k,v in c.references if k in ('sku','market_sku','product_id') %}<div class="code-value">{{ 'ID' if k=='product_id' else 'SKU' }} {{ v }}</div>{% endfor %}</div>{% endfor %}</details>{% endif %}
         </td>
-        <td>{% if item.composition_kind in ('set','kit') %}<a class="products-type" href="/products/items/{{ item.id }}/composition">{{ 'Набор' if item.composition_kind=='set' else 'Комплект' }}</a><div class="muted small">{{ item.component_count }} частей{{ ' · отключён' if not item.composition_active }}</div>{% else %}<span class="products-type">Обычный</span>{% endif %}
-          {% if item.cards|selectattr('marking_declared','equalto',true)|list %}<div class="muted small">Честный знак</div>{% endif %}
+        <td class="products-balances">{% set row=loop.index %}
+          {% for label,total,parts in item.balances %}
+            {% set tip="stock-"~row~"-"~loop.index %}
+            <button type="button" class="balance-row" {% if parts %}popovertarget="{{ tip }}" data-stock-tip{% else %}disabled{% endif %}><span>{{ label }}</span><span class="{{ 'zero-stock' if total=='0' }}">{{ total~' шт.' if total else '—' }}</span></button>
+            {% if parts %}
+              <div popover id="{{ tip }}" class="balance-detail">
+                <strong>Остатки · {{ label }}</strong>
+                {% for warehouse,amount in parts %}<div><span>{{ warehouse }}</span><span>{{ amount }} шт.</span></div>{% endfor %}
+                <div><strong>Всего</strong><strong>{{ total }} шт.</strong></div>
+              </div>
+            {% endif %}
+          {% endfor %}
         </td>
+        <td class="product-price"><strong>{{ item.price or '—' }}</strong></td>
         <td><a class="btn small" href="{{ href }}">Открыть</a></td>
       </tr>
-    {% else %}<tr><td colspan="4" class="muted">Товары по выбранным условиям не найдены. Добавьте кабинет или обновите каталог.</td></tr>{% endfor %}</tbody>
+    {% else %}<tr><td colspan="5" class="muted">Товары по выбранным условиям не найдены. Добавьте кабинет или обновите каталог.</td></tr>{% endfor %}</tbody>
   </table></div><div class="catalog-pagination"><span>Товаров: {{ result.total }} · Страница {{ result.page }} из {{ result.pages }}</span><div>{% if result.page>1 %}<a class="btn" href="{{ url(page=result.page-1) }}">Назад</a>{% endif %}{% if result.page<result.pages %}<a class="btn" href="{{ url(page=result.page+1) }}">Ещё</a>{% endif %}</div></div></section>
   {% endif %}
   {% if tab=='match' and view in ('new','skipped') %}<div class="catalog-pagination"><span>Страница {{ result.page }} из {{ result.pages }}</span><div>{% if result.page>1 %}<a class="btn" href="{{ url(page=result.page-1) }}">Назад</a>{% endif %}{% if result.page<result.pages %}<a class="btn" href="{{ url(page=result.page+1) }}">Ещё</a>{% endif %}</div></div>{% endif %}

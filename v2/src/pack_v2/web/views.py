@@ -25,6 +25,7 @@ TABS = {
         "",
     ),
     "accounts": ("Кабинеты", ""),
+    "commerce": ("Обмен с 1С", ""),
     "returns": ("Возвраты", "Статусы и фоновая загрузка возвратов Ozon."),
     "staff": ("Сотрудники", ""),
     "updates": ("Обновление", ""),
@@ -78,6 +79,8 @@ def settings_page(
     if tab == "updates":
         request.app.state.updates.authorize(saved.user)
     selected = "printing" if printing_only else tab if tab in TABS else "printing"
+    from pack_v2.modules.catalog.commerce_api import settings as commerce_settings
+
     error_period = request.app.state.updates.error_period() if selected == "updates" else None
     accounts = request.app.state.connections.list_accounts(saved.user) if selected == "accounts" else []
     response = render(
@@ -88,6 +91,7 @@ def settings_page(
         if printing_only
         else {key: value for key, value in TABS.items() if key != "updates" or saved.user.role == "owner"},
         printing=request.app.state.printing.settings(saved.user) if selected == "printing" else None,
+        commerce=commerce_settings(request.app.state.db) if selected == "commerce" else None,
         return_policy=request.app.state.returns.settings(saved.user) if selected == "returns" else None,
         report_settings=request.app.state.reports.settings(saved.user)
         if selected == "printing" and saved.user.can("settings")

@@ -9,7 +9,7 @@ from sqlalchemy.dialects.postgresql import aggregate_order_by
 from pack_v2.integrations.public import Connections
 from pack_v2.shared.errors import NotFound
 
-from .models import LinkSkip, Offer, OfferCode, OfferRef, Product, ProductCode, ProductComponent
+from .models import CommerceItem, LinkSkip, Offer, OfferCode, OfferRef, Product, ProductCode, ProductComponent
 
 
 def rows(tx, products=(), offers=(), *, include_products=True):
@@ -152,6 +152,12 @@ def conditions(query, account_ids, state):
         pattern = "%" + escaped + "%"
         result.append(
             or_(
+                exists(
+                    select(CommerceItem.external_id).where(
+                        CommerceItem.offer_id == Offer.id,
+                        CommerceItem.payload.contains({"codes": [query], "deleted": False}),
+                    )
+                ),
                 Offer.name.ilike(pattern, escape="\\"),
                 Offer.article.ilike(pattern, escape="\\"),
                 exists(
@@ -163,6 +169,12 @@ def conditions(query, account_ids, state):
                 Offer.product_id.in_(
                     select(Product.id).where(
                         or_(
+                            exists(
+                                select(CommerceItem.external_id).where(
+                                    CommerceItem.product_id == Product.id,
+                                    CommerceItem.payload.contains({"codes": [query], "deleted": False}),
+                                )
+                            ),
                             Product.name.ilike(pattern, escape="\\"),
                             Product.article.ilike(pattern, escape="\\"),
                         )
@@ -213,6 +225,12 @@ def _selection(*, query="", account_ids=(), state="all", kind="all", link_state=
         pattern = "%" + escaped + "%"
         product_filter.append(
             or_(
+                exists(
+                    select(CommerceItem.external_id).where(
+                        CommerceItem.product_id == Product.id,
+                        CommerceItem.payload.contains({"codes": [query], "deleted": False}),
+                    )
+                ),
                 Product.name.ilike(pattern, escape="\\"),
                 Product.article.ilike(pattern, escape="\\"),
                 exists(

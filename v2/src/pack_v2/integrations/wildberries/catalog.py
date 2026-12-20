@@ -115,6 +115,7 @@ def _offer(source, card, observed_at):
         frozenset(fields),
         observed_at,
         marking_declared=card.get("needKiz"),
+        size_ids=tuple(s["chrtID"] for s in card.get("sizes", []) if type(s.get("chrtID")) is int),
     )
 
 

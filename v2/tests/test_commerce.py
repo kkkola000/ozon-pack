@@ -1,0 +1,152 @@
+import re
+
+from conftest import login
+from sqlalchemy import select
+from test_catalog import setup_catalog as setup_catalog
+
+from pack_v2.modules.catalog.models import Product
+
+URL = "/exchange/1c?type=catalog&mode="
+PW = "only-for-test-12345"
+
+
+def test_commerce_catalog(client, owner, db):
+    login(client)
+    response = client.get("/settings?tab=commerce")
+    assert "/exchange/1c" in response.text
+    csrf = re.search('name="csrf" value="([^"]+)"', response.text)[1]
+    config = {"login": "commerce", "password": PW, "enabled": "true"}
+    assert client.post("/api/v2/catalog/commerce", data=config).status_code == 403
+    assert client.post("/api/v2/catalog/commerce", data={**config, "csrf": csrf}).status_code == 303
+    assert client.get(URL + "checkauth", auth=("commerce", "wrong")).status_code == 401
+    result = client.get(URL + "checkauth", auth=("commerce", PW))
+    status, key, token = result.text.splitlines()
+    assert status == "success"
+    headers = {"cookie": key + "=" + token}
+    assert "zip=no" in client.get(URL + "init", headers=headers).text
+
+    def upload(name, body):
+        suffix = "&filename=" + name + ".xml"
+        data = ('<КоммерческаяИнформация xmlns="urn:1C">' + body + "</КоммерческаяИнформация>").encode()
+        for piece in (data[:37], data[37:]):
+            assert client.post(URL + "file" + suffix, content=piece, headers=headers).text == "success"
+        return client.get(URL + "import" + suffix, headers=headers).text
+
+    catalog = """<Классификатор><Склады><Склад><Ид>1</Ид><Наименование>Реутов</Наименование></Склад></Склады></Классификатор>
+    <Каталог><Товары><Товар><Ид>abc</Ид><Наименование>Чехол</Наименование><Артикул>AC-1</Артикул><Штрихкод>00123456</Штрихкод></Товар></Товары></Каталог>"""
+    offers = """<ПакетПредложений><Предложения><Предложение><Ид>abc</Ид>
+    <Цены><Цена><ИдТипаЦены>r</ИдТипаЦены><ЦенаЗаЕдиницу>3490.00</ЦенаЗаЕдиницу></Цена></Цены>
+    <Количество>24</Количество><Склад ИдСклада="1" КоличествоНаСкладе="15"/><Склад ИдСклада="2" КоличествоНаСкладе="9"/>
+    </Предложение></Предложения></ПакетПредложений>"""
+    for name, body in (("import", catalog), ("offers", offers), ("import", catalog)):
+        assert upload(name, body) == "success"
+    assert upload("bad", offers.replace("15", "oops")).startswith("failure")
+    page = client.get("/products?q=00123456").text
+    for part in ("24 шт.", "3490 ₽", "00123456", "Реутов", "15 шт.", "AC-1"):
+        assert part in page
+    with db.transaction() as tx:
+        assert len(list(tx.scalars(select(Product)))) == 1
+
+
+def test_ozon_balance_matches_without_changing_offer(setup_catalog, owner, db, monkeypatch):
+    import httpx
+    from test_catalog import execute
+
+    from pack_v2.modules.catalog.commerce import import_xml
+    from pack_v2.modules.catalog.models import CommerceSettings
+
+    catalog, _, account, remote = setup_catalog
+    with db.transaction() as tx:
+        tx.add(CommerceSettings(id=1, config={"enabled": True}))
+    original = remote.handle
+
+    def handle(request):
+        if request.url.path.endswith("/stocks-by-warehouse/fbs"):
+            return httpx.Response(
+                200,
+                json={
+                    "products": [
+                        {
+                            "offer_id": "PF-M02",
+                            "warehouse_id": 12,
+                            "warehouse_name": "Склад 12",
+                            "free_stock": 0,
+                        }
+                    ]
+                },
+            )
+        return original(request)
+
+    monkeypatch.setattr(remote, "handle", handle)
+    execute(catalog, owner, account, db)
+    with db.transaction() as tx:
+        cfg = tx.get(CommerceSettings, 1)
+        values = dict(cfg.config)
+        import_xml(
+            tx,
+            """<КоммерческаяИнформация><Каталог><Товары><Товар><Ид>ab</Ид><Наименование>Другое</Наименование>
+        <Артикул>PF-M02</Артикул><Количество>8</Количество></Товар></Товары></Каталог></КоммерческаяИнформация>""".encode(),
+            values,
+        )
+        cfg.config = values
+    item = catalog.workspace.listing(owner, query="PF-M02")["items"][0]
+    assert item["name"] == "Тестовые муфты"
+    assert item["balances"] == [
+        ("1С", "8", [("Без разбивки", "8")]),
+        ("Ozon", "0", [("ANEX · Склад 12", "0")]),
+    ]
+
+
+def test_multiple_prices_variants_and_market_stock_readers():
+    from types import SimpleNamespace
+
+    from pack_v2.integrations.balances import avito, wb, yandex
+    from pack_v2.modules.catalog.commerce import parse
+
+    cfg = {}
+    changes = parse(
+        """<КоммерческаяИнформация><ПакетПредложений><Предложения><Предложение>
+    <Ид>one#blue</Ид><Цены><Цена><ИдТипаЦены>retail</ИдТипаЦены><ЦенаЗаЕдиницу>10,50</ЦенаЗаЕдиницу></Цена>
+    <Цена><ИдТипаЦены>wholesale</ИдТипаЦены><ЦенаЗаЕдиницу>7</ЦенаЗаЕдиницу></Цена></Цены>
+    <Остатки><Остаток><Склад><Ид>a</Ид><Количество>12</Количество></Склад></Остаток></Остатки>
+    </Предложение></Предложения></ПакетПредложений></КоммерческаяИнформация>""".encode(),
+        cfg,
+    )
+    assert changes["one#blue"]["balances"] == {"a": "12"}
+    assert changes["one#blue"]["prices"] == {"retail": ["10.50", "RUB"], "wholesale": ["7", "RUB"]}
+    assert set(cfg["types"]) == {"retail", "wholesale"}
+    items = [SimpleNamespace(source_id="123", size_ids=(5, 6))]
+    warehouses = {"42": ("Склад", ["777"])}
+
+    def request(path, payload):
+        assert path == "/api/v3/stocks/42" and payload == {"chrtIds": [5, 6]}
+        return {"stocks": [{"chrtId": 5, "amount": 4}, {"chrtId": 6, "amount": 7}]}
+
+    def pages(path, payload, limit):
+        assert path == "/v2/campaigns/777/offers/stocks" and payload == {"offerIds": ["123"]}
+        yield (
+            {
+                "warehouses": [
+                    {
+                        "warehouseId": 42,
+                        "offers": [
+                            {
+                                "offerId": "123",
+                                "stocks": [{"type": "FIT", "count": 3}, {"type": "DEFECT", "count": 1}],
+                            }
+                        ],
+                    }
+                ]
+            },
+            None,
+        )
+
+    reader = SimpleNamespace(
+        http=SimpleNamespace(
+            request=request, stocks=lambda ids: {"stocks": [{"itemId": ids[0], "quantity": 7}]}
+        ),
+        pages=pages,
+    )
+    assert wb(reader, items, warehouses) == {"123": {"42": ["Склад", 11]}}
+    assert yandex(reader, items, warehouses) == {"123": {"42": ["Склад", 3]}}
+    assert avito(reader, items) == {"123": {"total": ["Без разбивки", 7]}}

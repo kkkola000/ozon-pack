@@ -153,6 +153,9 @@ class AvitoTransport:
             raise error("invalid_response")
         return token, time.monotonic() + max(1, expiry - min(60, expiry / 2))
 
+    def stocks(self, ids):
+        return self._request("POST", "/stock-management/1/info", payload={"itemIds": ids})
+
     def read(self, path, params=None):
         if path not in (ORDERS, ITEMS, "/core/v1/accounts/self"):
             raise ValueError("Undeclared Avito read")

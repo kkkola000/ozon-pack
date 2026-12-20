@@ -24,6 +24,9 @@ def build_router() -> APIRouter:
     from .workspace_api import page as workspace_page
 
     router.include_router(workspace_router())
+    from .commerce_api import router as commerce_router
+
+    router.include_router(commerce_router)
 
     @router.get("/products")
     def products(

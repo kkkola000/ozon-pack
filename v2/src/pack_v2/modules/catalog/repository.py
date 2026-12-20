@@ -73,6 +73,7 @@ def apply_page(tx: Session, account_id: UUID, run_id: UUID, snapshots: tuple[Off
                 revision=0,
             )
             tx.add(saved)
+        saved.balances = snapshot.balances
         changed = fresh or not saved.source_present
         for field in ("name", "article", "image_url", "archived", "marking_declared"):
             if field in snapshot.fields_present:

@@ -85,7 +85,8 @@ def test_product_layout_codes_follow_article_and_filters_apply_automatically(bro
     assert page.locator(".products-table thead th").all_text_contents() == [
         "Товар",
         "Карточки площадок",
-        "Тип товара",
+        "Остаток",
+        "Цена",
         "",
     ]
     assert page.locator(".products-tabs .tab").count() == 3
@@ -285,3 +286,38 @@ def test_exact_suggestions_show_only_matching_cards_and_keep_primary_choices_ind
     expect(barcode_match).to_have_count(0)
     linked = warehouse.listing(owner, link_state="linked")["items"]
     assert [{entry["article"] for entry in product["cards"]} for product in linked] == [{"STRICT", "BRIDGE"}]
+
+
+def test_commerce_balances_hover_and_keyboard(browser_page, db):
+    from sqlalchemy import select
+
+    from pack_v2.modules.catalog.commerce import import_xml
+    from pack_v2.modules.catalog.models import CommerceSettings
+
+    with db.transaction() as tx:
+        config = {}
+        import_xml(
+            tx,
+            """<КоммерческаяИнформация><Каталог><Товары>
+        <Товар><Ид>test</Ид><Артикул>PF-M02</Артикул><Склад ИдСклада="А" КоличествоНаСкладе="3"/>
+        <Склад ИдСклада="Б" КоличествоНаСкладе="4"/></Товар></Товары></Каталог></КоммерческаяИнформация>""".encode(),
+            config,
+        )
+        tx.add(CommerceSettings(id=1, config=config))
+        tx.scalar(select(Offer).where(Offer.article == "PF-M02")).balances = {"1": ["Один", 0]}
+    page = browser_page
+    page.goto("http://testserver/products")
+    row = page.locator("[data-product-row]").filter(has_text="Тестовые муфты")
+    expect(row.locator(".products-article .products-type")).to_have_text("Обычный")
+    buttons = row.locator(".balance-row")
+    expect(buttons.first).to_contain_text("7 шт.")
+    buttons.first.hover()
+    tip = row.locator(".balance-detail:visible")
+    expect(tip).to_contain_text("3 шт.")
+    expect(tip).to_contain_text("4 шт.")
+    page.keyboard.press("Escape")
+    expect(tip).to_have_count(0)
+    buttons.last.focus()
+    page.keyboard.press("Enter")
+    expect(tip).to_contain_text("ANEX · Один")
+    expect(tip).to_contain_text("0 шт.")

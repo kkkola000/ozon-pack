@@ -212,12 +212,20 @@ class Catalog:
     def perform(self, job: ClaimedJob) -> None:
         self.sync.perform(job, self._read)
 
-    @staticmethod
-    def _read(context, reader):
+    def _read(self, context, reader):
+        from pack_v2.integrations.balances import CatalogBalances
+
+        from .models import CommerceSettings
+
+        with self.db.transaction() as tx:
+            cfg = tx.get(CommerceSettings, 1)
+            balances = CatalogBalances() if cfg and cfg.config.get("enabled") else None
         final = False
         for page in reader.iter_catalog():
             if final:
                 raise ReadError("invalid_response")
+            if balances:
+                page = balances.read(reader, page)
             context.page(page, lambda tx, run, items: store.apply_page(tx, run.account_id, run.id, items))
             final = page.is_last
         if not final:

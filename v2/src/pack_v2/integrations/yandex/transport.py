@@ -81,6 +81,9 @@ class YandexTransport:
         read = read or (
             method == "GET" and re.fullmatch(r"/v2/campaigns/[1-9][0-9]*/returns", path) is not None
         )
+        read = read or (
+            method == "POST" and re.fullmatch(r"/v2/campaigns/[1-9][0-9]*/offers/stocks", path) is not None
+        )
         check = method == "POST" and re.fullmatch(
             r"/v2/campaigns/[1-9][0-9]*/orders/[1-9][0-9]*/identifiers/status", path
         )

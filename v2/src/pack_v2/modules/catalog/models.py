@@ -40,6 +40,7 @@ class Product(Record, Base):
 
 
 class Offer(Record, Base):
+    balances: Mapped[dict | None] = mapped_column(JSONB)
     __tablename__ = "offers"
     account_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.marketplace_accounts.id"), index=True)
     product_id: Mapped[UUID | None] = mapped_column(ForeignKey("pack_v2.products.id"), index=True)
@@ -159,3 +160,24 @@ class CatalogCommand(Base):
     fingerprint: Mapped[str] = mapped_column(String(64))
     outcome: Mapped[dict] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
+class CommerceSettings(Base):
+    __tablename__ = "commerce_settings"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    config: Mapped[dict] = mapped_column(JSONB)
+
+
+class CommerceBlock(Base):
+    __tablename__ = "commerce_blocks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    filename: Mapped[str] = mapped_column(String(184))
+    data: Mapped[bytes]
+
+
+class CommerceItem(Base):
+    __tablename__ = "commerce_items"
+    external_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    product_id: Mapped[UUID | None] = mapped_column(ForeignKey("pack_v2.products.id"), index=True)
+    offer_id: Mapped[UUID | None] = mapped_column(ForeignKey("pack_v2.offers.id"), index=True)
+    payload: Mapped[dict] = mapped_column(JSONB)
