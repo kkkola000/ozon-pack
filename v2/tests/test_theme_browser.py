@@ -386,3 +386,19 @@ def test_assembly_and_marking_dialogs_keep_portrait_photos_and_aligned_actions(
     assert not geometry(page)["misaligned"]
     assert not geometry(page)["misalignedText"]
     page.screenshot(path=str(SCREENSHOTS / f"marking-modal-{width}.png"), full_page=True)
+
+
+def test_supplier_preview_mapping(theme_page):
+    page = theme_page
+    page.goto("http://testserver/replenishment?tab=settings")
+    page.locator("input[name=file]").set_input_files(
+        dict(name="test.csv", mimeType="text/csv", buffer="sku;qty\n001;В наличии".encode())
+    )
+    page.get_by_role("button", name="Предпросмотр полей").click()
+    row = page.locator(".supply-preview tbody tr").nth(1)
+    expect(row).to_contain_text("B · 2")
+    expect(row).to_contain_text("В наличии")
+    page.locator("input[name=stock]").fill("2")
+    expect(row).to_contain_text("Остаток")
+    page.locator("input[name=header]").fill("0")
+    expect(row).not_to_be_visible()

@@ -115,3 +115,52 @@ def test_column_positions():
     for invalid in ("0", "-1", "A3", "А", "100"):
         with pytest.raises(DomainError):
             supplier_feed.parse(csv, dict(article="A", stock=invalid), 2, positional=True)
+
+
+def test_cloud_links(monkeypatch):
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if url.startswith("https://cloud-api.yandex.net/"):
+            return b'{"href":"https://downloader.disk.yandex.ru/file/temporary"}'
+        return b"sku,stock\n001,15"
+
+    monkeypatch.setattr(supplier_feed, "fetch", fetch)
+    for link in (
+        "https://docs.google.com/spreadsheets/d/id-1/edit?usp=sharing#gid=45",
+        "https://docs.google.com/spreadsheets/d/e/abc/pubhtml?gid=45",
+        "https://disk.yandex.ru/d/test",
+        "https://docs.yandex.ru/docs/view?url=ya-disk-public%3A%2F%2Fkey%3D%3D%3A%2Ffile.xlsx",
+    ):
+        result = supplier_feed.parse(supplier_feed.download(link), dict(article="sku", stock="stock"))
+        assert result[0]["article"] == "001"
+    assert calls[0].endswith("/id-1/export?format=csv&gid=45")
+    assert calls[1].endswith("/e/abc/pub?output=csv&gid=45")
+    assert calls[2].endswith("public_key=https%3A%2F%2Fdisk.yandex.ru%2Fd%2Ftest")
+    assert calls[4].endswith("public_key=key%3D%3D&path=%2Ffile.xlsx")
+    assert calls[3] == calls[5] == "https://downloader.disk.yandex.ru/file/temporary"
+    monkeypatch.setattr(supplier_feed, "fetch", lambda _: b"<!DOCTYPE html><html>Login")
+    with pytest.raises(DomainError):
+        supplier_feed.download("https://docs.google.com/spreadsheets/d/abc/edit")
+
+
+def test_preview(client, owner, db):
+    login(client)
+    url = "/replenishment/preview"
+    csrf = re.search('name="csrf" value="([^"]+)"', client.get("/replenishment?tab=settings").text)[1]
+    book = Workbook()
+    book.active.append(["banner"])
+    book.active.append(["sku"] + [None] * 25 + ["stock"])
+    book.active.append(["001"] + [None] * 25 + ["В наличии"])
+    data = io.BytesIO()
+    book.save(data)
+    files = {"file": ("price.xlsx", data.getvalue())}
+    assert client.post(url, files=files).status_code == 403
+    r = client.post(url, data=dict(csrf=csrf, header=2), files=files)
+    assert r.json()["columns"][26] == dict(letter="AA", number=27, name="stock", samples=["В наличии"])
+    assert client.post(url, data=dict(csrf=csrf, header=0), files={"file": ("f.csv", b"001;0")}).json()[
+        "columns"
+    ][0]["samples"] == ["001"]
+    with db.transaction() as tx:
+        assert not tx.scalar(select(Supplier))

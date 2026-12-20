@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Form, Query, Request, UploadFile
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import func, select
 
 from pack_v2.shared.errors import Conflict, DomainError
@@ -12,6 +12,7 @@ from pack_v2.web.deps import manager
 from pack_v2.web.query import msk
 from pack_v2.web.views import render
 
+from . import supplier_feed
 from .models import Offer, Product, Supplier, SupplierLine
 from .supplier_feed import FIELDS, LIMIT
 from .suppliers import index, matches, read, snapshot
@@ -107,6 +108,48 @@ def checked(tx, sid, revision, lock=False):
     return src
 
 
+def source_data(saved, service, link, file, sid, revision):
+    link = link.strip()
+    if file and not file.filename and not file.size:
+        file = None
+    if file and link:
+        raise DomainError("Укажите только один источник прайса")
+    data = file.file.read(LIMIT + 1) if file else None
+    if sid and not file and not link:
+        with service.db.transaction(saved.user) as tx:
+            old = checked(tx, sid, revision)
+            if old.link:
+                link = service.box.open(old.link).decode()
+    if not link and data is None:
+        raise DomainError("Выберите файл или укажите ссылку")
+    return data, link
+
+
+@router.post("/preview")
+def preview(
+    request: Request,
+    csrf: str = Form(""),
+    sid: UUID | None = Form(None),
+    revision: UUID | None = Form(None),
+    link: str = Form("", max_length=4096),
+    file: UploadFile | None = None,
+    header: int = Form(1, ge=0, le=1000),
+):
+    saved = access(request, csrf)
+    try:
+        data, link = source_data(saved, request.app.state.catalog.suppliers, link, file, sid, revision)
+        if data is None:
+            data = supplier_feed.download(link)
+        result = supplier_feed.preview(data, header)
+    except DomainError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    except Exception:
+        return JSONResponse(
+            {"detail": "Не удалось прочитать прайс. Проверьте ссылку и формат файла"}, status_code=400
+        )
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/save")
 def save(
     request: Request,
@@ -128,19 +171,9 @@ def save(
 ):
     saved = access(request, csrf)
     service = request.app.state.catalog.suppliers
-    link = link.strip()
-    if file and not file.filename and not file.size:
-        file = None
-    if not title.strip() or (file and link):
-        raise DomainError("Укажите название и один источник прайса")
-    data = file.file.read(LIMIT + 1) if file else None
-    if sid and not file and not link:
-        with service.db.transaction(saved.user) as tx:
-            old = checked(tx, sid, revision)
-            if old.link:
-                link = service.box.open(old.link).decode()
-    if not link and data is None:
-        raise DomainError("Выберите файл или укажите ссылку")
+    if not title.strip():
+        raise DomainError("Укажите название поставщика")
+    data, link = source_data(saved, service, link, file, sid, revision)
     fields = dict(article=article, barcode=barcode, name=name, stock=stock, price=price, cost=cost)
     config = dict(
         fields={k: v.strip() for k, v in fields.items()},

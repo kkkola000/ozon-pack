@@ -3,16 +3,20 @@
 import csv
 import io
 import ipaddress
+import json
+import re
 import socket
 import ssl
 import time
+from contextlib import closing
 from http.client import HTTPConnection
-from urllib.parse import urljoin, urlsplit
+from itertools import islice
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from zipfile import ZipFile
 
 from defusedxml.ElementTree import iterparse
 from openpyxl import load_workbook
-from openpyxl.utils import column_index_from_string
+from openpyxl.utils import column_index_from_string, get_column_letter
 
 from pack_v2.shared.errors import DomainError
 
@@ -27,7 +31,117 @@ FIELDS = dict(
 )
 
 
+YANDEX_SHARES = {
+    "disk.yandex.ru",
+    "disk.yandex.com",
+    "disk.yandex.kz",
+    "disk.yandex.by",
+    "yadi.sk",
+    "disk.360.yandex.ru",
+}
+CLOUD_ERROR = "Проверьте, что таблицу можно скачать по публичной ссылке без входа в аккаунт"
+
+
+def google_export(parts):
+    match = re.fullmatch(r"/spreadsheets/(?:u/\d+/)?d/(e/)?([\w-]+)(?:/.*)?", parts.path, re.ASCII)
+    if not match:
+        raise DomainError("Укажите ссылку на таблицу Google")
+    published, key = match.groups()
+    options = parse_qs(parts.query)
+    options.update(parse_qs(parts.fragment))
+    params = {"output": "csv"} if published else {"format": "csv"}
+    if "gid" in options:
+        gid = options["gid"][0]
+        if not re.fullmatch("[0-9]+", gid):
+            raise DomainError("Проверьте номер листа Google")
+        params["gid"] = gid
+    if "resourcekey" in options:
+        params["resourcekey"] = options["resourcekey"][0]
+    endpoint = f"e/{key}/pub" if published else f"{key}/export"
+    return "https://docs.google.com/spreadsheets/d/" + endpoint + "?" + urlencode(params)
+
+
 def download(url):
+    parts = urlsplit(url)
+    if parts.scheme not in ("https", "http") or parts.username is not None:
+        raise DomainError("Укажите публичную ссылку HTTP или HTTPS")
+    if parts.hostname == "docs.google.com" and parts.path.startswith("/spreadsheets/"):
+        url = google_export(parts)
+    elif parts.hostname in YANDEX_SHARES or parts.hostname in {
+        "docs.yandex.ru",
+        "docs.yandex.com",
+        "docs.yandex.kz",
+    }:
+        public = url
+        params = {}
+        if parts.hostname not in YANDEX_SHARES:
+            value = parse_qs(parts.query).get("url", [""])[0]
+            public = value.removeprefix("ya-disk-public://")
+            if value.startswith("ya-disk-public://") and not public.startswith(("https://", "http://")):
+                key, separator, path = public.partition(":/")
+                if re.fullmatch(r"[a-zA-Z0-9+/=_-]+", key):
+                    params["public_key"] = key
+                    if separator and path:
+                        params["path"] = "/" + path
+        if not params:
+            share = urlsplit(public)
+            if (
+                share.hostname not in YANDEX_SHARES
+                or share.username is not None
+                or not share.path.startswith(("/d/", "/i/", "/public/"))
+            ):
+                raise DomainError("Скопируйте публичную ссылку на файл через «Поделиться» в Яндекс Диске")
+            params["public_key"] = public
+        api = "https://cloud-api.yandex.net/v1/disk/public/resources/download?"
+        # Temporary download links expire. Resolve the original share on every refresh.
+        try:
+            url = json.loads(fetch(api + urlencode(params)))["href"]
+            if not isinstance(url, str) or urlsplit(url).scheme != "https":
+                raise ValueError
+        except (DomainError, KeyError, ValueError, TypeError) as exc:
+            raise DomainError(CLOUD_ERROR) from exc
+    data = fetch(url)
+    if data.removeprefix(b"\xef\xbb\xbf").lstrip()[:80].lower().startswith((b"<!doctype html", b"<html")):
+        raise DomainError(CLOUD_ERROR)
+    return data
+
+
+def preview(data, header):
+    if not data or len(data) > LIMIT:
+        raise DomainError("Выберите непустой файл до 12 МБ")
+    xml = data.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<")
+    if xml:
+        records = list(islice(raw_rows(data, header, {}, False), 5))
+        names = list(dict.fromkeys(k for row in records for k in row))
+        rows = [[row.get(k) for k in names] for row in records]
+    else:
+        with closing(tabular(data, max(1, header))) as source:
+            names = next(source, []) if header else []
+            rows = list(islice(source, 5))
+    width = max([len(names), *(len(r) for r in rows)])
+    if not width or not rows:
+        raise DomainError("Нет строк для просмотра. Проверьте доступ к таблице и строку заголовков")
+    if width > 16384:
+        raise DomainError("Слишком много столбцов в таблице")
+
+    def cell(row, i):
+        return "" if i >= len(row) or row[i] is None else str(row[i]).strip()[:200]
+
+    return {
+        "xml": xml,
+        "columns": [
+            dict(
+                letter=get_column_letter(i + 1),
+                number=i + 1,
+                name=cell(names, i),
+                samples=[cell(r, i) for r in rows],
+            )
+            for i in range(width)
+        ],
+    }
+
+
+def fetch(url):
     # Connect to the validated address itself, retaining the original TLS name and Host.
     deadline = time.monotonic() + 40
     for _ in range(4):
@@ -41,7 +155,7 @@ def download(url):
             raise DomainError("Укажите публичную ссылку HTTP или HTTPS")
         port = u.port or (443 if u.scheme == "https" else 80)
         addresses = socket.getaddrinfo(u.hostname, port, type=socket.SOCK_STREAM)
-        ip = ipaddress.ip_address(addresses[0][4][0])
+        ip = ipaddress.ip_address(min(addresses, key=lambda a: a[0] != socket.AF_INET)[4][0])
         if (
             not ip.is_global
             or ip.is_multicast

@@ -96,3 +96,12 @@ body.matching-table-is-open { overflow:hidden; }
 .supply td,.supply .catalog-search { overflow-wrap:anywhere; }
 .supply td { padding-block:20px; }
 .supply-grid input[type=file]::file-selector-button { border:0; border-radius:6px; padding:4px 9px; margin-right:10px; font:inherit; background:var(--surface-2); color:var(--text); cursor:pointer; }
+.supply .supply-preview { margin-top:16px; max-height:360px; border:1px solid var(--line); border-radius:12px; overflow:auto; }
+.supply .supply-preview th { position:sticky; top:0; background:var(--surface-2); }
+.supply .supply-preview th:first-child { width:115px; }
+.supply-preview th:nth-child(2),.supply-preview th:last-child { width:22%; }
+.supply .supply-preview :is(td,th) { padding:12px 14px; }
+.supply-preview td:first-child,.supply-preview tr.mapped td:last-child { font-weight:650; }
+.supply-preview tr.mapped td:last-child { color:var(--ok); }
+.supply .preview-error { color:var(--err); }
+.supply .catalog-actions + h2,.supply .supply-preview + h2 { margin-top:26px; }
