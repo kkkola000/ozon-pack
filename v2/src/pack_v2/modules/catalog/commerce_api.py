@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from pack_v2.shared.errors import DomainError
 from pack_v2.web.deps import manager
 
-from .commerce import import_xml
+from .commerce import finish_catalog, import_xml
 from .models import CommerceBlock, CommerceSettings
 
 router = APIRouter()
@@ -95,7 +95,8 @@ async def exchange(request: Request, mode: str = "", type: str = "", filename: s
     if mode == "file":
         async for chunk in request.stream():
             if len(data) + len(chunk) > 512000:
-                return fail("Слишком большой блок")
+                data.clear()
+                break
             data.extend(chunk)
     return await run_in_threadpool(
         process,
@@ -126,6 +127,8 @@ def process(db, credentials, cookie, mode, filename, data):
                 return PlainTextResponse(
                     "failure", 401, headers={"WWW-Authenticate": 'Basic realm="CommerceML"'}
                 )
+            for key in ("catalog_batch", "catalog_scopes", "catalog_failed"):
+                cfg.pop(key, None)
             token = secrets.token_urlsafe(32)
             row.config = {
                 **cfg,
@@ -147,8 +150,13 @@ def process(db, credentials, cookie, mode, filename, data):
         if mode == "init":
             return PlainTextResponse("zip=no\nfile_limit=512000\n")
         if mode in ("complete", "deactivate"):
+            if tx.scalar(select(CommerceBlock.id).limit(1)) is not None:
+                return fail("Не все файлы импортированы")
+            finish_catalog(tx, cfg)
+            row.config = cfg
             return PlainTextResponse("success")
         if not re.fullmatch(r"[\w.-]{1,180}\.xml", filename, re.I):
+            row.config = {**row.config, "catalog_failed": True}
             return fail("Принимаются только файлы XML")
         match = CommerceBlock.filename == filename
         if mode == "file":
@@ -162,17 +170,20 @@ def process(db, credentials, cookie, mode, filename, data):
                 or (total or 0) + len(data) > 64 * 1024 * 1024
                 or (current or 0) + len(data) > 32 * 1024 * 1024
             ):
+                row.config = {**row.config, "catalog_failed": True}
                 return fail("Проверьте размер файла или разделите выгрузку")
             tx.add(CommerceBlock(filename=filename, data=data))
         elif mode == "import":
             content = b"".join(tx.scalars(select(CommerceBlock.data).where(match).order_by(CommerceBlock.id)))
             if not content:
+                row.config = {**row.config, "catalog_failed": True}
                 return fail("Файл не загружен")
             tx.execute(delete(CommerceBlock).where(match))
             try:
                 with tx.begin_nested():
                     import_xml(tx, content, cfg)
             except (ValueError, ParseError, InvalidOperation, LookupError):
+                row.config = {**row.config, "catalog_failed": True}
                 return fail("Проверьте формат CommerceML и значения полей")
             row.config = {**cfg, "filename": filename}
         else:

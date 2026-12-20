@@ -6,10 +6,11 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from defusedxml.ElementTree import fromstring
-from sqlalchemy import or_, select
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 
 from .locking import lock
-from .models import CommerceItem, CommerceSettings, Offer, OfferCode, Product, ProductCode
+from .models import CommerceItem, CommerceSettings, Offer, OfferCode, Product, ProductCode, SupplyArchive
 
 
 def number(raw):
@@ -88,6 +89,23 @@ def parse(data, config):
         root.find(".//" + tag) is not None for tag in ("Классификатор", "Каталог", "ПакетПредложений")
     ):
         raise ValueError
+    # Only catalogue entries establish presence. Prices and stock can come in separate files.
+    for catalog in root.iter("Каталог"):
+        if catalog.find("Товары") is None:
+            continue
+        scope = field(catalog, "Ид")
+        flag = (
+            catalog.get("СодержитТолькоИзменения")
+            or field(catalog, "СодержитТолькоИзменения")
+            or root.get("СодержитТолькоИзменения", "")
+        )
+        snapshot = config.setdefault("catalog_batch", str(uuid4()))
+        scopes = dict(config.get("catalog_scopes", {}))
+        scopes[scope] = scopes.get(scope, True) and flag.strip().lower() in ("false", "0", "нет")
+        config["catalog_scopes"] = scopes
+        for node in catalog.findall("Товары/Товар"):
+            values = changes[field(node, "Ид")]
+            values.update(catalog_scope=scope, catalog_batch=snapshot, catalog_deleted=values["deleted"])
     return changes
 
 
@@ -183,6 +201,15 @@ def import_xml(tx, data, config):
     if created:
         tx.add_all(created)
         tx.flush(created)
+    present = [key for key, v in changes.items() if v.get("catalog_deleted") is False]
+    if present:
+        tx.flush()
+        targets = (
+            select(func.coalesce(CommerceItem.product_id, Offer.product_id, CommerceItem.offer_id))
+            .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
+            .where(CommerceItem.external_id.in_(present))
+        )
+        tx.execute(delete(SupplyArchive).where(SupplyArchive.automatic, SupplyArchive.target.in_(targets)))
     config["last"] = datetime.now(UTC).isoformat()
     config["count"] = len(changes)
 
@@ -254,3 +281,58 @@ def enrich(tx, items, actor, accounts):
             )
             for label, parts in lines.items()
         ]
+
+
+def finish_catalog(tx, config):
+    """Archive only after the last file, combining all parts and variants per local target."""
+    batch = config.pop("catalog_batch", None)
+    scopes = config.pop("catalog_scopes", {})
+    if config.pop("catalog_failed", False) or not batch or not scopes:
+        return
+    lock(tx)
+    payload = CommerceItem.payload
+    rows = tx.execute(
+        select(
+            CommerceItem.external_id,
+            func.coalesce(CommerceItem.product_id, Offer.product_id, CommerceItem.offer_id),
+            payload["catalog_scope"].astext,
+            payload["catalog_batch"].astext,
+            payload["catalog_deleted"].astext,
+        ).outerjoin(Offer, Offer.id == CommerceItem.offer_id)
+    ).all()
+    parents = {
+        ext: (scope, seen, deleted)
+        for ext, _, scope, seen, deleted in rows
+        if "#" not in ext and scope is not None
+    }
+    missing = set()
+    keep = set()
+    returned_variants = set()
+    for ext, target, scope, seen, deleted in rows:
+        if not target:
+            continue
+        if scope is None and "#" in ext:
+            scope, seen, deleted = parents.get(ext.split("#", 1)[0], (scope, seen, deleted))
+            if seen == batch and deleted == "false":
+                returned_variants.add(target)
+        # Before this upgrade a single 1C base had no per-item catalogue marker.
+        if scope is None and len(scopes) == 1:
+            scope = next(iter(scopes))
+        if seen == batch and deleted == "true" or seen != batch and scopes.get(scope, False):
+            missing.add(target)
+        else:
+            keep.add(target)
+    variants = list(returned_variants)
+    for start in range(0, len(variants), 1000):
+        tx.execute(
+            delete(SupplyArchive).where(
+                SupplyArchive.automatic, SupplyArchive.target.in_(variants[start : start + 1000])
+            )
+        )
+    keys = list(missing - keep)
+    for start in range(0, len(keys), 1000):
+        tx.execute(
+            insert(SupplyArchive)
+            .values([dict(target=k, automatic=True) for k in keys[start : start + 1000]])
+            .on_conflict_do_nothing()
+        )

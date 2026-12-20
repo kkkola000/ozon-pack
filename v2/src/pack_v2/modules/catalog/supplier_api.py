@@ -381,7 +381,11 @@ def archive_products(
             )
             if set(tx.scalars(current)) != keys:
                 raise Conflict("Список товаров изменился. Обновите страницу")
-            tx.execute(insert(SupplyArchive).values([dict(target=k) for k in keys]).on_conflict_do_nothing())
+            tx.execute(
+                insert(SupplyArchive)
+                .values([dict(target=k) for k in keys])
+                .on_conflict_do_update(index_elements=[SupplyArchive.target], set_={"automatic": False})
+            )
         else:
             tx.execute(delete(SupplyArchive).where(SupplyArchive.target.in_(keys)))
     params = {

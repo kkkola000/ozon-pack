@@ -212,3 +212,4 @@ class StockNorm(Base):
 class SupplyArchive(Base):
     __tablename__ = "supply_archive"
     target: Mapped[UUID] = mapped_column(primary_key=True)
+    automatic: Mapped[bool] = mapped_column(default=False, server_default="false")

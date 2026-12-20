@@ -150,3 +150,79 @@ def test_multiple_prices_variants_and_market_stock_readers():
     assert wb(reader, items, warehouses) == {"123": {"42": ["Склад", 11]}}
     assert yandex(reader, items, warehouses) == {"123": {"42": ["Склад", 3]}}
     assert avito(reader, items) == {"123": {"total": ["Без разбивки", 7]}}
+
+
+def test_replenishment_archive_exchange(client, owner, db):
+    from pack_v2.modules.catalog.models import SupplyArchive
+
+    login(client)
+    csrf = client.get("/api/v2/me").json()["csrf"]
+    assert (
+        client.post(
+            "/api/v2/catalog/commerce", data=dict(csrf=csrf, login="commerce", password=PW, enabled="true")
+        ).status_code
+        == 303
+    )
+
+    def begin():
+        _, key, token = client.get(URL + "checkauth", auth=("commerce", PW)).text.splitlines()
+        return {"cookie": key + "=" + token}
+
+    def send(ids, flag="false", bad=False):
+        items = "".join(
+            f"<Товар><Ид>{i}</Ид><Артикул>{i}</Артикул><Наименование>Sample-{i}</Наименование></Товар>"
+            for i in ids
+        )
+        xml = f'<КоммерческаяИнформация><Каталог СодержитТолькоИзменения="{flag}"><Ид>main</Ид><Товары>{items}</Товары></Каталог></КоммерческаяИнформация>'
+        assert (
+            client.post(
+                URL + "file&filename=import.xml", headers=headers, content=b"broken" if bad else xml.encode()
+            ).text
+            == "success"
+        )
+        assert client.get(URL + "import&filename=import.xml", headers=headers).text.startswith(
+            "failure" if bad else "success"
+        )
+
+    def finish():
+        assert client.get(URL + "complete", headers=headers).text == "success"
+
+    def archive():
+        with db.transaction() as tx:
+            return dict(
+                tx.execute(
+                    select(Product.article, SupplyArchive.automatic).join(
+                        SupplyArchive, Product.id == SupplyArchive.target
+                    )
+                ).all()
+            )
+
+    headers = begin()
+    send("ABC")
+    finish()
+    with db.transaction() as tx:
+        c = tx.scalar(select(Product.id).where(Product.article == "C"))
+        tx.add(SupplyArchive(target=c))
+    headers = begin()
+    send("A", "true")
+    finish()
+    assert archive() == {"C": False}
+    headers = begin()
+    send("A")
+    send("B", bad=True)
+    finish()
+    assert archive() == {"C": False}
+    headers = begin()
+    send("A")
+    assert archive() == {"C": False}
+    send("B")
+    finish()
+    assert archive() == {"C": False}
+    headers = begin()
+    send("A")
+    finish()
+    assert archive() == {"B": True, "C": False}
+    headers = begin()
+    send("BC", "true")
+    finish()
+    assert archive() == {"C": False}
