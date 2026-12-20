@@ -279,11 +279,13 @@ document.querySelectorAll('[data-stock-tip]').forEach(button => {
   function position() {
     const rect = button.getBoundingClientRect();
     const gap = 8;
-    const room = document.documentElement.clientWidth - rect.right - 2 * gap;
+    const supplier = button.closest(".supply-balances")?.querySelector(".supplier-stock");
+    const right = Math.max(rect.right, supplier?.getBoundingClientRect().right ?? rect.right);
+    const room = document.documentElement.clientWidth - right - 2 * gap;
     tip.style.maxWidth = room >= 220 ? room + 'px' : '';
     const maxLeft = document.documentElement.clientWidth - tip.offsetWidth - gap;
     const maxTop = innerHeight - tip.offsetHeight - gap;
-    let left = rect.right + gap;
+    let left = right + gap;
     let top = rect.top;
     if (left > maxLeft) {
       left = rect.left - tip.offsetWidth - gap;

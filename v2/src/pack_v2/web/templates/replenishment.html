@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_product_ui.html' import photo %}
+{% from '_product_ui.html' import photo,balance %}
 {% block content %}
 <section class="products-page supply">
   <div class="section-heading products-heading">
@@ -62,6 +62,7 @@
     <thead><tr><th>Товар</th><th>Остаток</th><th>Цена</th></tr></thead>
     <tbody>
     {% for item in result['items'] %}
+      {% set product_row=loop.index %}
       {% for supplier,line in item.prices or [('',{})] %}
       <tr>
         <td><div class="product-name products-name">{{ photo(item) }}<div>
@@ -69,7 +70,15 @@
           <div class="muted small products-article">Мой артикул · {{ item.article or '—' }}</div>
           <div class="muted small products-article">Артикул поставщика · {{ line.article or '—' }}</div>
         </div></div></td>
-        <td><strong>{{ line.stock or '—' }}</strong><div class="muted small products-article">{{ supplier }}</div></td>
+        <td class="supply-balances">
+          {% set supplier_row=loop.index %}
+          {% for label,total,parts in item.balances if label=='1С' %}
+            {{ balance(label,total,parts,'supply-stock-'~product_row~'-'~supplier_row) }}
+          {% endfor %}
+          {% if supplier %}
+            <div class="balance-row supplier-stock"><span>{{ supplier }}</span><span class="{{ 'zero-stock' if line.stock in ('0','0.0','0,0','0 шт.') }}">{{ line.stock or '—' }}</span></div>
+          {% endif %}
+        </td>
         <td><strong>{{ line.price or '—' }}</strong><div class="muted small products-article">Закупочная · {{ line.cost or '—' }}</div></td>
       </tr>
       {% endfor %}

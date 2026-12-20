@@ -416,3 +416,42 @@ def test_supplier_preview_mapping(theme_page):
     expect(row).to_contain_text("Остаток")
     page.locator("input[name=header]").fill("0")
     expect(row).not_to_be_visible()
+
+
+def test_replenishment_warehouse_popover(theme_page, db):
+    from uuid import uuid4
+
+    from pack_v2.modules.catalog.models import CommerceItem, Product, Supplier, SupplierLine
+
+    pid, sid = uuid4(), uuid4()
+    with db.transaction() as tx:
+        tx.add(Product(id=pid, name="Sample", article="SKU-001"))
+        tx.add(Supplier(id=sid, title="Поставщик", config={}, revision=uuid4()))
+        tx.flush()
+        tx.add(
+            CommerceItem(
+                external_id="sample", product_id=pid, payload={"balances": {"Реутов": "0", "Москва": "0"}}
+            )
+        )
+        tx.add(
+            SupplierLine(
+                supplier=sid,
+                key="1",
+                target=pid,
+                manual=False,
+                data={"article": "SKU-001", "stock": "В наличии"},
+            )
+        )
+    page = theme_page
+    page.goto("http://testserver/replenishment?q=SKU-001")
+    stock = page.locator(".supply-balances")
+    button = stock.locator("button")
+    expect(button.locator(".zero-stock")).to_have_text("0 шт.")
+    expect(stock.locator(".supplier-stock span")).to_have_text(["Поставщик", "В наличии"])
+    button.hover()
+    tip = stock.locator(".balance-detail")
+    expect(tip).to_be_visible()
+    expect(tip).to_contain_text("Реутов")
+    expect(tip).to_contain_text("Москва")
+    stock.locator(".supplier-stock").hover()
+    expect(tip).not_to_be_visible()
