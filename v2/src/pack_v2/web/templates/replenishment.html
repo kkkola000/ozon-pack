@@ -135,7 +135,7 @@
             {{ balance(label,total,parts,'supply-stock-'~product_row~'-'~supplier_row,prefix="Мой: ") }}
           {% endfor %}
           {% if item.shortage is not none %}
-            <span class="need-badge" title="Норматив: {{ item.norm }} шт.">{% if item.shortage=='0' %}Достаточно{% else %}Можно заказать: {{ item.shortage }} шт.{% endif %}</span>
+            <span class="need-badge {{ 'is-enough' if item.shortage=='0' else 'is-short' }}" title="Норматив: {{ item.norm }} шт.">{% if item.shortage=='0' %}Достаточно{% else %}Можно заказать: {{ item.shortage }} шт.{% endif %}</span>
           {% endif %}
           </div>
           <div class="supplier-stock muted">{{ supplier }}: {{ line.stock or "—" }}</div>

@@ -548,3 +548,34 @@ def test_list_pager(theme_page, db, client):
     page.get_by_role("link", name="Страница 3", exact=True).click(timeout=5000)
     expect(page.locator(".list-pager [aria-current]")).to_have_text("3")
     assert "q=PagerItem" in page.url
+
+
+def test_replenishment_badges_align(theme_page, db):
+    from uuid import uuid4
+
+    from pack_v2.modules.catalog.models import CommerceItem, Product, StockNorm, Supplier, SupplierLine
+
+    sid = uuid4()
+    with db.transaction() as tx:
+        tx.add(Supplier(id=sid, title="Test", config={}, revision=uuid4()))
+        for qty in (7, 120):
+            pid = uuid4()
+            tx.add(Product(id=pid, name=f"Sample {qty}"))
+            tx.flush()
+            tx.add(StockNorm(target=pid, quantity=10))
+            tx.add(CommerceItem(external_id=str(pid), product_id=pid, payload={"balances": {"A": str(qty)}}))
+            tx.add(SupplierLine(supplier=sid, key=str(qty), target=pid, manual=False, data={"stock": "5"}))
+    page = theme_page
+    page.goto("http://testserver/replenishment")
+    badges = page.locator(".need-badge")
+    expect(badges).to_have_count(2)
+    expect(page.locator(".need-badge.is-short")).to_have_text("Можно заказать: 3 шт.")
+    expect(page.locator(".need-badge.is-enough")).to_have_text("Достаточно")
+    for width in (1440, 1024, 390):
+        page.set_viewport_size({"width": width, "height": 900})
+        boxes = [badge.bounding_box() for badge in badges.all()]
+        assert abs(boxes[0]["x"] - boxes[1]["x"]) < 1
+        for box, button in zip(boxes, page.locator(".own-stock button").all(), strict=True):
+            rect = button.bounding_box()
+            assert rect["x"] + rect["width"] < box["x"]
+            assert abs(box["y"] + box["height"] / 2 - rect["y"] - rect["height"] / 2) < 1
