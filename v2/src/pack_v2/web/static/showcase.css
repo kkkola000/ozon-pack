@@ -1,0 +1,290 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #f6f8fa;
+  color: #101317;
+  font:
+    14px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Arial,
+    sans-serif;
+}
+main {
+  max-width: 1460px;
+  margin: auto;
+  padding: 32px 4%;
+}
+header,
+.row,
+.step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+header {
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+h1 {
+  font-size: 30px;
+  letter-spacing: -1px;
+  margin: 6px 0;
+}
+h2 {
+  font-size: 18px;
+  margin: 0;
+}
+small,
+th {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  font-weight: 650;
+  color: #617086;
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  border: 1px solid #dce1e7;
+  background: white;
+  border-radius: 10px;
+  padding: 10px 14px;
+  min-width: 0;
+  height: 44px;
+}
+button {
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+button:hover {
+  background: #edf1f5;
+}
+.black {
+  background: #08090a;
+  color: white;
+  border-color: black;
+}
+.black:hover {
+  background: #293039;
+}
+section {
+  background: white;
+  border: 1px solid #dfe4ea;
+  border-radius: 19px;
+  margin-bottom: 20px;
+  padding: 22px;
+  box-shadow: 0 5px 24px #192d4805;
+}
+label,
+.muted,
+p {
+  color: #65748a;
+  font-size: 13px;
+}
+label {
+  display: grid;
+  gap: 6px;
+}
+input,
+select {
+  font-size: 14px;
+  color: #111;
+  width: 100%;
+}
+.sheet {
+  padding: 0;
+  overflow: hidden;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+th {
+  background: #f1f3f6;
+  padding: 16px 20px;
+  cursor: pointer;
+}
+td {
+  padding: 21px 20px;
+  border-top: 1px solid #e1e6eb;
+}
+td .muted {
+  margin-top: 5px;
+}
+.step {
+  border: 1px solid #dce1e7;
+  border-radius: 10px;
+  gap: 0;
+  flex-wrap: nowrap;
+}
+.step button,
+.step input {
+  border: none;
+  width: 35px;
+  padding: 0;
+  text-align: center;
+  height: 38px;
+}
+.step input {
+  appearance: textfield;
+}
+.step input::-webkit-inner-spin-button {
+  appearance: none;
+}
+svg {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+}
+.photo {
+  background: #f2f4f7;
+  border: 1px solid #e6e9ef;
+  border-radius: 12px;
+  width: 68px;
+  height: 82px;
+  display: grid;
+  place-items: center;
+}
+.product {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+.filters {
+  display: flex;
+  align-items: end;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.filters label {
+  flex: 1;
+  min-width: 140px;
+}
+.filters label:first-child {
+  flex: 2;
+}
+.row > input,
+.row > select {
+  flex: 1;
+}
+.right {
+  margin-left: auto;
+}
+.price {
+  white-space: nowrap;
+}
+#err {
+  color: #b32929;
+}
+@media (max-width: 950px) {
+  main {
+    padding: 20px 4%;
+  }
+  section {
+    padding: 16px;
+  }
+  thead {
+    display: none;
+  }
+  tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 16px;
+    gap: 14px;
+    border-bottom: 1px solid #e1e6eb;
+  }
+  td {
+    border: 0;
+    padding: 0;
+  }
+  td:first-child,
+  td:last-child {
+    grid-column: 1/-1;
+  }
+  .filters label {
+    min-width: 44%;
+  }
+  .filters label:first-child {
+    min-width: 100%;
+  }
+  h1 {
+    font-size: 25px;
+  }
+  .photo {
+    flex-shrink: 0;
+  }
+  header {
+    gap: 14px;
+  }
+}
+
+.photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 12px;
+  background: white;
+}
+.photo {
+  flex: none;
+  overflow: hidden;
+}
+.step {
+  width: fit-content;
+}
+.step input {
+  width: 49px;
+}
+[hidden] {
+  display: none !important;
+}
+th button {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  height: auto;
+}
+#pager {
+  justify-content: center;
+}
+#pin {
+  width: 115px;
+}
+@media (max-width: 950px) {
+  td .step {
+    margin-left: auto;
+  }
+  .cart td:last-child {
+    grid-column: auto;
+  }
+}
+
+td {
+  overflow-wrap: anywhere;
+}
+#pager select {
+  flex: none;
+  width: 82px;
+}
+@media (max-width: 950px) {
+  .cart td[data-title]::before {
+    content: attr(data-title);
+    display: block;
+    color: #65748a;
+    font-size: 12px;
+  }
+}

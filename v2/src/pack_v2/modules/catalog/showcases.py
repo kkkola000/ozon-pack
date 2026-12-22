@@ -1,0 +1,280 @@
+"""Storefronts use an opaque link, with separate authorization for cart costs."""
+
+import hashlib
+import io
+import operator
+import re
+import time
+from collections import defaultdict
+from decimal import Decimal
+from typing import Literal
+from uuid import UUID, uuid4
+
+from argon2 import PasswordHasher
+from argon2.exceptions import VerificationError
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from openpyxl import Workbook
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from pack_v2.shared.errors import DomainError, Forbidden
+from pack_v2.web.views import render
+
+from . import warehouse_queries
+from .models import CommerceSettings, Showcase, Supplier
+from .supplier_api import access, group_membership, money, stock_totals, supply_groups, supply_query
+
+router = APIRouter()
+OPS = {">": operator.gt, "≥": operator.ge, "=": operator.eq, "≤": operator.le, "<": operator.lt}
+HASH = PasswordHasher()
+HEADERS = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer"}
+
+
+def check(user):
+    if user.account_ids is not None or user.warehouse_ids is not None:
+        raise Forbidden("Для публикации нужен доступ ко всем кабинетам и складам")
+
+
+def settings(tx, user, key):
+    check(user)
+    shops = list(tx.scalars(select(Showcase).order_by(Showcase.title)))
+    active, stmt = supply_query()
+    groups, _ = supply_groups(tx, stmt, active, "")
+    return dict(
+        shops=shops, shop=next((s for s in shops if str(s.id) == key), None), groups=groups, ops=list(OPS)
+    )
+
+
+@router.post("/replenishment/showcases")
+def save(
+    request: Request,
+    csrf: str = Form(""),
+    key: UUID | None = Form(None),
+    title: str = Form("", max_length=100),
+    mode: Literal["single", "union", "switch"] = Form("single"),
+    children: list[UUID] = Form([]),
+    supplier: str = Form(""),
+    group: str = Form(""),
+    stock: str = Form(""),
+    price: str = Form(""),
+    stock_op: str = Form(">"),
+    price_op: str = Form(">"),
+    pin: str = Form(""),
+    remove: bool = Form(False),
+):
+    saved = access(request, csrf)
+    check(saved.user)
+    url = "/replenishment?tab=showcases"
+    with request.app.state.db.transaction(saved.user) as tx:
+        shops = {s.id: s for s in tx.scalars(select(Showcase).order_by(Showcase.id).with_for_update())}
+        if key and key not in shops:
+            raise DomainError("Витрина не найдена")
+        if (
+            key
+            and (remove or mode != "single")
+            and any(str(key) in s.config["children"] for s in shops.values())
+        ):
+            raise DomainError("Сначала исключите витрину из объединения")
+        if remove and key:
+            tx.delete(shops[key])
+            return RedirectResponse(url, 303)
+        if not title.strip() or (not key or pin) and not re.fullmatch("[0-9]{4}", pin):
+            raise DomainError("Укажите название и код из четырёх цифр")
+        if mode == "single":
+            children = []
+        elif not children or any(
+            k == key or k not in shops or shops[k].config["mode"] != "single" for k in children
+        ):
+            raise DomainError("Выберите витрины с фильтрами")
+        if supplier and supplier not in {str(i) for i in tx.scalars(select(Supplier.id))}:
+            raise DomainError("Выберите поставщика")
+        if (
+            stock_op not in OPS
+            or price_op not in OPS
+            or any(v and not re.fullmatch(r"-?[0-9]{1,14}([.,][0-9]{1,6})?", v) for v in (stock, price))
+        ):
+            raise DomainError("Проверьте условия по остатку и цене")
+        shop = shops[key] if key else Showcase(id=uuid4())
+        shop.title = title.strip()
+        if pin:
+            shop.pin_hash = HASH.hash(pin)
+            shop.failures = shop.retry_at = 0
+        shop.config = dict(
+            mode=mode,
+            children=list(dict.fromkeys(map(str, children))),
+            supplier=supplier,
+            group=group,
+            stock=stock.replace(",", "."),
+            stock_op=stock_op,
+            price=price.replace(",", "."),
+            price_op=price_op,
+        )
+        tx.add(shop)
+        return RedirectResponse(url + "&edit=" + str(shop.id), 303)
+
+
+def amount(raw):
+    text = money(raw)
+    if text.endswith("₽") and re.fullmatch(r"[+-]?\d+(,\d+)?₽", text):
+        return Decimal(text[:-1].replace(",", "."))
+    return None
+
+
+def matches(cfg, supplier, groups, stock, price):
+    if cfg["supplier"] and cfg["supplier"] != supplier or cfg["group"] and cfg["group"] not in groups:
+        return False
+    for name, value in (("stock", stock), ("price", price)):
+        if cfg[name] and (value is None or not OPS[cfg[name + "_op"]](value, Decimal(cfg[name]))):
+            return False
+    return True
+
+
+def catalog(tx, shop):
+    settings = tx.get(CommerceSettings, 1)
+    tree = settings.config.get("groups", {}) if settings else {}
+    groups = defaultdict(dict)
+    for target, gid in tx.execute(select(group_membership())):
+        while gid and gid not in groups[target] and len(groups[target]) < 128:
+            groups[target][gid], gid_next = tree.get(gid, (gid, ""))
+            gid = gid_next
+    sources = {str(k): v for k, v in tx.execute(select(Supplier.id, Supplier.title))}
+    children = [tx.get(Showcase, UUID(k)) for k in shop.config["children"]]
+    active, stmt = supply_query()
+    totals = stock_totals()
+    stmt = stmt.outerjoin(totals, totals.c.target == active.c.id).add_columns(totals.c.qty)
+    selected = []
+    entries = []
+    costs = {}
+    for row in tx.execute(stmt):
+        line = row.SupplierLine
+        data = line.data if line else {}
+        sid = str(line.supplier) if line else ""
+        price = amount(data.get("price"))
+        args = (sid, groups[row.id], row.qty, price)
+        if not matches(shop.config, *args):
+            continue
+        tabs = [i for i, s in enumerate(children) if s and matches(s.config, *args)]
+        if shop.config["mode"] != "single" and not tabs:
+            continue
+        key = hashlib.sha256(f"{shop.id}:{row.id}:{sid}:{line.key if line else ''}".encode()).hexdigest()
+        costs[key] = amount(data.get("cost"))
+        selected.append(row)
+        entries.append(
+            dict(
+                key=key,
+                tabs=tabs,
+                supplier=sources.get(sid, ""),
+                sku=data.get("article") or "",
+                stock=data.get("stock") or "—",
+                qty=float(row.qty) if row.qty is not None else None,
+                price=float(price) if price is not None else None,
+                label=money(data.get("price")),
+                groups=list(groups[row.id].values()),
+            )
+        )
+    for entry, item in zip(entries, warehouse_queries.page_items(tx, selected), strict=True):
+        entry.update(
+            name=item["name"] or "—", article=item["article"] or "", image=item.get("image_url") or ""
+        )
+    return dict(
+        title=shop.title,
+        tabs=[s.title for s in children if s] if shop.config["mode"] == "switch" else [],
+        products=entries,
+    ), costs
+
+
+class Order(BaseModel):
+    token: UUID
+    action: Literal["list", "cost", "excel"] = "list"
+    cart: dict[str, int] = Field(default_factory=dict, max_length=5000)
+    pin: str = Field("", max_length=4)
+
+
+@router.get("/showcase")
+def page(request: Request):
+    response = render(request, "showcase.html")
+    response.headers.update(HEADERS)
+    return response
+
+
+def error(message, status):
+    return JSONResponse({"error": message}, status_code=status, headers=HEADERS)
+
+
+@router.post("/showcase")
+def public(request: Request, order: Order):
+    with request.app.state.db.transaction() as tx:
+        shop = tx.get(Showcase, order.token, with_for_update=bool(order.pin))
+        if not shop:
+            return error("Витрина недоступна", 404)
+        if order.action != "list":
+            if not order.cart or any(not 1 <= n <= 9999 for n in order.cart.values()):
+                return error("Проверьте количество", 400)
+            if order.action == "cost" and not order.pin:
+                return error("Введите код", 403)
+            if order.pin:
+                now = int(time.time())
+                if shop.retry_at > now:
+                    return error("Слишком много попыток. Повторите позже", 429)
+                try:
+                    HASH.verify(shop.pin_hash, order.pin)
+                except VerificationError:
+                    shop.failures += 1
+                    if shop.failures >= 5:
+                        shop.retry_at = now + 900
+                        shop.failures = 0
+                    return error("Неверный код", 403)
+                shop.failures = shop.retry_at = 0
+        data, costs = catalog(tx, shop)
+        if order.action == "list":
+            return JSONResponse(data, headers=HEADERS)
+        if not order.cart.keys() <= costs.keys():
+            return error("Состав витрины изменился. Обновите страницу", 409)
+        if order.action == "cost":
+            return JSONResponse(
+                {k: float(costs[k]) if costs[k] is not None else None for k in order.cart}, headers=HEADERS
+            )
+        return spreadsheet(data["products"], order.cart, costs if order.pin else None)
+
+
+def spreadsheet(products, cart, costs):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Корзина"
+    sheet.append(
+        ["Товар", "Артикул", "Поставщик", "Артикул поставщика", "Количество", "Цена", "Сумма"]
+        + (["Себестоимость за шт.", "Себестоимость"] if costs else [])
+    )
+    total = cost = 0
+    missing_price = missing_cost = False
+    for p in products:
+        k = p["key"]
+        if k not in cart:
+            continue
+        n = cart[k]
+        value = Decimal(str(p["price"])) * n if p["price"] is not None else None
+        missing_price |= value is None
+        total += value or 0
+        row = [p["name"], p["article"], p["supplier"], p["sku"], n, p["price"], value]
+        if costs:
+            subtotal = costs[k] * n if costs[k] is not None else None
+            missing_cost |= subtotal is None
+            cost += subtotal or 0
+            row.extend([costs[k], subtotal])
+        sheet.append(row)
+        for cell in sheet[sheet.max_row][:4]:
+            cell.data_type = "s"
+    sheet.append(
+        ["Итого", None, None, None, sum(cart.values()), None, None if missing_price else total]
+        + ([None, None if missing_cost else cost] if costs else [])
+    )
+    for col in "ABCDEFGHI":
+        sheet.column_dimensions[col].width = 55 if col == "A" else 23
+    stream = io.BytesIO()
+    book.save(stream)
+    return Response(
+        stream.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={**HEADERS, "Content-Disposition": "attachment; filename=cart.xlsx"},
+    )

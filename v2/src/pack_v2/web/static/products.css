@@ -177,3 +177,7 @@ button.balance-row:not(:disabled):hover span:last-child { text-decoration:underl
 .supply-bulk { display:flex; align-items:center; flex-wrap:wrap; gap:16px; margin:0 0 12px; padding:0 24px; }
 .supply-bulk label { display:flex; align-items:center; gap:10px; cursor:pointer; font-size:13px; }
 .supply-bulk input { margin:0; }
+
+.store-condition { display:grid; grid-template-columns:80px minmax(0,1fr); gap:8px; }
+#showcase-settings .supply-grid { margin:16px 0 24px; }
+#showcase-settings [hidden] { display:none; }

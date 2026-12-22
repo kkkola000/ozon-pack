@@ -1,0 +1,43 @@
+{% set shop=result.shop %}
+{% set cfg=shop.config if shop else {} %}
+<script src="/static-v2/showcase-settings.js?v={{ version }}" defer></script>
+<div class="catalog-actions products-actions">
+  {% for s in result.shops %}<a class="btn {{ 'primary' if shop==s }}" href="?tab=showcases&edit={{ s.id }}">{{ s.title }}</a>{% endfor %}
+  <a class="btn" href="?tab=showcases">＋ Создать витрину</a>
+</div>
+<form method="post" action="/replenishment/showcases" class="panel" id="showcase-settings">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% if shop %}
+<input type="hidden" name="key" value="{{ shop.id }}">
+<div class="catalog-actions products-actions">
+<a class="btn" id="store-link" href="/showcase#{{ shop.id }}" target="_blank" rel="noopener noreferrer">Открыть витрину ↗</a>
+<button class="btn" type="button" id="copy-store">Копировать ссылку</button>
+</div>
+{% else %}<h2>Новая витрина</h2>{% endif %}
+<div class="supply-grid">
+<label>Название<input name="title" maxlength="100" value="{{ shop.title if shop else '' }}" required></label>
+<label>Отображение<select name="mode">{% for k,label in [('single','По фильтрам'),('union','Общий список'),('switch','Выпадающий список')] %}<option value="{{ k }}" {{ 'selected' if cfg.mode==k }}>{{ label }}</option>{% endfor %}</select></label>
+<label>Код себестоимости<input name="pin" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{4}" maxlength="4" placeholder="{{ 'Оставьте пустым, чтобы сохранить' if shop else '4 цифры' }}" {{ 'required' if not shop }}></label>
+</div>
+<div id="store-children" hidden>
+<h2>Включить витрины</h2>
+<div class="catalog-actions products-actions">{% for s in result.shops if s!=shop and s.config.mode=='single' %}
+<label class="products-select-all"><input name="children" type="checkbox" value="{{ s.id }}" {{ 'checked' if s.id|string in cfg.get('children',[]) }}>{{ s.title }}</label>
+{% else %}<p>Сначала создайте отдельные витрины по фильтрам.</p>{% endfor %}</div></div>
+<h2>Фильтры отображения</h2>
+<div class="supply-grid">
+{% for k,label,options in [('supplier','Поставщик',sources),('group','Группа номенклатуры',result.groups)] %}
+<label>{{ label }}<select name="{{ k }}"><option value="">Все</option>
+{% if cfg.get(k) and cfg[k] not in options %}<option selected value="{{ cfg[k] }}">Недоступно</option>{% endif %}
+{% for val,obj in options.items() %}<option value="{{ val }}" {{ 'selected' if cfg.get(k)==val }}>{{ obj.title if k=='supplier' else obj }}</option>{% endfor %}
+</select></label>
+{% endfor %}
+{% for k,label in [('stock','Остаток 1С, шт.'),('price','Цена, ₽')] %}
+<div><label for="store-{{ k }}">{{ label }}</label><div class="store-condition"><select aria-label="Сравнение · {{ label }}" name="{{ k }}_op">{% for op in result.ops %}<option {{ 'selected' if cfg.get(k+'_op')==op }}>{{ op }}</option>{% endfor %}</select><input id="store-{{ k }}" name="{{ k }}" value="{{ cfg.get(k,'') }}" inputmode="decimal" placeholder="Любое"></div></div>
+{% endfor %}
+</div>
+<div class="catalog-actions products-actions">
+<button class="btn primary">Сохранить</button>
+{% if shop %}<button class="btn" formnovalidate name="remove" value="true">Удалить витрину</button>{% endif %}
+</div>
+</form>

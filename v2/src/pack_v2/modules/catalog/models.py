@@ -213,3 +213,13 @@ class SupplyArchive(Base):
     __tablename__ = "supply_archive"
     target: Mapped[UUID] = mapped_column(primary_key=True)
     automatic: Mapped[bool] = mapped_column(default=False, server_default="false")
+
+
+class Showcase(Base):
+    __tablename__ = "showcases"
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    title: Mapped[str]
+    config: Mapped[dict] = mapped_column(JSONB)
+    pin_hash: Mapped[str]
+    failures: Mapped[int] = mapped_column(default=0)
+    retry_at: Mapped[int] = mapped_column(default=0)

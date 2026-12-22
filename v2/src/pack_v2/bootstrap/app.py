@@ -83,7 +83,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0044_archive_source"
+SCHEMA_REVISION = "0045_showcases"
 
 
 def create_app(

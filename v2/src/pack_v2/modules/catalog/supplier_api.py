@@ -48,7 +48,7 @@ def url(tab, sid=None, q="", page=1):
 @router.get("")
 def view(
     request: Request,
-    tab: Literal["list", "settings", "match", "norms", "archive"] = "list",
+    tab: Literal["list", "settings", "match", "norms", "archive", "showcases"] = "list",
     sid: str = "",
     group: str = Query("", max_length=256),
     q: str = Query("", max_length=256),
@@ -88,6 +88,10 @@ def view(
                 archived=tab == "archive",
             )
             page = result["page"]
+        elif tab == "showcases":
+            from .showcases import settings
+
+            result = settings(tx, saved.user, request.query_params.get("edit"))
         elif tab == "match":
             pages = max(1, (count + size - 1) // size)
             page = min(page, pages)
@@ -291,7 +295,7 @@ def stock_totals():
     )
 
 
-def supply_list(tx, user, sources, base, query, sort, direction, need, page, size, *, group, archived):
+def supply_query(query="", base=None, archived=False):
     active, _, _ = warehouse_queries._selection(query=query, state="active")
     stmt = select(active, SupplierLine).join_from(
         active, SupplierLine, SupplierLine.target == active.c.id, isouter=base is None
@@ -302,6 +306,11 @@ def supply_list(tx, user, sources, base, query, sort, direction, need, page, siz
         stmt = stmt.where(base)
     hidden = select(SupplyArchive.target).where(SupplyArchive.target == active.c.id).exists()
     stmt = stmt.where(hidden if archived else ~hidden)
+    return active, stmt
+
+
+def supply_list(tx, user, sources, base, query, sort, direction, need, page, size, *, group, archived):
+    active, stmt = supply_query(query, base, archived)
     groups, members = supply_groups(tx, stmt, active, group)
     if group:
         stmt = stmt.where(active.c.id.in_(members))
@@ -434,20 +443,7 @@ def supply_groups(tx, stmt, active, selected):
     """Resolve CommerceML groups for the visible supplier scope, including variant parents."""
     settings = tx.get(CommerceSettings, 1)
     tree = settings.config.get("groups", {}) if settings else {}
-    parent = aliased(CommerceItem)
-    target = func.coalesce(CommerceItem.product_id, Offer.product_id, CommerceItem.offer_id)
-    ids = func.coalesce(CommerceItem.payload["groups"], parent.payload["groups"])
-    membership = (
-        select(target.label("target"), func.jsonb_array_elements_text(ids).label("gid"))
-        .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
-        .outerjoin(
-            parent,
-            (func.strpos(CommerceItem.external_id, "#") > 0)
-            & (parent.external_id == func.split_part(CommerceItem.external_id, "#", 1)),
-        )
-        .where(CommerceItem.payload["deleted"].astext.is_distinct_from("true"))
-        .subquery()
-    )
+    membership = group_membership()
     visible = stmt.with_only_columns(active.c.id, maintain_column_froms=True)
     used = tx.scalars(select(membership.c.gid).where(membership.c.target.in_(visible)).distinct())
     labels = {}
@@ -468,3 +464,21 @@ def supply_groups(tx, stmt, active, selected):
         labels[selected] = tree.get(selected, (selected, ""))[0]
     options = dict(sorted(labels.items(), key=lambda pair: pair[1].casefold()))
     return options, select(membership.c.target).where(membership.c.gid.in_(descendants))
+
+
+def group_membership():
+    parent = aliased(CommerceItem)
+    target = func.coalesce(CommerceItem.product_id, Offer.product_id, CommerceItem.offer_id)
+    ids = func.coalesce(CommerceItem.payload["groups"], parent.payload["groups"])
+    membership = (
+        select(target.label("target"), func.jsonb_array_elements_text(ids).label("gid"))
+        .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
+        .outerjoin(
+            parent,
+            (func.strpos(CommerceItem.external_id, "#") > 0)
+            & (parent.external_id == func.split_part(CommerceItem.external_id, "#", 1)),
+        )
+        .where(CommerceItem.payload["deleted"].astext.is_distinct_from("true"))
+        .subquery()
+    )
+    return membership

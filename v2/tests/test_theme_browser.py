@@ -671,3 +671,30 @@ def test_replenishment_groups(theme_page, db):
     page.locator(".supply-chips").get_by_text("Коляски / Прогулочные").click(timeout=5000)
     expect(rows).to_have_count(3)
     expect(page.locator("select[name=sid]")).to_have_value(str(sid))
+
+
+def test_showcase_cart(theme_page, client, db):
+    from test_showcases import setup_store
+
+    p = theme_page
+    setup_store(client, db)
+    p.set_default_timeout(4500)
+    p.goto("http://testserver/replenishment?tab=showcases")
+    p.fill("#showcase-settings [name=title]", "Brand")
+    p.fill("#showcase-settings [name=pin]", "0123")
+    p.locator("#showcase-settings button.primary").click()
+    p.wait_for_url("**/replenishment?tab=showcases&edit=*")
+    p.goto(p.url)
+    link = p.locator("#store-link").get_attribute("href")
+    p.goto("http://testserver" + link)
+    row = p.locator("tr").filter(has_text="Cloud T")
+    expect(row.locator("input")).to_have_value("0")
+    row.locator("[data-d='1']").click()
+    p.click("#basket")
+    expect(p.locator("h2")).to_contain_text("1")
+    assert p.locator("#download").bounding_box()["y"] < p.locator("table").bounding_box()["y"]
+    p.fill("#pin", "0123")
+    p.click("#unlock button")
+    expect(p.locator("table")).to_contain_text("987")
+    p.click("[data-d='-1']")
+    expect(p.locator("main")).to_contain_text("Корзина пуста")
