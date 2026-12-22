@@ -4,9 +4,11 @@ import hashlib
 import io
 import operator
 import re
+import secrets
 import time
 from collections import defaultdict
 from decimal import Decimal
+from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -193,7 +195,21 @@ class Order(BaseModel):
 
 @router.get("/showcase")
 def page(request: Request):
-    response = render(request, "showcase.html")
+    # Deliver the whole public shell in one response. Only package assets are trusted.
+    assets = Path(__file__).resolve().parents[2] / "web" / "static"
+    nonce = secrets.token_urlsafe(24)
+    response = render(
+        request,
+        "showcase.html",
+        nonce=nonce,
+        script=(assets / "showcase.js").read_text(encoding="utf-8"),
+        styles=(assets / "showcase.css").read_text(encoding="utf-8"),
+    )
+    response.headers["Content-Security-Policy"] = (
+        f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+        "img-src 'self' https:; connect-src 'self'; base-uri 'none'; "
+        "frame-ancestors 'none'; form-action 'none'"
+    )
     response.headers.update(HEADERS)
     return response
 

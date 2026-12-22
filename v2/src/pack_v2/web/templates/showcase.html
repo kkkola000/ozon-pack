@@ -5,8 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Витрина</title>
-<link rel="stylesheet" href="/static-v2/showcase.css?v={{ version }}">
-<script defer src="/static-v2/showcase.js?v={{ version }}"></script>
+<style nonce="{{ nonce }}">{{ styles|safe }}</style>
 </head>
-<body><main id="app" aria-live="polite">Загрузка…</main></body>
+<body>
+<main id="app" aria-live="polite">
+  <section>Не удалось запустить витрину. Проверьте, разрешён ли JavaScript, и обновите страницу.</section>
+</main>
+<script nonce="{{ nonce }}">{{ script|safe }}</script>
+</body>
 </html>

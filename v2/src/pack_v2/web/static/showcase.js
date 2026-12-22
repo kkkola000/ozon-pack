@@ -29,22 +29,36 @@
   };
   const price = (v) => (v == null ? "—" : rub(v));
   async function send(action, pin = "") {
-    const response = await fetch("/showcase", {
-      method: "POST",
-      credentials: "omit",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        token,
-        action,
-        pin,
-        cart: Object.fromEntries(cart),
-      }),
-    });
-    if (!response.ok)
-      throw Error(
-        (await response.json().catch(() => ({}))).error || "Витрина недоступна",
-      );
-    return action === "excel" ? response.blob() : response.json();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const response = await fetch("/showcase", {
+        signal: controller.signal,
+        method: "POST",
+        credentials: "omit",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token,
+          action,
+          pin,
+          cart: Object.fromEntries(cart),
+        }),
+      });
+      if (!response.ok)
+        throw Error(
+          (await response.json().catch(() => ({}))).error ||
+            "Витрина недоступна",
+        );
+      return await (action === "excel" ? response.blob() : response.json());
+    } catch (error) {
+      if (controller.signal.aborted)
+        throw Error("Сервер не ответил за 30 секунд.");
+      if (error instanceof TypeError)
+        throw Error("Не удалось подключиться к серверу.");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
   function select(id, label, values, first) {
     const options =
@@ -267,20 +281,35 @@
     };
   }
   window.addEventListener("hashchange", () => location.reload());
-  send("list")
-    .then((result) => {
-      shop = result;
-      try {
-        const saved = new Map(
-          JSON.parse(sessionStorage.getItem("cart:" + token) || "[]"),
-        );
-        for (const { key } of shop.products) {
-          const n = saved.get(key);
-          if (Number.isInteger(n) && n > 0 && n <= 9999) cart.set(key, n);
-        }
-      } catch {}
-      document.title = shop.title;
-      list();
-    })
-    .catch((e) => (app.textContent = e.message));
+  if (!token) {
+    app.textContent =
+      "Откройте полную ссылку на витрину, включая часть после #.";
+    return;
+  }
+  function load() {
+    app.textContent = "Загрузка…";
+    send("list")
+      .then((result) => {
+        shop = result;
+        try {
+          const saved = new Map(
+            JSON.parse(sessionStorage.getItem("cart:" + token) || "[]"),
+          );
+          for (const { key } of shop.products) {
+            const n = saved.get(key);
+            if (Number.isInteger(n) && n > 0 && n <= 9999) cart.set(key, n);
+          }
+        } catch {}
+        document.title = shop.title;
+        list();
+      })
+      .catch((e) => {
+        const retry = document.createElement("button");
+        retry.textContent = "Повторить";
+        retry.onclick = load;
+        app.textContent = (e.message || "Не удалось открыть витрину.") + " ";
+        app.append(retry);
+      });
+  }
+  load();
 })();

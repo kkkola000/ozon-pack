@@ -698,3 +698,30 @@ def test_showcase_cart(theme_page, client, db):
     expect(p.locator("table")).to_contain_text("987")
     p.click("[data-d='-1']")
     expect(p.locator("main")).to_contain_text("Корзина пуста")
+
+
+def test_showcase_retry(theme_page, client, db):
+    from test_showcases import setup_store
+
+    p = theme_page
+    config = setup_store(client, db)
+    result = client.post("/replenishment/showcases", data=config)
+    token = result.headers["location"].split("edit=")[1]
+    client.cookies.clear()
+    p.route("**/static-v2/**", lambda route: route.abort())
+    p.clock.install()
+    pending = []
+
+    def delay(route):
+        if route.request.method == "POST" and not pending:
+            pending.append(route)
+        else:
+            route.fallback()
+
+    p.route("**/showcase", delay)
+    p.goto("http://testserver/showcase#" + token)
+    expect(p.locator("main")).to_contain_text("Загрузка")
+    p.clock.fast_forward(31000)
+    expect(p.locator("main")).to_contain_text("30 секунд")
+    p.get_by_text("Повторить").click()
+    expect(p.locator("tbody")).to_contain_text("Cloud T")

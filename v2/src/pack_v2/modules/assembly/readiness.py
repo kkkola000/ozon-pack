@@ -528,8 +528,7 @@ class Readiness:
                     job,
                     retry=retry and not stale and recent,
                     failed=True,
-                    retry_at=datetime.now(UTC)
-                    + timedelta(seconds=max(1 if quick_check else 10, delay or 0)),
+                    retry_at=datetime.now(UTC) + timedelta(seconds=max(1 if quick_check else 10, delay or 0)),
                 )
                 row.error = message
                 row.status = (
