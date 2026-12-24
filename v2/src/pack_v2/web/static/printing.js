@@ -37,8 +37,10 @@
     const qz = await loadQz();
     if (!prepared) {
       qz.security.setCertificatePromise((resolve, reject) => {
-        fetch('/api/v2/printing/qz/certificate').then(r => r.ok ? r.text() : Promise.reject(new Error('Нет сертификата панели'))).then(resolve, reject);
-      });
+        fetch('/api/v2/printing/qz/certificate', {cache:'no-store'})
+          .then(r => r.ok ? r.text() : Promise.reject(new Error(`Сертификат панели недоступен (HTTP ${r.status})`)))
+          .then(resolve, reject);
+      }, {rejectOnFailure:true});
       qz.security.setSignatureAlgorithm('SHA512');
       qz.security.setSignaturePromise(value => (resolve, reject) => {
         fetch('/api/v2/printing/qz/sign', {method:'POST', headers:{'Content-Type':'text/plain','X-CSRF-Token':csrf}, body:value})
@@ -46,16 +48,34 @@
       });
       prepared = true;
     }
-    if (!qz.websocket.isActive()) {
-      if (!connecting) connecting = within(qz.websocket.connect({host:'localhost', usingSecure:location.protocol === 'https:', retries:0}), 8000).finally(() => { connecting = null; });
-      await connecting;
+    if (!connecting && !qz.websocket.isActive()) {
+      connecting = within(qz.websocket.connect({
+        host: ['localhost', 'localhost.qz.io'],
+        usingSecure: location.protocol === 'https:',
+        retries: 1, delay: 1,
+      }), 10000).finally(() => { connecting = null; });
     }
+    if (connecting) await connecting;
     return qz;
   }
   async function printers() {
-    const qz = await qzConnect();
-    const names = await within(qz.printers.find(), 8000);
-    return Array.isArray(names) ? names : [names].filter(Boolean);
+    let stage = 'Подключение к QZ Tray';
+    try {
+      const qz = await qzConnect();
+      stage = 'Получение списка принтеров';
+      const names = await within(qz.printers.find(), 10000);
+      return Array.isArray(names) ? names : [names].filter(Boolean);
+    } catch (error) {
+      let reason = error?.message || String(error || 'Неизвестная ошибка');
+      if (/unable to establish connection/i.test(reason)) {
+        reason = 'Нет соединения с localhost и localhost.qz.io. Проверьте запуск QZ Tray и доступ браузера к локальной сети';
+      } else if (/failed to sign request/i.test(reason)) {
+        reason = 'Не удалось подписать запрос к QZ Tray';
+      } else if (/request blocked|denied by user/i.test(reason)) {
+        reason = 'QZ Tray отклонил запрос панели';
+      }
+      throw new Error(`${stage} — ${reason}`);
+    }
   }
   const base64 = blob => new Promise((resolve, reject) => {
     const reader = new FileReader(); reader.onload = () => resolve(reader.result.split(',')[1]); reader.onerror = reject; reader.readAsDataURL(blob);

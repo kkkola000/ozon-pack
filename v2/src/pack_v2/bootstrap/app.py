@@ -291,7 +291,11 @@ def create_app(
             (
                 "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; "
                 "object-src 'self' blob:; frame-src 'self' blob:; "
-                "connect-src 'self' ws://localhost:* wss://localhost:*; "
+                "connect-src 'self' ws://localhost:* wss://localhost:* "
+                "wss://localhost.qz.io:8181 wss://localhost.qz.io:8282 "
+                "wss://localhost.qz.io:8383 wss://localhost.qz.io:8484 "
+                "ws://localhost.qz.io:8182 ws://localhost.qz.io:8283 "
+                "ws://localhost.qz.io:8384 ws://localhost.qz.io:8485; "
                 "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
             ),
         )

@@ -55,7 +55,7 @@
   root.querySelector('[data-qz-check]').addEventListener('click',async event => {
     const button = event.currentTarget, status = root.querySelector('[data-qz-status]'); button.disabled = true; status.textContent = 'Проверяем QZ Tray…';
     try { names = await api.printers(); status.textContent = `QZ Tray подключён · принтеров: ${names.length}`; status.className = 'small access-ok'; render(); }
-    catch (_) { status.textContent = 'QZ Tray недоступен — печать через браузер'; status.className = 'small access-warning'; }
+    catch (error) { status.textContent = error.message || 'QZ Tray недоступен'; status.className = 'small access-warning'; }
     finally { button.disabled = false; }
   });
   root.querySelector('[data-print-save]').addEventListener('click', async event => {

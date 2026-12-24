@@ -214,3 +214,29 @@ def test_lost_start_response_never_reaches_local_printer_and_does_not_restart(
     page.reload()
     expect(page.locator("[data-print-status]")).to_contain_text("Результат печати не подтверждён")
     assert not calls
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+def test_qz_connection_and_printer_errors(printing, owner, print_page):
+    page, calls = print_page
+    response = page.goto("/settings")
+    assert "wss://localhost.qz.io:8181" in response.headers["content-security-policy"]
+    page.evaluate("""() => {
+        qz.websocket.isActive = () => false;
+        qz.websocket.connect = async options => {
+            window.options = options;
+            throw Error('Unable to establish connection with QZ Tray');
+        };
+    }""")
+    check = page.locator("[data-qz-check]")
+    status = page.locator("[data-qz-status]")
+    check.click()
+    expect(status).to_contain_text("localhost.qz.io")
+    options = page.evaluate("window.options")
+    assert options["host"] == ["localhost", "localhost.qz.io"]
+    assert options["retries"] == options["delay"] == 1
+    page.evaluate("qz.websocket.isActive = () => true; window.__qzMissing = true")
+    check.click()
+    expect(status).to_contain_text("Получение списка принтеров")
+    expect(status).to_contain_text("Not connected")
+    assert not calls
