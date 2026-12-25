@@ -17,11 +17,10 @@ from pack_v2.web.query import msk
 from pack_v2.web.views import render
 
 from . import stock_norms, supplier_feed, warehouse_queries
-from .commerce import display, enrich
+from .commerce import display, enrich, group_tree, source_names
 from .locking import lock
 from .models import (
     CommerceItem,
-    CommerceSettings,
     Offer,
     Product,
     StockNorm,
@@ -50,7 +49,8 @@ def view(
     request: Request,
     tab: Literal["list", "settings", "match", "norms", "archive", "showcases"] = "list",
     sid: str = "",
-    group: str = Query("", max_length=256),
+    source: int = Query(0, ge=0, le=2147483647),
+    group: str = Query("", max_length=280),
     q: str = Query("", max_length=256),
     sort: Literal["default", "name", "price", "stock", "need"] = "name",
     need: Literal["all", "buy", "enough", "unset"] = "all",
@@ -84,6 +84,7 @@ def view(
                 need,
                 page,
                 size,
+                source=source,
                 group=group,
                 archived=tab == "archive",
             )
@@ -122,6 +123,8 @@ def view(
             active_tab="replenishment",
             sources=sources,
             src=sources.get(sid),
+            source=source,
+            bases=source_names(tx),
             sid=sid,
             group=group,
             tab=tab,
@@ -254,16 +257,21 @@ def match(
     return RedirectResponse(url("match", selected, page=page), 303)
 
 
-def stock_totals():
+def stock_totals(source=0, *, by_source=False):
     # Mirror commerce.enrich: linked cards roll up to their product, variants replace the parent.
     rows = (
         select(
             func.coalesce(CommerceItem.product_id, Offer.product_id, CommerceItem.offer_id).label("target"),
+            CommerceItem.source_id,
             CommerceItem.external_id.label("ext"),
             CommerceItem.payload["balances"].label("balances"),
         )
         .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
-        .where(CommerceItem.payload["deleted"].astext.is_distinct_from("true"))
+        .where(
+            CommerceItem.present,
+            CommerceItem.source_id == source if source else True,
+            CommerceItem.payload["deleted"].astext.is_distinct_from("true"),
+        )
         .cte()
     )
     variant = rows.alias()
@@ -271,17 +279,19 @@ def stock_totals():
         select(1)
         .where(
             variant.c.target == rows.c.target,
+            variant.c.source_id == rows.c.source_id,
             func.strpos(variant.c.ext, "#") > 0,
             func.split_part(variant.c.ext, "#", 1) == rows.c.ext,
         )
         .exists()
     )
     parts = func.jsonb_each_text(rows.c.balances).table_valued("key", "value")
+    keys = [rows.c.target, rows.c.source_id] if by_source else [rows.c.target]
     return (
-        select(rows.c.target, func.sum(parts.c.value.cast(Numeric)).label("qty"))
-        .select_from(rows.join(parts, true()))
+        select(*keys, func.sum(parts.c.value.cast(Numeric)).label("qty"))
+        .select_from(rows.join(parts, true(), isouter=by_source))
         .where(~parent)
-        .group_by(rows.c.target)
+        .group_by(*keys)
         .subquery()
     )
 
@@ -302,12 +312,16 @@ def supply_query(query="", base=None, archived=False):
     return active, stmt
 
 
-def supply_list(tx, user, sources, base, query, sort, direction, need, page, size, *, group, archived):
+def supply_list(
+    tx, user, sources, base, query, sort, direction, need, page, size, *, group, archived, source=0
+):
     active, stmt = supply_query(query, base, archived)
-    groups, members = supply_groups(tx, stmt, active, group)
+    if source:
+        stmt = stmt.where(active.c.id.in_(warehouse_queries.commerce_targets(source, present=not archived)))
+    groups, members = supply_groups(tx, stmt, active, group, source)
     if group:
         stmt = stmt.where(active.c.id.in_(members))
-    totals = stock_totals()
+    totals = stock_totals(source)
     norm = StockNorm.quantity
     shortage = case(
         ((norm.is_not(None)) & (totals.c.qty.is_not(None)), func.greatest(norm - totals.c.qty, 0))
@@ -345,7 +359,13 @@ def supply_list(tx, user, sources, base, query, sort, direction, need, page, siz
         .limit(size)
     ).all()
     items = warehouse_queries.page_items(tx, selected)
-    enrich(tx, list({row.id: item for row, item in zip(selected, items, strict=True)}.values()), user, ())
+    enrich(
+        tx,
+        list({row.id: item for row, item in zip(selected, items, strict=True)}.values()),
+        user,
+        (),
+        source_id=source,
+    )
     result = []
     for row, item in zip(selected, items, strict=True):
         line = row.SupplierLine
@@ -434,11 +454,10 @@ def archive_products(
     return RedirectResponse("/replenishment?" + urlencode(params), 303)
 
 
-def supply_groups(tx, stmt, active, selected):
+def supply_groups(tx, stmt, active, selected, source=0):
     """Resolve CommerceML groups for the visible supplier scope, including variant parents."""
-    settings = tx.get(CommerceSettings, 1)
-    tree = settings.config.get("groups", {}) if settings else {}
-    membership = group_membership()
+    tree = group_tree(tx)
+    membership = group_membership(source)
     visible = stmt.with_only_columns(active.c.id, maintain_column_froms=True)
     used = tx.scalars(select(membership.c.gid).where(membership.c.target.in_(visible)).distinct())
     labels = {}
@@ -461,19 +480,28 @@ def supply_groups(tx, stmt, active, selected):
     return options, select(membership.c.target).where(membership.c.gid.in_(descendants))
 
 
-def group_membership():
+def group_membership(source=0):
     parent = aliased(CommerceItem)
     target = func.coalesce(CommerceItem.product_id, Offer.product_id, CommerceItem.offer_id)
     ids = func.coalesce(CommerceItem.payload["groups"], parent.payload["groups"])
     membership = (
-        select(target.label("target"), func.jsonb_array_elements_text(ids).label("gid"))
+        select(
+            CommerceItem.source_id, target.label("target"), func.jsonb_array_elements_text(ids).label("gid")
+        )
         .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
         .outerjoin(
             parent,
             (func.strpos(CommerceItem.external_id, "#") > 0)
+            & (parent.source_id == CommerceItem.source_id)
             & (parent.external_id == func.split_part(CommerceItem.external_id, "#", 1)),
         )
-        .where(CommerceItem.payload["deleted"].astext.is_distinct_from("true"))
+        .where(
+            CommerceItem.present,
+            CommerceItem.source_id == source if source else True,
+            CommerceItem.payload["deleted"].astext.is_distinct_from("true"),
+        )
         .subquery()
     )
-    return membership
+    cols = membership.c
+    gid = case((cols.source_id == 1, cols.gid), else_=func.concat(cols.source_id, ":", cols.gid))
+    return select(cols.target, gid.label("gid"), cols.source_id).subquery()

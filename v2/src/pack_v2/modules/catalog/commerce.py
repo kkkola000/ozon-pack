@@ -6,7 +6,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from defusedxml.ElementTree import fromstring
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from .locking import lock
@@ -170,7 +170,35 @@ def match_index(tx):
     return articles, codes
 
 
-def import_xml(tx, data, config, *, exchange=None):
+def other_sources(tx, source_id):
+    articles = defaultdict(set)
+    codes = defaultdict(set)
+    for pid, oid, data in tx.execute(
+        select(
+            func.coalesce(CommerceItem.product_id, Offer.product_id),
+            CommerceItem.offer_id,
+            CommerceItem.payload,
+        )
+        .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
+        .outerjoin(Product, Product.id == func.coalesce(CommerceItem.product_id, Offer.product_id))
+        .where(
+            CommerceItem.source_id != source_id,
+            Product.archived.is_not(True),
+            Product.merged_into_id.is_(None),
+            Offer.archived.is_not(True),
+        )
+    ):
+        if not (pid or oid) or data.get("deleted"):
+            continue
+        target = (pid, None) if pid else (None, oid)
+        if data.get("article"):
+            articles[data["article"]].add(target)
+        for code in data.get("codes", []):
+            codes[code].add(target)
+    return articles, codes
+
+
+def import_xml(tx, data, config, *, exchange=None, source_id=1):
     changes = parse(data, config, exchange=exchange)
     lock(tx)
     ids = set(changes) | {k.split("#")[0] for k in changes}
@@ -178,13 +206,13 @@ def import_xml(tx, data, config, *, exchange=None):
         raise ValueError
     rows = {
         row.external_id: row
-        for row in tx.scalars(select(CommerceItem).where(CommerceItem.external_id.in_(ids)))
+        for row in tx.scalars(
+            select(CommerceItem).where(CommerceItem.source_id == source_id, CommerceItem.external_id.in_(ids))
+        )
     }
-    articles, codes = (
-        match_index(tx)
-        if any(key not in rows or not (rows[key].product_id or rows[key].offer_id) for key in changes)
-        else ({}, {})
-    )
+    if any(key not in rows or not (rows[key].product_id or rows[key].offer_id) for key in changes):
+        articles, codes = match_index(tx)
+        shared_articles, shared_codes = other_sources(tx, source_id)
     created = []
     owned = {
         p.id: p
@@ -200,9 +228,11 @@ def import_xml(tx, data, config, *, exchange=None):
         values = changes[ident]
         item = rows.get(ident)
         if item is None:
-            item = CommerceItem(external_id=ident, payload={})
+            item = CommerceItem(source_id=source_id, external_id=ident, payload={})
             rows[ident] = item
             tx.add(item)
+        if "catalog_deleted" in values:
+            item.present = not values["catalog_deleted"]
         old = item.payload
         if values.get("prices") and old.get("prices"):
             values["prices"] = {**old["prices"], **values["prices"]}
@@ -217,9 +247,13 @@ def import_xml(tx, data, config, *, exchange=None):
             continue
         parent = rows.get(ident.split("#")[0]) if "#" in ident else None
         payload = {**(parent.payload if parent else {}), **item.payload}
-        matches = set().union(*(codes.get(c, set()) for c in payload.get("codes", []))) or articles.get(
-            payload.get("article"), set()
+        barcodes = payload.get("codes", [])
+        article = payload.get("article")
+        matches = set().union(*(shared_codes.get(c, set()) for c in barcodes)) | shared_articles.get(
+            article, set()
         )
+        if not matches:
+            matches = set().union(*(codes.get(c, set()) for c in barcodes)) or articles.get(article, set())
         if len(matches) == 1:
             item.product_id, item.offer_id = next(iter(matches))
         elif parent and not item.payload.get("codes") and (parent.product_id or parent.offer_id):
@@ -243,7 +277,7 @@ def import_xml(tx, data, config, *, exchange=None):
         targets = (
             select(func.coalesce(CommerceItem.product_id, Offer.product_id, CommerceItem.offer_id))
             .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
-            .where(CommerceItem.external_id.in_(present))
+            .where(CommerceItem.source_id == source_id, CommerceItem.external_id.in_(present))
         )
         tx.execute(delete(SupplyArchive).where(SupplyArchive.automatic, SupplyArchive.target.in_(targets)))
     config["last"] = datetime.now(UTC).isoformat()
@@ -254,9 +288,29 @@ def display(value):
     return format(Decimal(value).normalize(), "f").replace(".", ",")
 
 
-def enrich(tx, items, actor, accounts):
-    cfg = tx.get(CommerceSettings, 1)
-    config = cfg.config if cfg else {}
+def source_names(tx):
+    return {
+        key: name or "1С"
+        for key, name in tx.execute(
+            select(CommerceSettings.id, CommerceSettings.config["title"].astext).order_by(CommerceSettings.id)
+        )
+    }
+
+
+def group_tree(tx):
+    names = source_names(tx)
+    tree = {}
+    for key, groups in tx.execute(select(CommerceSettings.id, CommerceSettings.config["groups"])):
+        prefix = "" if key == 1 else f"{key}:"
+        for gid, (label, parent) in (groups or {}).items():
+            if len(names) > 1 and not parent:
+                label = f"{names[key]} · {label}"
+            tree[prefix + gid] = (label, prefix + parent if parent else "")
+    return tree
+
+
+def enrich(tx, items, actor, accounts, source_id=0):
+    configs = {r.id: r.config for r in tx.scalars(select(CommerceSettings))}
     pids = [UUID(i["id"]) for i in items if i["id"]]
     ids = [UUID(c["id"]) for i in items for c in i["cards"]]
     stock = dict(
@@ -264,37 +318,57 @@ def enrich(tx, items, actor, accounts):
     )
     groups = defaultdict(list)
     for row in tx.scalars(
-        select(CommerceItem).where(or_(CommerceItem.product_id.in_(pids), CommerceItem.offer_id.in_(ids)))
+        select(CommerceItem).where(
+            CommerceItem.present,
+            CommerceItem.source_id == source_id if source_id else True,
+            or_(CommerceItem.product_id.in_(pids), CommerceItem.offer_id.in_(ids)),
+        )
     ):
         if not row.payload.get("deleted"):
             groups[str(row.product_id or row.offer_id)].append(row)
-    names = config.get("warehouses", {})
-    types = config.get("types", {})
-    selected = config.get("price") or (next(iter(types)) if len(types) == 1 else None)
     for item in items:
         rows = groups[item["id"]] + [r for c in item["cards"] for r in groups[c["id"]]]
-        variants = {r.external_id.split("#")[0] for r in rows if "#" in r.external_id}
-        values = [r.payload for r in rows if r.external_id not in variants]
-        for row in rows:
-            if row.external_id in variants:
-                item["codes"] = list(dict.fromkeys(item["codes"] + row.payload.get("codes", [])))
         lines = defaultdict(lambda: defaultdict(Decimal))
         lines["1С"]
         prices = set()
-        for payload in values:
-            for wid, qty in payload.get("balances", {}).items():
-                lines["1С"][names.get(wid, wid or "Без разбивки")] += Decimal(qty)
-            price = payload.get("prices", {}).get(selected)
-            if price:
-                prices.add(tuple(price))
-            item["codes"] = list(dict.fromkeys(item["codes"] + payload.get("codes", [])))
+        item["source_balances"] = []
+        item["source_prices"] = []
+        grouped = defaultdict(list)
+        for row in rows:
+            grouped[row.source_id].append(row)
+            item["codes"] = list(dict.fromkeys(item["codes"] + row.payload.get("codes", [])))
+        for key, records in sorted(grouped.items()):
+            config = configs.get(key, {})
+            title = config.get("title", "1С")
+            names = config.get("warehouses", {})
+            types = config.get("types", {})
+            selected = config.get("price") or (next(iter(types)) if len(types) == 1 else None)
+            variants = {r.external_id.split("#")[0] for r in records if "#" in r.external_id}
+            amounts = set()
+            parts = defaultdict(Decimal)
+            for row in records:
+                if row.external_id in variants:
+                    continue
+                for wid, qty in row.payload.get("balances", {}).items():
+                    parts[names.get(wid, wid or "Без разбивки")] += Decimal(qty)
+                price = row.payload.get("prices", {}).get(selected)
+                if price:
+                    amount, currency = price
+                    amounts.add(
+                        display(amount)
+                        + " "
+                        + ("₽" if currency.upper() in ("RUB", "RUR", "РУБ", "643") else currency)
+                    )
+            prices.update(amounts)
+            multi = len(configs) > 1
+            for name, qty in parts.items():
+                lines["1С"][(title + " · " if multi else "") + name] += qty
+            if multi:
+                item["source_balances"].append((title, display(sum(parts.values())) if parts else None))
+                if len(amounts) == 1:
+                    item["source_prices"].append((title, next(iter(amounts))))
         if len(prices) == 1:
-            amount, currency = prices.pop()
-            item["price"] = (
-                display(amount)
-                + " "
-                + ("₽" if currency.upper() in ("RUB", "RUR", "РУБ", "643") else currency)
-            )
+            item["price"] = prices.pop()
         for card in item["cards"]:
             aid = UUID(card["account_id"])
             if accounts and aid not in accounts:
@@ -319,7 +393,7 @@ def enrich(tx, items, actor, accounts):
         ]
 
 
-def finish_catalog(tx, config):
+def finish_catalog(tx, config, *, source_id=1):
     """Archive only after the last file, combining all parts and variants per local target."""
     batch = config.pop("catalog_batch", None)
     scopes = config.pop("catalog_scopes", {})
@@ -334,7 +408,9 @@ def finish_catalog(tx, config):
             payload["catalog_scope"].astext,
             payload["catalog_batch"].astext,
             payload["catalog_deleted"].astext,
-        ).outerjoin(Offer, Offer.id == CommerceItem.offer_id)
+        )
+        .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
+        .where(CommerceItem.source_id == source_id)
     ).all()
     parents = {
         ext: (scope, seen, deleted)
@@ -342,7 +418,7 @@ def finish_catalog(tx, config):
         if "#" not in ext and scope is not None
     }
     missing = set()
-    keep = set()
+    presence = {True: [], False: []}
     returned_variants = set()
     for ext, target, scope, seen, deleted in rows:
         if not target:
@@ -356,8 +432,26 @@ def finish_catalog(tx, config):
             scope = next(iter(scopes))
         if seen == batch and deleted == "true" or seen != batch and scopes.get(scope, False):
             missing.add(target)
-        else:
-            keep.add(target)
+            presence[False].append(ext)
+        elif seen == batch:
+            presence[True].append(ext)
+    for state, keys in presence.items():
+        for start in range(0, len(keys), 1000):
+            tx.execute(
+                update(CommerceItem)
+                .where(
+                    CommerceItem.source_id == source_id,
+                    CommerceItem.external_id.in_(keys[start : start + 1000]),
+                )
+                .values(present=state)
+            )
+    keep = set(
+        tx.scalars(
+            select(func.coalesce(CommerceItem.product_id, Offer.product_id, CommerceItem.offer_id))
+            .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
+            .where(CommerceItem.present, payload["deleted"].astext.is_distinct_from("true"))
+        )
+    )
     variants = list(returned_variants)
     for start in range(0, len(variants), 1000):
         tx.execute(

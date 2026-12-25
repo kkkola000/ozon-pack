@@ -1,0 +1,1 @@
+{% for name,qty in item.source_balances %}<div class="muted">{{ name }} · {{ qty~' шт.' if qty is not none else '—' }}</div>{% endfor %}

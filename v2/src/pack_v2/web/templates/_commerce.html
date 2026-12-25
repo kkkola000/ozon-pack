@@ -1,9 +1,18 @@
 <section class="panel">
 <h2>Загрузка товаров из 1С</h2>
+{% set connections = commerce %}
+{% set source = request.query_params.get("source",1)|int %}
+<nav class="commerce-sources">
+{% for key,cfg in connections.items() %}<a class="btn {{ 'primary' if key==source }}" href="?tab=commerce&source={{ key }}">{{ cfg.title or '1С' }}</a>{% endfor %}
+<a class="btn" href="?tab=commerce&source=0">+ Добавить обмен</a>
+</nav>
+{% set commerce = connections.get(source,{}) %}
 <form method="post" action="/api/v2/catalog/commerce" class="account-form commerce-form">
 <input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="source_id" value="{{ source }}">
 <label><input type="checkbox" name="enabled" value="true" {% if commerce.enabled %}checked{% endif %}> Включить обмен</label>
-<label>Адрес обмена<input readonly value="{{ request.url_for('exchange') }}"></label>
+<label>Название базы<input name="title" required maxlength="80" value="{{ commerce.title or ('1С' if source==1 else '') }}"></label>
+{% if source %}<label class="account-form-note">Адрес обмена<input readonly value="{{ request.url_for('exchange') }}{{ '/'~source if source>1 else '' }}"></label>{% endif %}
 <label>Логин обмена<input name="login" required pattern="[A-Za-z0-9_.\-]{1,64}" value="{{ commerce.login or 'commerce' }}" autocomplete="off"></label>
 <label>Пароль обмена<input name="password" type="password" minlength="16" maxlength="128" autocomplete="new-password" placeholder="{{ 'Оставьте пустым, чтобы сохранить пароль' if commerce.login else 'От 16 символов, латиница, цифры и знаки' }}"></label>
 <label>Вид цены<select name="price"><option value="">Автоматически при одном виде цены</option>{% for key,name in commerce.get('types',{}).items() %}<option value="{{ key }}" {% if commerce.price==key %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>

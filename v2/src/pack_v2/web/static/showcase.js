@@ -22,6 +22,7 @@
     tab: "0",
     q: "",
     supplier: "",
+    base: "",
     group: "",
     stock: "",
     max: "",
@@ -72,8 +73,10 @@
     costs = null;
     const options = (fn) =>
       [...new Set(shop.products.flatMap(fn).filter(Boolean))].sort();
+    const bases = options((p) => p.bases.map((b) => b.name));
     app.innerHTML = `<header><div><small>Витрина</small><h1>${esc(shop.title)}</h1></div><button id="basket" class="black">${icon} Корзина · <span id="count"></span></button></header>
  <section class="filters">${shop.tabs.length ? select("tab", "Витрина", shop.tabs) : ""}
+ ${bases.length>1?select("base","База 1С",bases,"Все базы"):""}
  <label>Поиск<input id="q" placeholder="Название или артикул" value="${esc(filters.q)}"></label>
  ${select(
    "supplier",
@@ -107,6 +110,7 @@
       Object.assign(filters, {
         q: "",
         supplier: "",
+        base: "",
         group: "",
         stock: "",
         max: "",
@@ -167,6 +171,19 @@
     const f = filters,
       size = +f.size;
     const items = shop.products
+      .map((p) => {
+        const bases = p.bases.filter(
+          (b) => (!shop.tabs.length || b.tabs.includes(+f.tab)) && (!f.base || b.name === f.base),
+        );
+        const values = bases.map((b) => b.qty).filter((q) => q != null);
+        return {
+          ...p,
+          bases,
+          groups: bases.flatMap((b) => b.groups),
+          qty: values.length ? Number(values.reduce((a, b) => a + b, 0).toFixed(8)) : null,
+        };
+      })
+      .filter((p) => !f.base || p.bases.length)
       .filter(
         (p) =>
           (!shop.tabs.length || p.tabs.includes(+f.tab)) &&
@@ -192,7 +209,7 @@
         .slice((page - 1) * size, page * size)
         .map(
           (p) =>
-            `<tr>${product(p)}<td><b>Мой: ${p.qty == null ? "—" : p.qty + " шт."}</b><div class="muted">${p.supplier ? esc(p.supplier + ": " + p.stock) : "Без сопоставления"}</div></td><td class="price"><b>${esc(p.label)}</b></td>${step(p)}</tr>`,
+            `<tr>${product(p)}<td><b>Мой: ${p.qty == null ? "—" : p.qty + " шт."}</b>${p.bases.length>1?p.bases.map(b=>`<div class="muted">${esc(b.name)} · ${b.qty==null?"—":b.qty+" шт."}</div>`).join(""):""}<div class="muted">${p.supplier ? esc(p.supplier + ": " + p.stock) : "Без сопоставления"}</div></td><td class="price"><b>${esc(p.label)}</b></td>${step(p)}</tr>`,
         )
         .join("") || '<tr><td colspan="4">Товары не найдены</td></tr>';
     const pages = Math.ceil(items.length / size);

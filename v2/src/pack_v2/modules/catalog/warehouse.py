@@ -16,6 +16,7 @@ from . import warehouse_queries as queries
 from .locking import lock
 from .models import (
     CatalogCommand,
+    CommerceItem,
     LinkSkip,
     Offer,
     OfferCode,
@@ -133,13 +134,13 @@ class Warehouse:
             lock(tx, shared=True)
             return queries.detail(tx, product_id)
 
-    def totals(self, actor, *, account_ids=(), commerce_only=False):
+    def totals(self, actor, *, account_ids=(), commerce_source=None):
         actor.require("products")
         if len(account_ids) > 100:
             raise DomainError("Проверьте фильтры каталога")
         with self.db.transaction(actor) as tx:
             lock(tx, shared=True)
-            return queries.totals(tx, account_ids=account_ids, commerce_only=commerce_only)
+            return queries.totals(tx, account_ids=account_ids, commerce_source=commerce_source)
 
     def listing(
         self,
@@ -152,7 +153,7 @@ class Warehouse:
         page=1,
         size=30,
         link_state="all",
-        commerce_only=False,
+        commerce_source=None,
     ):
         actor.require("products")
         if (
@@ -177,9 +178,9 @@ class Warehouse:
                 page=page,
                 size=size,
                 link_state=link_state,
-                commerce_only=commerce_only,
+                commerce_source=commerce_source,
             )
-            enrich(tx, result["items"], actor, account_ids)
+            enrich(tx, result["items"], actor, account_ids, source_id=commerce_source or 0)
             return result
 
     def offer(self, actor, offer_id):
@@ -527,6 +528,9 @@ class Warehouse:
             o.product_id = target.id
         for p in products.values():
             if p.id != target.id:
+                tx.execute(
+                    update(CommerceItem).where(CommerceItem.product_id == p.id).values(product_id=target.id)
+                )
                 p.merged_into_id = target.id
                 p.archived = True
                 p.revision += 1

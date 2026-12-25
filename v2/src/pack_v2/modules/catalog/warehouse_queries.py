@@ -186,20 +186,24 @@ def conditions(query, account_ids, state):
     return result
 
 
-def commerce_targets():
+def commerce_targets(source=0, *, present=False):
     return (
         select(func.coalesce(CommerceItem.product_id, Offer.product_id, CommerceItem.offer_id))
         .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
-        .where(CommerceItem.payload["deleted"].astext.is_distinct_from("true"))
+        .where(
+            CommerceItem.present if present else True,
+            CommerceItem.source_id == source if source else True,
+            CommerceItem.payload["deleted"].astext.is_distinct_from("true"),
+        )
         .correlate(None)
     )
 
 
-def _selection(*, commerce_only=False, query="", account_ids=(), state="all", kind="all", link_state="all"):
+def _selection(*, commerce_source=None, query="", account_ids=(), state="all", kind="all", link_state="all"):
     cond = conditions(query, account_ids, state)
     product_filter = [Product.merged_into_id.is_(None)]
-    if commerce_only:
-        targets = commerce_targets()
+    if commerce_source is not None:
+        targets = commerce_targets(commerce_source or 0, present=True)
         product_filter.append(Product.id.in_(targets))
     card_count = select(func.count(Offer.id)).where(Offer.product_id == Product.id).scalar_subquery()
     if link_state == "linked":
@@ -253,7 +257,7 @@ def _selection(*, commerce_only=False, query="", account_ids=(), state="all", ki
                 exists(select(Offer.id).where(Offer.product_id == Product.id, *conditions(query, (), "all"))),
             )
         )
-    if commerce_only:
+    if commerce_source is not None:
         cond.append(Offer.id.in_(targets))
     product_query = select(
         Product.id.label("id"),
@@ -273,8 +277,8 @@ def _selection(*, commerce_only=False, query="", account_ids=(), state="all", ki
     return union, product_filter, cond
 
 
-def totals(tx, *, account_ids=(), commerce_only=False):
-    union, _, _ = _selection(account_ids=account_ids, commerce_only=commerce_only)
+def totals(tx, *, account_ids=(), commerce_source=None):
+    union, _, _ = _selection(account_ids=account_ids, commerce_source=commerce_source)
     total, unlinked = tx.execute(
         select(func.count(), func.count().filter(union.c.linked.is_(False))).select_from(union)
     ).one()
@@ -291,11 +295,11 @@ def listing(
     page=1,
     size=30,
     linked_only=False,
-    commerce_only=False,
+    commerce_source=None,
     link_state="all",
 ):
     union, product_filter, cond = _selection(
-        commerce_only=commerce_only,
+        commerce_source=commerce_source,
         query=query,
         account_ids=account_ids,
         state=state,

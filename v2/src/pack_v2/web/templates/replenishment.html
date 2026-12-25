@@ -78,6 +78,7 @@
     <input type="hidden" name="tab" value="{{ tab }}">
     <label>Поставщик<select name="sid"><option value="">Все поставщики</option>{% for id,s in sources.items() %}<option value="{{ id }}" {{ 'selected' if sid==id }}>{{ s.title }}</option>{% endfor %}</select></label>
     {% if tab in ('list','archive') %}
+    {% if bases|length>1 %}<label>База 1С<select name="source"><option value="0">Все базы</option>{% for id,name in bases.items() %}<option value="{{ id }}" {{ 'selected' if source==id }}>{{ name }}</option>{% endfor %}</select></label>{% endif %}
     <label>Группа номенклатуры<select name="group">
       <option value="">Все группы</option>
       {% for id,label in result.groups.items() %}<option value="{{ id }}" {{ 'selected' if group==id }}>{{ label }}</option>{% endfor %}
@@ -90,12 +91,13 @@
   </form>
   {% if tab in ('list','archive') %}
   {% set custom_sort = sort!='name' or direction!='asc' %}
-  {% if sid or group or q or need!='all' or custom_sort %}
+  {% if source or sid or group or q or need!='all' or custom_sort %}
   {% macro chip(label, fields) %}
     <a href="?{{ request.url.remove_query_params(fields).include_query_params(page=1).query }}" aria-label="Убрать {{ label }}">{{ label }}<span aria-hidden="true">×</span></a>
   {% endmacro %}
   <div class="supply-chips" role="group" aria-label="Активные фильтры и сортировка">
     {% if sid %}{{ chip(src.title, ['sid']) }}{% endif %}
+    {% if source %}{{ chip(bases.get(source,"База 1С"), ["source"]) }}{% endif %}
     {% if group %}{{ chip(result.groups[group], ['group']) }}{% endif %}
     {% if q %}{{ chip('Поиск · '~q, ['q']) }}{% endif %}
     {% set filters={'buy':'К закупке','enough':'Достаточно','unset':'Без норматива'} %}
@@ -162,6 +164,7 @@
             <span class="need-badge {{ 'is-enough' if item.shortage=='0' else 'is-short' }}" title="Норматив: {{ item.norm }} шт.">{% if item.shortage=='0' %}Достаточно{% else %}Можно заказать: {{ item.shortage }} шт.{% endif %}</span>
           {% endif %}
           </div>
+          {% include "_source_balances.html" %}
           <div class="supplier-stock muted">{% if supplier %}{{ supplier }}: {{ line.stock or "—" }}{% else %}Без сопоставления{% endif %}</div>
         </td>
         <td class="supply-price">

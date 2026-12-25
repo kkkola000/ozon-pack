@@ -42,7 +42,9 @@ def build_router() -> APIRouter:
         page: Annotated[int, Query(ge=1, le=10000)] = 1,
         cab: Annotated[str, Query(max_length=4000)] = "",
         tab: Literal["catalog", "linked", "unlinked", "sets", "archive", "match"] = "catalog",
-        market: Literal["all", "1c", "ozon", "yandex", "avito", "wildberries"] = "all",
+        market: Annotated[
+            str, Query(pattern=r"^(all|1c|1c-[1-9][0-9]{0,8}|ozon|yandex|avito|wildberries)$")
+        ] = "all",
         view: Literal["new", "linked", "skipped"] = "new",
         kind: Literal["all", "ordinary", "set", "kit"] = "all",
     ):

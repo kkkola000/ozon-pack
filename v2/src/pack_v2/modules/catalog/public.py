@@ -221,8 +221,12 @@ class Catalog:
         from .models import CommerceSettings
 
         with self.db.transaction() as tx:
-            cfg = tx.get(CommerceSettings, 1)
-            balances = CatalogBalances() if cfg and cfg.config.get("enabled") else None
+            cfg = tx.scalar(
+                select(CommerceSettings.id)
+                .where(CommerceSettings.config["enabled"].astext == "true")
+                .limit(1)
+            )
+            balances = CatalogBalances() if cfg else None
         final = False
         for page in reader.iter_catalog():
             if final:

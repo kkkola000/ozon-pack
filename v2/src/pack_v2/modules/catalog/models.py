@@ -170,6 +170,7 @@ class CommerceSettings(Base):
 
 class CommerceBlock(Base):
     __tablename__ = "commerce_blocks"
+    source_id: Mapped[int] = mapped_column(default=1, server_default="1")
     id: Mapped[int] = mapped_column(primary_key=True)
     filename: Mapped[str] = mapped_column(String(184))
     data: Mapped[bytes]
@@ -177,6 +178,10 @@ class CommerceBlock(Base):
 
 class CommerceItem(Base):
     __tablename__ = "commerce_items"
+    source_id: Mapped[int] = mapped_column(
+        primary_key=True, default=1, server_default="1", autoincrement=False
+    )
+    present: Mapped[bool] = mapped_column(default=True, server_default="true")
     external_id: Mapped[str] = mapped_column(String(256), primary_key=True)
     product_id: Mapped[UUID | None] = mapped_column(ForeignKey("pack_v2.products.id"), index=True)
     offer_id: Mapped[UUID | None] = mapped_column(ForeignKey("pack_v2.offers.id"), index=True)

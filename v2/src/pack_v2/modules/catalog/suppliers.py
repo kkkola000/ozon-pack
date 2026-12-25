@@ -41,7 +41,9 @@ def index(tx):
         ).all()
     )
     for product, offer, payload in tx.execute(
-        select(CommerceItem.product_id, CommerceItem.offer_id, CommerceItem.payload)
+        select(CommerceItem.product_id, CommerceItem.offer_id, CommerceItem.payload).where(
+            CommerceItem.present
+        )
     ):
         if payload.get("deleted"):
             continue

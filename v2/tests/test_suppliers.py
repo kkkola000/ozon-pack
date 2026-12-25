@@ -298,7 +298,7 @@ def test_stock_norm_roundtrip(client, owner, db):
     assert "Можно заказать: 4 шт." in text and "Test2" not in text
     assert "Test2" in client.get(url + "?need=unset").text
     with db.transaction() as tx:
-        tx.get(CommerceItem, "sku").payload = {"balances": {"a": "10"}}
+        tx.get(CommerceItem, (1, "sku")).payload = {"balances": {"a": "10"}}
     assert "Test1" in client.get(url + "?need=enough").text
     assert "Test1" not in client.get(url + "?need=buy").text
     a[3].value = None

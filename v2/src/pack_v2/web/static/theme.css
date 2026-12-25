@@ -448,6 +448,8 @@ tbody td .btn { margin:2px 0; }
   body:has([data-print-document]) th, body:has([data-print-document]) td { font-size:11px; padding:8px; }
 }
 
+.commerce-sources { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; }
+.commerce-sources a { overflow-wrap:anywhere; max-width:100%; }
 .commerce-form label:first-of-type, .commerce-form label:nth-of-type(2), .commerce-form p, .commerce-form>div { grid-column:1/-1; }
 .commerce-form label:first-of-type { display:flex; align-items:center; flex-direction:row; color:inherit; }
 .commerce-form label:first-of-type input[type=checkbox] { width:17px; min-height:17px; height:17px; }

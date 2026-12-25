@@ -103,19 +103,22 @@ def page(
     catalog = request.app.state.catalog
     ids = cabinet_ids(cab, account_id)
     accounts = request.app.state.connections.account_labels(saved.user)
-    if tab == "match" and market == "1c":
+    if tab == "match" and market.startswith("1c"):
         market = "all"
-    commerce_only = market == "1c"
+    commerce_only = market.startswith("1c")
+    commerce_source = int(market[3:]) if market.startswith("1c-") else (0 if commerce_only else None)
     effective_ids = ids
-    if market not in ("all", "1c"):
+    if market != "all" and not commerce_only:
         effective_ids = tuple(a.id for a in accounts if a.marketplace == market and (not ids or a.id in ids))
-    empty_scope = market not in ("all", "1c") and not effective_ids
+    empty_scope = market != "all" and not commerce_only and not effective_ids
     effective_state = "archived" if tab == "archive" else state
     with catalog.db.transaction() as tx:
         from sqlalchemy import func, select
 
+        from .commerce import source_names
         from .models import Offer
 
+        bases = source_names(tx)
         counts = dict(
             tx.execute(
                 select(Offer.account_id, func.count())
@@ -136,7 +139,7 @@ def page(
                 account_ids=effective_ids,
                 query=q,
                 state=effective_state,
-                commerce_only=commerce_only,
+                commerce_source=commerce_source,
                 kind=("composed" if kind == "all" and tab == "sets" else kind),
                 page=page,
                 size=page_size(request),
@@ -147,7 +150,7 @@ def page(
     totals = (
         {"all": 0, "unlinked": 0}
         if empty_scope
-        else catalog.workspace.totals(saved.user, account_ids=effective_ids, commerce_only=commerce_only)
+        else catalog.workspace.totals(saved.user, account_ids=effective_ids, commerce_source=commerce_source)
     )
     active_tab = (
         "match" if tab in ("match", "linked") else "catalog" if tab in ("unlinked", "archive") else tab
@@ -172,6 +175,7 @@ def page(
         "products.html",
         saved=saved,
         title="Товары",
+        bases=bases,
         active_tab="products",
         result=result,
         accounts=accounts,

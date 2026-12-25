@@ -24,7 +24,8 @@ from pack_v2.shared.errors import DomainError, Forbidden
 from pack_v2.web.views import render
 
 from . import warehouse_queries
-from .models import CommerceSettings, Showcase, Supplier
+from .commerce import group_tree, source_names
+from .models import Showcase, Supplier
 from .supplier_api import access, group_membership, money, stock_totals, supply_groups, supply_query
 
 router = APIRouter()
@@ -57,6 +58,7 @@ def save(
     mode: Literal["single", "union", "switch"] = Form("single"),
     children: list[UUID] = Form([]),
     supplier: str = Form(""),
+    source: int = Form(0, ge=0, le=2147483647),
     group: str = Form(""),
     stock: str = Form(""),
     price: str = Form(""),
@@ -89,6 +91,8 @@ def save(
             k == key or k not in shops or shops[k].config["mode"] != "single" for k in children
         ):
             raise DomainError("Выберите витрины с фильтрами")
+        if source and source not in source_names(tx):
+            raise DomainError("Выберите базу 1С")
         if supplier and supplier not in {str(i) for i in tx.scalars(select(Supplier.id))}:
             raise DomainError("Выберите поставщика")
         if (
@@ -106,6 +110,7 @@ def save(
             mode=mode,
             children=list(dict.fromkeys(map(str, children))),
             supplier=supplier,
+            source=source,
             group=group,
             stock=stock.replace(",", "."),
             stock_op=stock_op,
@@ -133,18 +138,25 @@ def matches(cfg, supplier, groups, stock, price):
 
 
 def catalog(tx, shop):
-    settings = tx.get(CommerceSettings, 1)
-    tree = settings.config.get("groups", {}) if settings else {}
+    tree = group_tree(tx)
+    names = source_names(tx)
     groups = defaultdict(dict)
-    for target, gid in tx.execute(select(group_membership())):
-        while gid and gid not in groups[target] and len(groups[target]) < 128:
-            groups[target][gid], gid_next = tree.get(gid, (gid, ""))
-            gid = gid_next
+    for target, gid, base in tx.execute(select(group_membership())):
+        chain = groups[target, base]
+        while gid and gid not in chain and len(chain) < 128:
+            chain[gid], gid = tree.get(gid, (gid, ""))
     sources = {str(k): v for k, v in tx.execute(select(Supplier.id, Supplier.title))}
     children = [tx.get(Showcase, UUID(k)) for k in shop.config["children"]]
     active, stmt = supply_query()
-    totals = stock_totals()
-    stmt = stmt.outerjoin(totals, totals.c.target == active.c.id).add_columns(totals.c.qty)
+    stocks = defaultdict(dict)
+    for target, base, qty in tx.execute(select(stock_totals(by_source=True))):
+        stocks[target][base] = qty
+
+    def summary(target, bases):
+        values = [stocks[target][k] for k in bases if stocks[target][k] is not None]
+        labels = {gid: name for k in bases for gid, name in groups[target, k].items()}
+        return sum(values) if values else None, labels
+
     selected = []
     entries = []
     costs = {}
@@ -153,12 +165,41 @@ def catalog(tx, shop):
         data = line.data if line else {}
         sid = str(line.supplier) if line else ""
         price = amount(data.get("price"))
-        args = (sid, groups[row.id], row.qty, price)
-        if not matches(shop.config, *args):
+        allowed = set(stocks[row.id])
+        source = shop.config.get("source")
+        if source:
+            if source not in allowed:
+                continue
+            allowed = {source}
+        tabs = []
+        scopes = {}
+        for i, child in enumerate(children):
+            if not child:
+                continue
+            base = child.config.get("source")
+            if base and base not in allowed:
+                continue
+            scope = {base} if base else allowed
+            qty, labels = summary(row.id, scope)
+            if matches(child.config, sid, labels, qty, price):
+                tabs.append(i)
+                scopes[i] = scope
+        if shop.config["mode"] != "single":
+            if not tabs:
+                continue
+            allowed = set().union(*scopes.values())
+        qty, labels = summary(row.id, allowed)
+        if not matches(shop.config, sid, labels, qty, price):
             continue
-        tabs = [i for i, s in enumerate(children) if s and matches(s.config, *args)]
-        if shop.config["mode"] != "single" and not tabs:
-            continue
+        bases = [
+            dict(
+                name=names.get(k, "1С"),
+                qty=float(stocks[row.id][k]) if stocks[row.id][k] is not None else None,
+                groups=list(groups[row.id, k].values()),
+                tabs=[i for i, scope in scopes.items() if k in scope],
+            )
+            for k in sorted(allowed)
+        ]
         key = hashlib.sha256(f"{shop.id}:{row.id}:{sid}:{line.key if line else ''}".encode()).hexdigest()
         costs[key] = amount(data.get("cost"))
         selected.append(row)
@@ -169,10 +210,11 @@ def catalog(tx, shop):
                 supplier=sources.get(sid, ""),
                 sku=data.get("article") or "",
                 stock=data.get("stock") or "—",
-                qty=float(row.qty) if row.qty is not None else None,
+                bases=bases,
+                qty=float(qty) if qty is not None else None,
                 price=float(price) if price is not None else None,
                 label=money(data.get("price")),
-                groups=list(groups[row.id].values()),
+                groups=list(labels.values()),
             )
         )
     for entry, item in zip(entries, warehouse_queries.page_items(tx, selected), strict=True):

@@ -26,6 +26,7 @@
 {% else %}<p>Сначала создайте отдельные витрины по фильтрам.</p>{% endfor %}</div></div>
 <h2>Фильтры отображения</h2>
 <div class="supply-grid">
+{% if bases %}<label>База 1С<select name="source"><option value="0">Все базы</option>{% for id,name in bases.items() %}<option value="{{ id }}" {{ 'selected' if cfg.get("source")==id }}>{{ name }}</option>{% endfor %}</select></label>{% endif %}
 {% for k,label,options in [('supplier','Поставщик',sources),('group','Группа номенклатуры',result.groups)] %}
 <label>{{ label }}<select name="{{ k }}"><option value="">Все</option>
 {% if cfg.get(k) and cfg[k] not in options %}<option selected value="{{ cfg[k] }}">Недоступно</option>{% endif %}

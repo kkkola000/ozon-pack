@@ -258,3 +258,79 @@ def test_replenishment_archive_exchange(client, owner, db):
     assert archive() == {"B": True, "C": False}
     pair("ABC")
     assert archive() == {"C": False}
+
+
+def test_independent_connections(client, owner, db):
+    from pack_v2.modules.catalog.models import CommerceItem, SupplyArchive
+
+    login(client)
+    csrf = client.get("/api/v2/me").json()["csrf"]
+    urls = [URL, URL.replace("1c?", "1c/2?")]
+    sessions = []
+    for i, title in enumerate(("Север", "Юг")):
+        body = dict(
+            csrf=csrf, source_id=1 - i, title=title, login="exchange", password=PW + str(i), enabled=True
+        )
+        response = client.post("/api/v2/catalog/commerce", data=body)
+        assert response.status_code == 303
+        assert urls[i].split("?")[0] in client.get(response.headers["location"]).text
+        _, name, token = client.get(urls[i] + "checkauth", auth=("exchange", PW + str(i))).text.splitlines()
+        sessions.append({"cookie": name + "=" + token})
+    assert client.get(urls[1] + "init", headers=sessions[0]).text.startswith("failure")
+    assert client.get(urls[1] + "checkauth", auth=("exchange", PW + "0")).status_code == 401
+
+    def upload(i, items):
+        products = "".join(
+            f"""<Товар><Ид>{key}</Ид><Наименование>Item-{article}</Наименование>
+        <Артикул>{article}</Артикул><Штрихкод>{code}</Штрихкод><Группы><Ид>g</Ид></Группы>
+        <Склад ИдСклада="w" КоличествоНаСкладе="{qty}"/></Товар>"""
+            for key, article, code, qty in items
+        )
+        data = f"""<КоммерческаяИнформация><Классификатор><Группы><Группа><Ид>g</Ид><Наименование>Group{i}</Наименование></Группа></Группы>
+        <Склады><Склад><Ид>w</Ид><Наименование>Stock{i}</Наименование></Склад></Склады></Классификатор>
+        <Каталог СодержитТолькоИзменения="false"><Ид>main</Ид><Товары>{products}</Товары></Каталог></КоммерческаяИнформация>"""
+        assert (
+            client.post(urls[i] + "file&filename=import.xml", headers=sessions[i], content=data.encode()).text
+            == "success"
+        )
+
+    def finish(i):
+        for mode in ("import&filename=import.xml", "complete"):
+            assert client.get(urls[i] + mode, headers=sessions[i]).text == "success"
+
+    north = [("a", "Alpha", "001", 2), ("b", "Bravo", "002", 3)]
+    south = [("a", "Another", "001", 5), ("b", "Charlie", "003", 1), ("x", "Bravo", "004", 4)]
+    upload(0, north)
+    upload(1, south)
+    finish(0)
+    finish(1)
+    with db.transaction() as tx:
+        pids = {(r.source_id, r.external_id): r.product_id for r in tx.scalars(select(CommerceItem))}
+        assert len(set(pids.values())) == 3
+        assert pids[1, "a"] == pids[2, "a"]
+        assert pids[1, "b"] == pids[2, "x"]
+    page = client.get("/products?market=1c").text
+    assert all(x in page for x in ("7 шт.", "Север · Stock0", "Юг · Stock1"))
+    page = client.get("/products?market=1c-1").text
+    assert "Item-Alpha" in page and "Item-Charlie" not in page and "Stock1" not in page
+    page = client.get("/replenishment?source=2&group=2:g").text
+    assert "Item-Charlie" in page and "5 шт." in page and "Group0" not in page
+    shop = client.post("/replenishment/showcases", data=dict(csrf=csrf, title="North", source=1, pin="1234"))
+    token = shop.headers["location"].split("edit=")[1]
+    result = client.post("/showcase", json=dict(token=token))
+    assert "Юг" not in result.text
+    assert sorted(p["qty"] for p in result.json()["products"]) == [2, 3]
+    upload(0, north[1:])
+    finish(0)
+    with db.transaction() as tx:
+        assert not tx.get(SupplyArchive, pids[1, "a"])
+        assert not tx.get(CommerceItem, (1, "a")).present
+    assert "Item-Alpha" not in client.get("/products?market=1c-1").text
+    upload(1, south[1:])
+    finish(1)
+    with db.transaction() as tx:
+        assert tx.get(SupplyArchive, pids[1, "a"]).automatic
+    upload(0, north)
+    finish(0)
+    with db.transaction() as tx:
+        assert not tx.get(SupplyArchive, pids[1, "a"])
