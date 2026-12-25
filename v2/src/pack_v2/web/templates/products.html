@@ -22,11 +22,11 @@
     </a>
     {% endfor %}
   </nav>
-  {% if user.can('settings') %}{% include '_matching_table.html' %}{% endif %}
+  {% if user.can('settings') and market!='1c' %}{% include '_matching_table.html' %}{% endif %}
   <form class="panel products-filters" method="get" action="/products" data-auto-filters>
     <input type="hidden" name="tab" value="{{ tab }}"><input type="hidden" name="cab" value="{{ selected_ids|join(',') }}"><input type="hidden" name="view" value="{{ view }}">
     <div class="catalog-filters products-main-filters">
-      <label class="products-market-filter">Площадка<select name="market" aria-label="Площадка">{% for value,label in [('all','Все площадки'),('ozon','Ozon'),('yandex','Яндекс Маркет'),('avito','Авито'),('wildberries','Wildberries')] %}<option value="{{ value }}" {{ 'selected' if market==value }}>{{ label }}</option>{% endfor %}</select></label>
+      <label class="products-market-filter">Площадка<select name="market" aria-label="Площадка">{% for value,label in [('all','Все площадки'),('1c','1С'),('ozon','Ozon'),('yandex','Яндекс Маркет'),('avito','Авито'),('wildberries','Wildberries')] if value!='1c' or tab!='match' %}<option value="{{ value }}" {{ 'selected' if market==value }}>{{ label }}</option>{% endfor %}</select></label>
       <label class="catalog-search">Поиск<input type="search" name="q" maxlength="512" value="{{ q }}" placeholder="Название, артикул, SKU или штрихкод"></label>
       <button class="btn primary" type="submit">Найти</button>
     </div>

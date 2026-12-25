@@ -103,10 +103,13 @@ def page(
     catalog = request.app.state.catalog
     ids = cabinet_ids(cab, account_id)
     accounts = request.app.state.connections.account_labels(saved.user)
+    if tab == "match" and market == "1c":
+        market = "all"
+    commerce_only = market == "1c"
     effective_ids = ids
-    if market != "all":
+    if market not in ("all", "1c"):
         effective_ids = tuple(a.id for a in accounts if a.marketplace == market and (not ids or a.id in ids))
-    empty_scope = market != "all" and not effective_ids
+    empty_scope = market not in ("all", "1c") and not effective_ids
     effective_state = "archived" if tab == "archive" else state
     with catalog.db.transaction() as tx:
         from sqlalchemy import func, select
@@ -133,6 +136,7 @@ def page(
                 account_ids=effective_ids,
                 query=q,
                 state=effective_state,
+                commerce_only=commerce_only,
                 kind=("composed" if kind == "all" and tab == "sets" else kind),
                 page=page,
                 size=page_size(request),
@@ -143,7 +147,7 @@ def page(
     totals = (
         {"all": 0, "unlinked": 0}
         if empty_scope
-        else catalog.workspace.totals(saved.user, account_ids=effective_ids)
+        else catalog.workspace.totals(saved.user, account_ids=effective_ids, commerce_only=commerce_only)
     )
     active_tab = (
         "match" if tab in ("match", "linked") else "catalog" if tab in ("unlinked", "archive") else tab
@@ -172,10 +176,12 @@ def page(
         result=result,
         accounts=accounts,
         sync_accounts=[
-            a for a in accounts if not empty_scope and (not effective_ids or a.id in effective_ids)
+            a
+            for a in accounts
+            if not commerce_only and not empty_scope and (not effective_ids or a.id in effective_ids)
         ],
         refresh_ids=effective_ids,
-        empty_scope=empty_scope,
+        empty_scope=empty_scope or commerce_only,
         totals=totals,
         active_product_tab=active_tab,
         counts=counts,

@@ -4,7 +4,7 @@ import hashlib
 import json
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from pack_v2.infrastructure.error_events import record_error
@@ -14,7 +14,16 @@ from pack_v2.shared.errors import Conflict, DomainError, NotFound
 
 from . import warehouse_queries as queries
 from .locking import lock
-from .models import CatalogCommand, LinkSkip, Offer, OfferCode, Product, ProductCode, ProductComponent
+from .models import (
+    CatalogCommand,
+    LinkSkip,
+    Offer,
+    OfferCode,
+    Product,
+    ProductCode,
+    ProductComponent,
+    SupplierLine,
+)
 
 
 def clean(value, maximum, *, required=False):
@@ -124,16 +133,26 @@ class Warehouse:
             lock(tx, shared=True)
             return queries.detail(tx, product_id)
 
-    def totals(self, actor, *, account_ids=()):
+    def totals(self, actor, *, account_ids=(), commerce_only=False):
         actor.require("products")
         if len(account_ids) > 100:
             raise DomainError("Проверьте фильтры каталога")
         with self.db.transaction(actor) as tx:
             lock(tx, shared=True)
-            return queries.totals(tx, account_ids=account_ids)
+            return queries.totals(tx, account_ids=account_ids, commerce_only=commerce_only)
 
     def listing(
-        self, actor, *, query="", account_ids=(), state="all", kind="all", page=1, size=30, link_state="all"
+        self,
+        actor,
+        *,
+        query="",
+        account_ids=(),
+        state="all",
+        kind="all",
+        page=1,
+        size=30,
+        link_state="all",
+        commerce_only=False,
     ):
         actor.require("products")
         if (
@@ -158,6 +177,7 @@ class Warehouse:
                 page=page,
                 size=size,
                 link_state=link_state,
+                commerce_only=commerce_only,
             )
             enrich(tx, result["items"], actor, account_ids)
             return result
@@ -291,6 +311,7 @@ class Warehouse:
                 tx.add(p)
                 tx.flush()
                 source.product_id = p.id
+                tx.execute(update(SupplierLine).where(SupplierLine.target == source.id).values(target=p.id))
                 p.main_offer_id = source.id
             if main_offer_id:
                 source = tx.get(Offer, main_offer_id)
@@ -497,6 +518,11 @@ class Warehouse:
                 )
             )
             parent.revision += 1
+        prior_ids = (set(members) | set(products)) - {target.id}
+        if prior_ids:
+            tx.execute(
+                update(SupplierLine).where(SupplierLine.target.in_(prior_ids)).values(target=target.id)
+            )
         for o in members.values():
             o.product_id = target.id
         for p in products.values():

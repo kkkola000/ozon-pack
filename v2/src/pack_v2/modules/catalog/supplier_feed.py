@@ -194,6 +194,31 @@ def fetch(url):
     raise DomainError("Проверьте перенаправление ссылки поставщика")
 
 
+def excel_value(cell):
+    value = cell.value
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    fmt = cell.number_format
+    if type(value) is int and fmt and not fmt.strip("0"):
+        return str(value).zfill(len(fmt))
+    return value
+
+
+def barcode(value):
+    """Keep leading zeros. Never invent the missing tail of a rounded CSV exponent."""
+    raw = str(value).strip()
+    compact = re.sub(r"[   ]", "", raw)
+    match = re.fullmatch(r"[+]?([0-9]+)(?:[.,]([0-9]+))?(?:[Ee][+]?([0-9]{1,3}))?", compact)
+    if not match:
+        return raw
+    whole, fraction, exponent = match.groups()
+    fraction = fraction or ""
+    shift = int(exponent or "0")
+    if shift > len(fraction) or fraction[shift:].strip("0"):
+        return raw
+    return whole + fraction[:shift]
+
+
 def tabular(data, header):
     if data.startswith(b"PK"):
         with ZipFile(io.BytesIO(data)) as z:
@@ -203,12 +228,7 @@ def tabular(data, header):
         try:
             sheet = book.worksheets[0]
             for row in sheet.iter_rows(min_row=header, max_col=min(sheet.max_column or 256, 256)):
-                yield [
-                    str(c.value).zfill(len(c.number_format))
-                    if isinstance(c.value, int) and c.number_format and not c.number_format.strip("0")
-                    else c.value
-                    for c in row
-                ]
+                yield [excel_value(c) for c in row]
         finally:
             book.close()
     else:
@@ -283,6 +303,7 @@ def parse(data, fields, header=1, *, positional=False):
             item[key] = "" if value is None else str(value).strip()
             if len(item[key]) > 500 or "\x00" in item[key]:
                 raise DomainError("Проверьте длину и содержимое полей")
+        item["barcode"] = barcode(item["barcode"])
         ident = (item["article"], item["barcode"])
         if not any(ident):
             continue

@@ -7,6 +7,7 @@ import pytest
 from conftest import login
 from openpyxl import Workbook
 from sqlalchemy import select
+from test_catalog import setup_catalog as setup_catalog
 
 from pack_v2.infrastructure.jobs import Queue
 from pack_v2.modules.catalog import supplier_feed
@@ -333,3 +334,103 @@ def test_unmatched_commerce_product(client, owner, db):
         tx.add(SupplierLine(supplier=sid, target=pid, key="one", manual=True, data={}))
     page = client.get(url).text
     assert page.count("data-supply-item") == 1 and "Cloud T" in page
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("001234.00", "001234"),
+        ("001234,0", "001234"),
+        ("8.885020502244E+12", "8885020502244"),
+        ("8,885020502244e12", "8885020502244"),
+        ("8.88502E+12", "8.88502E+12"),
+        ("123.456", "123.456"),
+        ("000123", "000123"),
+        ("123 456 789", "123456789"),
+        ("AB-012", "AB-012"),
+    ],
+)
+def test_supplier_barcode_text(raw, expected):
+    parsed = supplier_feed.parse(
+        f"sku;bar;qty\nA;{raw};5".encode(), dict(article="sku", barcode="bar", stock="qty")
+    )
+    assert parsed[0]["barcode"] == expected
+
+
+def test_supplier_numeric_excel_barcode():
+    book = Workbook()
+    sheet = book.active
+    sheet.append(["barcode", "qty"])
+    sheet.append([8885020502244.0, 0])
+    sheet["A2"].number_format = "0.00E+00"
+    sheet.append(["000123.0", 1])
+    data = io.BytesIO()
+    book.save(data)
+    rows = supplier_feed.parse(data.getvalue(), dict(barcode="barcode", stock="qty"))
+    assert [r["barcode"] for r in rows] == ["8885020502244", "000123"]
+
+
+def test_supplier_market_duplicate_and_repair(client, owner, db, setup_catalog):
+    from pack_v2.modules.catalog.models import CommerceItem, Offer, OfferCode
+    from pack_v2.modules.catalog.suppliers import snapshot
+
+    login(client)
+    pid, sid, oid = uuid4(), uuid4(), uuid4()
+    code = "8885020502244"
+    rows = [dict(article="SKU", barcode=code, stock="1")]
+    with db.transaction() as tx:
+        tx.add(Product(id=pid, name="Local seat", article="SKU"))
+        tx.add(Product(name="Other seat", article="OTHER"))
+        tx.flush()
+        tx.add(CommerceItem(external_id="seat", product_id=pid, payload=dict(article="SKU", codes=[code])))
+        src = Supplier(id=sid, title="Seats", config={}, revision=uuid4())
+        tx.add(src)
+        tx.flush()
+        snapshot(tx, src, rows)
+    with db.transaction() as tx:
+        assert tx.scalar(select(SupplierLine.target)) == pid
+        tx.add(Offer(id=oid, account_id=setup_catalog[2], name="Marketplace seat", article="SKU"))
+        tx.flush()
+        tx.add(OfferCode(offer_id=oid, value=code, kind="barcode", origin="marketplace"))
+    with db.transaction() as tx:
+        snapshot(tx, tx.get(Supplier, sid), rows)
+    with db.transaction() as tx:
+        line = tx.scalar(select(SupplierLine))
+        assert line.target == pid and not line.manual
+        line.target = None
+        line.data = {**rows[0], "barcode": code + ".0"}
+        tx.get(Supplier, sid).config = {}
+    client.app.state.catalog.suppliers.schedule()
+    with db.transaction() as tx:
+        assert tx.scalar(select(SupplierLine.target)) == pid
+    for suffix in ["", "&state=active&q=seat"]:
+        page = client.get("/products?market=1c" + suffix)
+        assert page.status_code == 200 and "Local seat" in page.text
+        assert "Other seat" not in page.text and "Marketplace seat" not in page.text
+
+
+def test_previous_supplier_choice_survives_new_candidates_and_format(db):
+    from pack_v2.modules.catalog.suppliers import snapshot
+
+    sid, first = uuid4(), uuid4()
+    rows = [dict(article="SKU", barcode="00123", stock="5")]
+    with db.transaction() as tx:
+        tx.add(Product(id=first, name="First", article="SKU"))
+        src = Supplier(id=sid, title="Test", config={}, revision=uuid4())
+        tx.add(src)
+        tx.flush()
+        snapshot(tx, src, rows)
+    with db.transaction() as tx:
+        tx.add(Product(name="Second", article="SKU"))
+        tx.flush()
+        snapshot(tx, tx.get(Supplier, sid), rows)
+    with db.transaction() as tx:
+        line = tx.scalar(select(SupplierLine))
+        assert line.target == first and not line.manual
+        line.manual = True
+        line.data = {**rows[0], "barcode": "00123.00"}
+    with db.transaction() as tx:
+        snapshot(tx, tx.get(Supplier, sid), rows)
+    with db.transaction() as tx:
+        line = tx.scalar(select(SupplierLine))
+        assert line.target == first and line.manual

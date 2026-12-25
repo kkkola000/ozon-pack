@@ -254,15 +254,6 @@ def match(
     return RedirectResponse(url("match", selected, page=page), 303)
 
 
-def commerce_targets():
-    return (
-        select(func.coalesce(CommerceItem.product_id, Offer.product_id, CommerceItem.offer_id))
-        .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
-        .where(CommerceItem.payload["deleted"].astext.is_distinct_from("true"))
-        .correlate(None)
-    )
-
-
 def stock_totals():
     # Mirror commerce.enrich: linked cards roll up to their product, variants replace the parent.
     rows = (
@@ -301,7 +292,9 @@ def supply_query(query="", base=None, archived=False):
         active, SupplierLine, SupplierLine.target == active.c.id, isouter=base is None
     )
     if base is None:
-        stmt = stmt.where(SupplierLine.target.is_not(None) | active.c.id.in_(commerce_targets()))
+        stmt = stmt.where(
+            SupplierLine.target.is_not(None) | active.c.id.in_(warehouse_queries.commerce_targets())
+        )
     else:
         stmt = stmt.where(base)
     hidden = select(SupplyArchive.target).where(SupplyArchive.target == active.c.id).exists()
@@ -418,7 +411,9 @@ def archive_products(
             current = (
                 select(active.c.id)
                 .outerjoin(SupplierLine, SupplierLine.target == active.c.id)
-                .where(SupplierLine.target.is_not(None) | active.c.id.in_(commerce_targets()))
+                .where(
+                    SupplierLine.target.is_not(None) | active.c.id.in_(warehouse_queries.commerce_targets())
+                )
                 .where(active.c.id.in_(keys))
             )
             if set(tx.scalars(current)) != keys:

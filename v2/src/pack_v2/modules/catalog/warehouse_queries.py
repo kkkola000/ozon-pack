@@ -186,9 +186,21 @@ def conditions(query, account_ids, state):
     return result
 
 
-def _selection(*, query="", account_ids=(), state="all", kind="all", link_state="all"):
+def commerce_targets():
+    return (
+        select(func.coalesce(CommerceItem.product_id, Offer.product_id, CommerceItem.offer_id))
+        .outerjoin(Offer, Offer.id == CommerceItem.offer_id)
+        .where(CommerceItem.payload["deleted"].astext.is_distinct_from("true"))
+        .correlate(None)
+    )
+
+
+def _selection(*, commerce_only=False, query="", account_ids=(), state="all", kind="all", link_state="all"):
     cond = conditions(query, account_ids, state)
     product_filter = [Product.merged_into_id.is_(None)]
+    if commerce_only:
+        targets = commerce_targets()
+        product_filter.append(Product.id.in_(targets))
     card_count = select(func.count(Offer.id)).where(Offer.product_id == Product.id).scalar_subquery()
     if link_state == "linked":
         product_filter.append(card_count > 1)
@@ -241,6 +253,8 @@ def _selection(*, query="", account_ids=(), state="all", kind="all", link_state=
                 exists(select(Offer.id).where(Offer.product_id == Product.id, *conditions(query, (), "all"))),
             )
         )
+    if commerce_only:
+        cond.append(Offer.id.in_(targets))
     product_query = select(
         Product.id.label("id"),
         Product.created_at.label("created_at"),
@@ -259,8 +273,8 @@ def _selection(*, query="", account_ids=(), state="all", kind="all", link_state=
     return union, product_filter, cond
 
 
-def totals(tx, *, account_ids=()):
-    union, _, _ = _selection(account_ids=account_ids)
+def totals(tx, *, account_ids=(), commerce_only=False):
+    union, _, _ = _selection(account_ids=account_ids, commerce_only=commerce_only)
     total, unlinked = tx.execute(
         select(func.count(), func.count().filter(union.c.linked.is_(False))).select_from(union)
     ).one()
@@ -277,9 +291,11 @@ def listing(
     page=1,
     size=30,
     linked_only=False,
+    commerce_only=False,
     link_state="all",
 ):
     union, product_filter, cond = _selection(
+        commerce_only=commerce_only,
         query=query,
         account_ids=account_ids,
         state=state,

@@ -2,6 +2,7 @@
 
 import hashlib
 from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete, insert, select
@@ -11,7 +12,16 @@ from pack_v2.shared.errors import DomainError
 
 from . import supplier_feed
 from .commerce import match_index
+from .locking import lock
 from .models import CommerceItem, Offer, Product, Supplier, SupplierLine
+
+
+class MatchIndex(NamedTuple):
+    articles: dict
+    codes: dict
+    valid: set
+    commerce: set
+    redirects: dict
 
 
 def index(tx):
@@ -23,6 +33,13 @@ def index(tx):
     )
     products = set(tx.scalars(select(Product.id).where(~Product.archived, Product.merged_into_id.is_(None))))
     valid = products | {oid for oid, pid in owners.items() if not pid}
+    commerce = set()
+    redirects = {oid: pid for oid, pid in owners.items() if pid}
+    redirects.update(
+        tx.execute(
+            select(Product.id, Product.merged_into_id).where(Product.merged_into_id.is_not(None))
+        ).all()
+    )
     for product, offer, payload in tx.execute(
         select(CommerceItem.product_id, CommerceItem.offer_id, CommerceItem.payload)
     ):
@@ -31,41 +48,74 @@ def index(tx):
         pid = product or owners.get(offer)
         if (pid or offer) not in valid:
             continue
+        commerce.add(pid or offer)
         pair = (pid, None) if pid else (None, offer)
         if payload.get("article"):
             articles[payload["article"]].add(pair)
         for code in payload.get("codes", []):
             codes[code].add(pair)
-    return articles, codes, valid
+    return MatchIndex(articles, codes, valid, commerce, redirects)
 
 
 def matches(idx, line):
-    articles, codes, valid = idx
-    pairs = set(articles.get(line["article"], ())) | set(codes.get(line["barcode"], ()))
-    return {p or o for p, o in pairs if (p or o) in valid}
+    articles, codes, valid, commerce, _ = idx
+    candidates = set()
+    for pairs in (
+        articles.get(line.get("article"), ()),
+        codes.get(supplier_feed.barcode(line.get("barcode", "")), ()),
+    ):
+        # An unlinked marketplace card repeating the same identifier is not
+        # a second warehouse product. Keep conflicts between real products.
+        targets = {p or o for p, o in pairs if (p or o) in valid}
+        if targets & commerce:
+            targets = {p or o for p, o in pairs if (p or o) in valid and (p is not None or o in commerce)}
+        candidates.update(targets)
+    return candidates
+
+
+def current_target(idx, target):
+    seen = set()
+    while target in idx.redirects and target not in seen:
+        seen.add(target)
+        target = idx.redirects[target]
+    return target if target in idx.valid else None
+
+
+def identity(item):
+    return item.get("article", ""), supplier_feed.barcode(item.get("barcode", ""))
 
 
 def snapshot(tx, source, rows):
+    lock(tx, shared=True)
     idx = index(tx)
-    manual = dict(
-        tx.execute(
-            select(SupplierLine.key, SupplierLine.target).where(
-                SupplierLine.supplier == source.id, SupplierLine.manual
-            )
-        ).all()
-    )
+    previous = {}
+    for data, target, manual in tx.execute(
+        select(SupplierLine.data, SupplierLine.target, SupplierLine.manual).where(
+            SupplierLine.supplier == source.id, SupplierLine.target.is_not(None)
+        )
+    ):
+        previous.setdefault(identity(data), set()).add((current_target(idx, target), manual))
     batch = []
     for item in rows:
         key = hashlib.sha256((item["article"] + "\0" + item["barcode"]).encode()).hexdigest()
         candidates = matches(idx, item)
-        chosen = manual.get(key)
-        confirmed = chosen in idx[2]
-        target = chosen if confirmed else next(iter(candidates)) if len(candidates) == 1 else None
+        prior = previous.get(identity(item), set())
+        chosen, manual = next(iter(prior)) if len(prior) == 1 else (None, False)
+        confirmed = bool(chosen and manual)
+        target = chosen if confirmed or chosen in candidates else None
+        if target is None and len(candidates) == 1:
+            target = next(iter(candidates))
         batch.append(dict(supplier=source.id, key=key, target=target, manual=confirmed, data=item))
     tx.flush()
     tx.execute(delete(SupplierLine).where(SupplierLine.supplier == source.id))
     tx.execute(insert(SupplierLine.__table__), batch)
-    source.config = {**source.config, "count": len(batch), "last": datetime.now(UTC).isoformat(), "error": ""}
+    source.config = {
+        **source.config,
+        "stable_links": True,
+        "count": len(batch),
+        "last": datetime.now(UTC).isoformat(),
+        "error": "",
+    }
     source.revision = uuid4()
     source.due = next_run(source)
 
@@ -92,7 +142,30 @@ class SupplierSync:
     def __init__(self, db, box):
         self.db, self.box = db, box
 
+    def repair(self):
+        # One supplier per tick. Do not download or replace the saved price list.
+        with self.db.transaction() as tx:
+            src = tx.scalar(
+                select(Supplier)
+                .where(Supplier.config["stable_links"].astext.is_(None))
+                .limit(1)
+                .with_for_update(skip_locked=True)
+            )
+            if src is None:
+                return
+            lock(tx, shared=True)
+            idx = index(tx)
+            for line in tx.scalars(select(SupplierLine).where(SupplierLine.supplier == src.id)):
+                if line.target:
+                    line.target = current_target(idx, line.target) or line.target
+                elif not line.manual:
+                    candidates = matches(idx, line.data)
+                    if len(candidates) == 1:
+                        line.target = next(iter(candidates))
+            src.config = {**src.config, "stable_links": True}
+
     def schedule(self, minutes=None):
+        self.repair()
         with self.db.transaction() as tx:
             for src in tx.scalars(
                 select(Supplier).where(Supplier.due <= datetime.now(UTC)).with_for_update(skip_locked=True)
