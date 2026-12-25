@@ -192,8 +192,9 @@ def build_router():
         return request.app.state.printing.status(actor(request), job_id)
 
     @router.get("/qz/certificate")
-    def certificate(request: Request):
-        return PlainTextResponse(request.app.state.printing.certificate(actor(request)))
+    def certificate(request: Request, download: bool = False):
+        headers = {"Content-Disposition": 'attachment; filename="override.crt"'} if download else {}
+        return PlainTextResponse(request.app.state.printing.certificate(actor(request)), headers=headers)
 
     @router.post("/qz/sign")
     async def sign(request: Request):

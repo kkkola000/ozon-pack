@@ -359,6 +359,12 @@ def test_qz_key_is_encrypted_and_only_authenticated_csrf_protected_hashes_are_si
 ):
     cert = printing.certificate(owner)
     assert printing.certificate(owner) == cert
+    download = client.get("/api/v2/printing/qz/certificate?download=1")
+    assert download.headers["content-disposition"] == 'attachment; filename="override.crt"'
+    assert download.text == client.get("/api/v2/printing/qz/certificate").text == cert
+    parsed = x509.load_pem_x509_certificate(cert.encode())
+    assert parsed.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+    assert parsed.subject.get_attributes_for_oid(x509.NameOID.ORGANIZATION_NAME)
     value = "a" * 64
     csrf = saved(client).csrf_token
     assert client.post("/api/v2/printing/qz/sign", content=value).status_code == 403

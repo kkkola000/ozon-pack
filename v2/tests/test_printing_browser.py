@@ -240,3 +240,46 @@ def test_qz_connection_and_printer_errors(printing, owner, print_page):
     expect(status).to_contain_text("Получение списка принтеров")
     expect(status).to_contain_text("Not connected")
     assert not calls
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+def test_qz_client_protocol(printing, owner, archive_page):
+    """Use the bundled QZ client, stubbing only the desktop socket."""
+    import hashlib
+    import json
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    page = archive_page
+    page.add_init_script("""{
+      window.messages = [];
+      window.WebSocket = class extends EventTarget {
+        static CONNECTING=0; static OPEN=1; static CLOSED=3;
+        constructor(url) {
+          super(); this.url=url;
+          setTimeout(()=>{this.readyState=1;this.dispatchEvent(new Event("open"))},10);
+        }
+        send(text) {
+          const msg=JSON.parse(text);
+          messages.push(msg);
+          const result=msg.call==='getVersion'?'2.2.5':msg.call==='printers.find'?['Labels']:null;
+          setTimeout(()=>this.onmessage({data:JSON.stringify({uid:msg.uid,result})}),1);
+        }
+      }
+    }""")
+    page.goto("/settings")
+    expect(page.locator("[data-qz-status]")).to_contain_text("принтеров: 1", timeout=12000)
+    expect(page.locator('select[aria-label="Принтер"]').first.locator("option")).to_have_text(
+        ["Через браузер", "Labels"]
+    )
+    version, cert, find = page.evaluate("messages")
+    assert version["call"] == "getVersion"
+    assert cert["certificate"] == printing.certificate(owner)
+    assert find["call"] == "printers.find"
+    assert find["signAlgorithm"] == "SHA512"
+    body = {k: find[k] for k in ("call", "params", "timestamp") if k in find}
+    digest = hashlib.sha256(json.dumps(body, separators=(",", ":")).encode()).hexdigest()
+    key = x509.load_pem_x509_certificate(cert["certificate"].encode()).public_key()
+    key.verify(base64.b64decode(find["signature"]), digest.encode(), padding.PKCS1v15(), hashes.SHA512())

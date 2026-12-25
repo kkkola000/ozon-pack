@@ -28,9 +28,8 @@
         row.size = value; if (papers[value]) [row.width,row.height] = papers[value]; render();
       }, 'Бумага для печати'));
       if (row.size === 'custom') { const custom = make('div','printing-custom'); custom.append(number(row,'width','Ширина, мм',30,500),number(row,'height','Высота, мм',30,500)); paper.append(custom); }
-      const printer = make('td'), options = [['','Через браузер'],...names.map(name => [name,name])];
-      if (row.printer && !names.includes(row.printer)) options.push([row.printer, `${row.printer} — не проверен на этом компьютере`]);
-      printer.append(select(options,row.printer,value => { row.printer = value; },'Принтер'));
+      const printer = make('td');
+      printer.append(select(printerOptions(row),row.printer,value => { row.printer = value; },'Принтер'));
       const orientation = make('td'); orientation.append(select([['','Как в файле'],['portrait','Вертикальная'],['landscape','Горизонтальная']],row.orientation,value => { row.orientation = value; },'Ориентация'));
       const actions = make('td'), buttons = make('div','printing-actions');
       const test = make('button','btn small','Пробная печать'); test.type = 'button'; test.disabled = busy;
@@ -52,12 +51,36 @@
       }
     });
   }
-  root.querySelector('[data-qz-check]').addEventListener('click',async event => {
-    const button = event.currentTarget, status = root.querySelector('[data-qz-status]'); button.disabled = true; status.textContent = 'Проверяем QZ Tray…';
-    try { names = await api.printers(); status.textContent = `QZ Tray подключён · принтеров: ${names.length}`; status.className = 'small access-ok'; render(); }
-    catch (error) { status.textContent = error.message || 'QZ Tray недоступен'; status.className = 'small access-warning'; }
-    finally { button.disabled = false; }
-  });
+  function printerOptions(row) {
+    const options = [['','Через браузер'], ...names.map(name => [name,name])];
+    if (row.printer && !names.includes(row.printer)) {
+      options.push([row.printer, row.printer + ' — не проверен на этом компьютере']);
+    }
+    return options;
+  }
+  const check = root.querySelector('[data-qz-check]');
+  const status = root.querySelector('[data-qz-status]');
+  async function discover() {
+    if (check.disabled) return;
+    check.disabled = true;
+    status.className = 'small muted';
+    status.textContent = 'Проверяем QZ Tray…';
+    try {
+      names = await api.printers();
+      // Discovery may finish after editing starts. Keep all fields and their focus.
+      body.querySelectorAll('select[aria-label="Принтер"]').forEach((field, i) => {
+        field.replaceChildren(...printerOptions(rows[i]).map(([key,label]) => new Option(label,key)));
+        field.value = rows[i].printer;
+      });
+      status.textContent = names.length ? `QZ Tray подключён · принтеров: ${names.length}`
+        : 'QZ Tray подключён, но не вернул ни одного принтера';
+      status.className = names.length ? 'small access-ok' : 'small access-warning';
+    } catch (error) {
+      status.textContent = error.message || 'QZ Tray недоступен';
+      status.className = 'small access-warning';
+    } finally { check.disabled = false; }
+  }
+  check.addEventListener('click', discover);
   root.querySelector('[data-print-save]').addEventListener('click', async event => {
     if (busy || ![...root.querySelectorAll('input[type=number]')].every(n => n.reportValidity())) return;
     const button = event.currentTarget; busy = true; button.disabled = true; button.textContent = 'Сохраняем…';
@@ -66,4 +89,5 @@
     finally { busy = false; button.disabled = false; window.PackUI.button(button, 'Сохранить', 'check'); render(); }
   });
   render();
+  discover();
 })();

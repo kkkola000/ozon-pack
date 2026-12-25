@@ -34,7 +34,7 @@
     return library;
   }
   async function qzConnect() {
-    const qz = await loadQz();
+    const qz = await within(loadQz(), 10000);
     if (!prepared) {
       qz.security.setCertificatePromise((resolve, reject) => {
         fetch('/api/v2/printing/qz/certificate', {cache:'no-store'})
@@ -62,7 +62,7 @@
     let stage = 'Подключение к QZ Tray';
     try {
       const qz = await qzConnect();
-      stage = 'Получение списка принтеров';
+      stage = 'QZ Tray подключён. Получение списка принтеров';
       const names = await within(qz.printers.find(), 10000);
       return Array.isArray(names) ? names : [names].filter(Boolean);
     } catch (error) {
