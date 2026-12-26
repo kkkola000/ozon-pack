@@ -125,3 +125,38 @@ def test_exact_groups_are_counted_and_paginated_before_loading_cards(warehouse, 
     assert first["total"] == second["total"] == 32
     assert first["pages"] == 2 and len(first["items"]) == 30 and len(second["items"]) == 2
     assert {g["key"] for g in first["items"]}.isdisjoint(g["key"] for g in second["items"])
+
+
+def test_background_exact_matching_without_transitive_links(setup_catalog, cabinets, db):
+    from sqlalchemy import select
+
+    from pack_v2.modules.catalog.auto_match import request_matching
+
+    catalog = setup_catalog[0]
+    a, b, c = cabinets
+    with db.transaction() as tx:
+        for cabinet, article, code in [
+            (a, "A", "001"),
+            (b, "A", "002"),
+            (a, "B", "003"),
+            (c, "C", "003"),
+            (a, "D", "004"),
+            (b, "D", "005"),
+            (c, "E", "005"),
+            (a, "F", "006"),
+            (a, "F", "007"),
+        ]:
+            card(tx, cabinet, article, [code])
+        request_matching(tx)
+    for _ in range(2):
+        catalog.suppliers.schedule()
+        with db.transaction() as tx:
+            ids = dict(
+                tx.execute(
+                    select(OfferCode.value, Offer.product_id).join(Offer, Offer.id == OfferCode.offer_id)
+                ).all()
+            )
+            assert ids["001"] and ids["001"] == ids["002"]
+            assert ids["003"] and ids["003"] != ids["001"]
+            assert not any(ids[k] for k in ("004", "005", "006", "007"))
+            request_matching(tx)

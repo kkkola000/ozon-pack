@@ -40,6 +40,7 @@ class Product(Record, Base):
 
 
 class Offer(Record, Base):
+    auto_match_disabled: Mapped[bool] = mapped_column(default=False, server_default="false")
     balances: Mapped[dict | None] = mapped_column(JSONB)
     __tablename__ = "offers"
     account_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.marketplace_accounts.id"), index=True)
@@ -228,3 +229,8 @@ class Showcase(Base):
     pin_hash: Mapped[str]
     failures: Mapped[int] = mapped_column(default=0)
     retry_at: Mapped[int] = mapped_column(default=0)
+
+
+class MatchPending(Base):
+    __tablename__ = "catalog_match_pending"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)

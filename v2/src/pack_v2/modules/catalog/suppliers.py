@@ -167,6 +167,10 @@ class SupplierSync:
             src.config = {**src.config, "stable_links": True}
 
     def schedule(self, minutes=None):
+        from .auto_match import reconcile
+
+        with self.db.transaction() as tx:
+            reconcile(tx)
         self.repair()
         with self.db.transaction() as tx:
             for src in tx.scalars(

@@ -434,3 +434,59 @@ def test_previous_supplier_choice_survives_new_candidates_and_format(db):
     with db.transaction() as tx:
         line = tx.scalar(select(SupplierLine))
         assert line.target == first and line.manual
+
+
+def test_late_exact_matches_and_conflicts(db, setup_catalog, owner):
+    from pack_v2.modules.catalog.auto_match import request_matching
+    from pack_v2.modules.catalog.commerce import import_xml
+    from pack_v2.modules.catalog.models import Offer, OfferCode, StockNorm
+    from pack_v2.modules.catalog.suppliers import snapshot
+
+    catalog, _, account, _ = setup_catalog
+    with db.transaction() as tx:
+        src = Supplier(id=uuid4(), title="Early", config={}, revision=uuid4())
+        tx.add(src)
+        tx.flush()
+        snapshot(
+            tx,
+            src,
+            [
+                dict(article="X", barcode="", stock="5"),
+                dict(article="", barcode="000123", stock="7"),
+                dict(article="X", barcode="000123", stock="8"),
+            ],
+        )
+    catalog.suppliers.schedule()
+    with db.transaction() as tx:
+        import_xml(
+            tx,
+            """<КоммерческаяИнформация><Каталог><Товары>
+        <Товар><Ид>1</Ид><Наименование>One</Наименование><Артикул>X</Артикул></Товар>
+        <Товар><Ид>2</Ид><Наименование>Two</Наименование><Артикул>Y</Артикул><Штрихкод>000123</Штрихкод></Товар>
+        </Товары></Каталог></КоммерческаяИнформация>""".encode(),
+            {},
+        )
+        cards = [uuid4() for _ in range(4)]
+        for oid, article in zip(cards, ["X", "Other", "x", "Y-extra"], strict=True):
+            tx.add(Offer(id=oid, account_id=account, name="market", article=article))
+        tx.flush()
+        tx.add(OfferCode(offer_id=cards[1], value="000123", kind="barcode", origin="marketplace"))
+        tx.add(OfferCode(offer_id=cards[3], value="000123", kind="marketplace", origin="marketplace"))
+        tx.add(StockNorm(target=cards[0], quantity=7))
+    catalog.suppliers.schedule()
+    with db.transaction() as tx:
+        products = dict(tx.execute(select(Product.article, Product.id)).all())
+        assert [tx.get(Offer, k).product_id for k in cards] == [products["X"], products["Y"], None, None]
+        assert tx.get(StockNorm, products["X"]).quantity == 7
+        assert {r.data["stock"]: r.target for r in tx.scalars(select(SupplierLine))} == {
+            "5": products["X"],
+            "7": products["Y"],
+            "8": None,
+        }
+        revision = tx.get(Product, products["X"]).revision
+    catalog.workspace.detach(owner, uuid4(), products["X"], revision)
+    with db.transaction() as tx:
+        request_matching(tx)
+    catalog.suppliers.schedule()
+    with db.transaction() as tx:
+        assert tx.get(Offer, cards[0]).product_id is None

@@ -13,6 +13,7 @@ from pack_v2.modules.identity.public import Identity
 from pack_v2.shared.errors import Conflict, DomainError, NotFound
 
 from . import warehouse_queries as queries
+from .auto_match import request_matching
 from .locking import lock
 from .models import (
     CatalogCommand,
@@ -67,6 +68,7 @@ class Warehouse:
                         raise Conflict("Этот запрос уже использован для другого изменения")
                     return previous.outcome
                 outcome = operation(tx)
+                request_matching(tx)
                 tx.add(
                     CatalogCommand(
                         command_id=command_id, actor_id=actor.id, fingerprint=fingerprint, outcome=outcome
@@ -554,6 +556,7 @@ class Warehouse:
             p.name, p.article = current["name"], current["article"]
             for o in chosen:
                 o.product_id = None
+                o.auto_match_disabled = True
             remaining = [o for o in members if o not in chosen]
             p.main_offer_id = next(
                 (o.id for o in remaining if o.id == p.main_offer_id), remaining[0].id if remaining else None

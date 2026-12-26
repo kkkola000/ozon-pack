@@ -247,8 +247,8 @@ def match(
     saved = access(request, csrf)
     with request.app.state.db.transaction(saved.user) as tx:
         checked(tx, sid, revision, True)
-        line = tx.get(SupplierLine, (sid, key))
         lock(tx, shared=True)
+        line = tx.get(SupplierLine, (sid, key))
         active, _, _ = warehouse_queries._selection(state="active")
         if not line or line.target or not tx.scalar(select(active.c.id).where(active.c.id == target)):
             raise Conflict("Проверьте совпадение и обновите страницу")

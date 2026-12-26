@@ -7,11 +7,14 @@ from sqlalchemy.orm import Session
 from pack_v2.integrations.public import OfferSnapshot
 from pack_v2.shared.errors import Conflict, DomainError
 
+from .auto_match import request_matching
 from .contracts import CatalogPage, OfferMatch, OfferView
+from .locking import lock
 from .models import Offer, OfferCode, OfferRef
 
 
 def apply_page(tx: Session, account_id: UUID, run_id: UUID, snapshots: tuple[OfferSnapshot, ...]) -> None:
+    lock(tx, shared=True)
     ids = [s.source_id for s in snapshots]
     if len(set(ids)) != len(ids):
         raise DomainError("Повтор карточки в одной странице каталога")
@@ -144,6 +147,8 @@ def apply_page(tx: Session, account_id: UUID, run_id: UUID, snapshots: tuple[Off
 
 
 def complete(tx: Session, account_id: UUID, run_id: UUID) -> None:
+    lock(tx, shared=True)
+    request_matching(tx)
     tx.execute(
         update(Offer)
         .where(

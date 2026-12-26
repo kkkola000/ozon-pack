@@ -9,6 +9,7 @@ from defusedxml.ElementTree import fromstring
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
+from .auto_match import request_matching
 from .locking import lock
 from .models import CommerceItem, CommerceSettings, Offer, OfferCode, Product, ProductCode, SupplyArchive
 
@@ -163,8 +164,14 @@ def match_index(tx):
         targets[oid] = (pid, None) if pid else (None, oid)
         if article:
             articles[article].add(targets[oid])
-    for col, value in ((ProductCode.product_id, ProductCode.value), (OfferCode.offer_id, OfferCode.value)):
-        for key, code in tx.execute(select(col, value)):
+    for model, col in ((ProductCode, ProductCode.product_id), (OfferCode, OfferCode.offer_id)):
+        for key, code in tx.execute(
+            select(col, model.value).where(
+                model.kind != "marketplace",
+                ~func.upper(model.value).startswith("OZN"),
+                ~func.upper(model.value).startswith("MRKT"),
+            )
+        ):
             if key in targets:
                 codes[code].add(targets[key])
     return articles, codes
@@ -253,7 +260,7 @@ def import_xml(tx, data, config, *, exchange=None, source_id=1):
             article, set()
         )
         if not matches:
-            matches = set().union(*(codes.get(c, set()) for c in barcodes)) or articles.get(article, set())
+            matches = set().union(*(codes.get(c, set()) for c in barcodes)) | articles.get(article, set())
         if len(matches) == 1:
             item.product_id, item.offer_id = next(iter(matches))
         elif parent and not item.payload.get("codes") and (parent.product_id or parent.offer_id):
@@ -282,6 +289,7 @@ def import_xml(tx, data, config, *, exchange=None, source_id=1):
         tx.execute(delete(SupplyArchive).where(SupplyArchive.automatic, SupplyArchive.target.in_(targets)))
     config["last"] = datetime.now(UTC).isoformat()
     config["count"] = len(changes)
+    request_matching(tx)
 
 
 def display(value):
@@ -400,6 +408,7 @@ def finish_catalog(tx, config, *, source_id=1):
     if config.pop("catalog_failed", False) or not batch or not scopes:
         return
     lock(tx)
+    request_matching(tx)
     payload = CommerceItem.payload
     rows = tx.execute(
         select(
