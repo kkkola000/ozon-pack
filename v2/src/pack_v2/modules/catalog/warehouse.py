@@ -5,6 +5,7 @@ import json
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
 from pack_v2.infrastructure.error_events import record_error
@@ -25,6 +26,7 @@ from .models import (
     ProductCode,
     ProductComponent,
     SupplierLine,
+    SupplyArchive,
 )
 
 
@@ -44,6 +46,18 @@ def own_code(value):
     if value.startswith(("01", "]d2", "(01)")) and len(value) > 20:
         raise DomainError("Честный знак не является товарным штрихкодом")
     return value
+
+
+def move_manual_archive(tx, prior_ids, target):
+    moved = tx.execute(
+        delete(SupplyArchive).where(SupplyArchive.target.in_(prior_ids), ~SupplyArchive.automatic)
+    )
+    if moved.rowcount:
+        tx.execute(
+            insert(SupplyArchive)
+            .values(target=target, automatic=False)
+            .on_conflict_do_update(index_elements=[SupplyArchive.target], set_={"automatic": False})
+        )
 
 
 class Warehouse:
@@ -313,6 +327,7 @@ class Warehouse:
                 p.name, p.article = source.name, (source.article or "")[:200] or None
                 tx.add(p)
                 tx.flush()
+                move_manual_archive(tx, [source.id], p.id)
                 source.product_id = p.id
                 tx.execute(update(SupplierLine).where(SupplierLine.target == source.id).values(target=p.id))
                 p.main_offer_id = source.id
@@ -523,6 +538,7 @@ class Warehouse:
             parent.revision += 1
         prior_ids = (set(members) | set(products)) - {target.id}
         if prior_ids:
+            move_manual_archive(tx, prior_ids, target.id)
             tx.execute(
                 update(SupplierLine).where(SupplierLine.target.in_(prior_ids)).values(target=target.id)
             )

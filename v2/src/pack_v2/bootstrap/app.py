@@ -83,7 +83,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0047_auto_match"
+SCHEMA_REVISION = "0048_manual_archive"
 
 
 def create_app(

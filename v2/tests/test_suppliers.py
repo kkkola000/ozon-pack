@@ -490,3 +490,45 @@ def test_late_exact_matches_and_conflicts(db, setup_catalog, owner):
     catalog.suppliers.schedule()
     with db.transaction() as tx:
         assert tx.get(Offer, cards[0]).product_id is None
+
+
+def test_manual_archive_follows_link_and_restore(client, owner, db, setup_catalog):
+    from pack_v2.modules.catalog.models import CommerceItem, Offer, SupplyArchive
+
+    login(client)
+    csrf = client.get("/api/v2/me").json()["csrf"]
+    catalog, _, account, _ = setup_catalog
+    oid, pid = uuid4(), uuid4()
+    with db.transaction() as tx:
+        tx.add(Product(id=pid, name="Final"))
+        tx.add(Offer(id=oid, name="Original", account_id=account))
+        tx.flush()
+        tx.add(CommerceItem(offer_id=oid, external_id="one", payload={}))
+
+    def action(key, operation):
+        assert (
+            client.post(
+                "/replenishment/archive", data=dict(csrf=csrf, targets=[str(key)], operation=operation)
+            ).status_code
+            == 303
+        )
+
+    action(oid, "archive")
+    shop = client.post("/replenishment/showcases", data=dict(csrf=csrf, title="Test", pin="1234"))
+    token = shop.headers["location"].split("edit=")[1]
+
+    def products():
+        return client.post("/showcase", json=dict(token=token)).json()["products"]
+
+    assert not products()
+    catalog.workspace.link(
+        owner, uuid4(), entries=[dict(id=oid, revision=0)], main_offer_id=oid, product_id=pid, revision=0
+    )
+    catalog.suppliers.schedule()
+    with db.transaction() as tx:
+        assert not tx.get(SupplyArchive, oid)
+        assert tx.get(SupplyArchive, pid).automatic is False
+    assert not products()
+    assert "Final" in client.get("/replenishment?tab=archive").text
+    action(pid, "restore")
+    assert len(products()) == 1
