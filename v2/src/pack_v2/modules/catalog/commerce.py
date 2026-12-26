@@ -372,7 +372,13 @@ def enrich(tx, items, actor, accounts, source_id=0):
             for name, qty in parts.items():
                 lines["1С"][(title + " · " if multi else "") + name] += qty
             if multi:
-                item["source_balances"].append((title, display(sum(parts.values())) if parts else None))
+                item["source_balances"].append(
+                    (
+                        title,
+                        display(sum(parts.values())) if parts else None,
+                        [(name, display(qty)) for name, qty in sorted(parts.items())],
+                    )
+                )
                 if len(amounts) == 1:
                     item["source_prices"].append((title, next(iter(amounts))))
         if len(prices) == 1:

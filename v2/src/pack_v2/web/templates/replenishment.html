@@ -156,15 +156,22 @@
         </div></div></td>
         <td class="supply-balances">
           <div class="own-stock">
-          {% set supplier_row=loop.index %}
-          {% for label,total,parts in item.balances if label=='1С' %}
-            {{ balance(label,total,parts,'supply-stock-'~product_row~'-'~supplier_row,prefix="Мой: ") }}
-          {% endfor %}
+          {% set tip_id='supply-stock-'~product_row~'-'~loop.index %}
+          {% if bases|length > 1 %}
+            <div class="stock-by-base">
+            {% for name,total,parts in item.source_balances %}
+              {{ balance(name,total,parts,tip_id~'-'~loop.index,prefix=name~': ') }}
+            {% else %}—{% endfor %}
+            </div>
+          {% else %}
+            {% for label,total,parts in item.balances if label=='1С' %}
+              {{ balance(label,total,parts,tip_id,prefix="Мой: ") }}
+            {% endfor %}
+          {% endif %}
           {% if item.shortage is not none %}
             <span class="need-badge {{ 'is-enough' if item.shortage=='0' else 'is-short' }}" title="Норматив: {{ item.norm }} шт.">{% if item.shortage=='0' %}Достаточно{% else %}Можно заказать: {{ item.shortage }} шт.{% endif %}</span>
           {% endif %}
           </div>
-          {% include "_source_balances.html" %}
           <div class="supplier-stock muted">{% if supplier %}{{ supplier }}: {{ line.stock or "—" }}{% else %}Без сопоставления{% endif %}</div>
         </td>
         <td class="supply-price">

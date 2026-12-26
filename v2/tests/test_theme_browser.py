@@ -725,3 +725,39 @@ def test_showcase_retry(theme_page, client, db):
     expect(p.locator("main")).to_contain_text("30 секунд")
     p.get_by_text("Повторить").click()
     expect(p.locator("tbody")).to_contain_text("Cloud T")
+
+
+def test_replenishment_independent_stocks(theme_page, db):
+    from uuid import uuid4
+
+    from pack_v2.modules.catalog.models import CommerceItem, CommerceSettings, Product, StockNorm
+
+    pid = uuid4()
+    with db.transaction() as tx:
+        tx.add(Product(id=pid, name="Sample", article="SKU"))
+        tx.add(StockNorm(target=pid, quantity=5))
+        tx.flush()
+        for key, title, warehouse, qty in [(1, "ANEX", "Москва", "0"), (2, "Остатки ИП", "Реутов", "3")]:
+            tx.add(CommerceSettings(id=key, config={"title": title, "warehouses": {"w": warehouse}}))
+            tx.add(
+                CommerceItem(
+                    source_id=key, external_id="same", product_id=pid, payload={"balances": {"w": qty}}
+                )
+            )
+    page = theme_page
+    page.goto("http://testserver/replenishment")
+    buttons = page.locator(".own-stock button")
+    expect(buttons).to_have_text(["ANEX: 0 шт.", "Остатки ИП: 3 шт."])
+    expect(page.locator(".need-badge")).to_have_text("Можно заказать: 2 шт.")
+    for i, warehouse in enumerate(["Москва", "Реутов"]):
+        button = buttons.nth(i)
+        button.hover(timeout=5000)
+        tip = page.locator("#" + button.get_attribute("popovertarget"))
+        expect(tip).to_be_visible()
+        expect(tip).to_contain_text(warehouse)
+        expect(tip.locator("div")).to_have_count(2)
+    with db.transaction() as tx:
+        tx.get(CommerceItem, (2, "same")).payload = {}
+    page.reload()
+    expect(buttons).to_have_text(["ANEX: 0 шт.", "Остатки ИП: —"])
+    expect(buttons.nth(1)).to_be_disabled()

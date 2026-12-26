@@ -313,7 +313,16 @@ def test_independent_connections(client, owner, db):
     assert all(x in page for x in ("7 шт.", "Север · Stock0", "Юг · Stock1"))
     page = client.get("/products?market=1c-1").text
     assert "Item-Alpha" in page and "Item-Charlie" not in page and "Stock1" not in page
+    page = client.get("/replenishment?q=Alpha").text
+    assert "Мой:" not in page and "Север: 2 шт." in page and "Юг: 5 шт." in page
+    tips = re.findall(
+        r'<div popover id="(supply-stock-[^"]+)"[^>]*>(.*?)</strong></div>\s*</div>', page, re.S
+    )
+    assert len(tips) == 2 and tips[0][0] != tips[1][0]
+    assert "Stock0" in tips[0][1] and "Stock1" not in tips[0][1]
+    assert "Stock1" in tips[1][1] and "Stock0" not in tips[1][1]
     page = client.get("/replenishment?source=2&group=2:g").text
+    assert "Юг: 5 шт." in page and "Север:" not in page and "Мой:" not in page
     assert "Item-Charlie" in page and "5 шт." in page and "Group0" not in page
     shop = client.post("/replenishment/showcases", data=dict(csrf=csrf, title="North", source=1, pin="1234"))
     token = shop.headers["location"].split("edit=")[1]
