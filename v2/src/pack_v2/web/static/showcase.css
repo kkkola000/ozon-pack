@@ -300,3 +300,38 @@ td {
     font-size: 12px;
   }
 }
+.stock-line {
+  display: block;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  font-weight: 650;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+button.stock-line:hover {
+  background: none;
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+}
+.stock-detail {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(290px, calc(100vw - 24px));
+  max-height: min(65vh, 420px);
+  padding: 16px;
+  border: 1px solid #dce1e7;
+  border-radius: 14px;
+  box-shadow: 0 8px 26px #17253420;
+  font-size: 14px;
+}
+.stock-detail > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+}
+.stock-detail span { overflow-wrap: anywhere; }
+.stock-detail div b { white-space: nowrap; }
+#pager button, #pager select { height: 44px; min-width: 44px; }

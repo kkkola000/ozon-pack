@@ -25,7 +25,7 @@ from pack_v2.web.views import render
 
 from . import warehouse_queries
 from .commerce import group_tree, source_names
-from .models import Showcase, Supplier
+from .models import CommerceSettings, Showcase, Supplier
 from .supplier_api import access, group_membership, money, stock_totals, supply_groups, supply_query
 
 router = APIRouter()
@@ -149,8 +149,14 @@ def catalog(tx, shop):
     children = [tx.get(Showcase, UUID(k)) for k in shop.config["children"]]
     active, stmt = supply_query()
     stocks = defaultdict(dict)
-    for target, base, qty in tx.execute(select(stock_totals(by_source=True))):
-        stocks[target][base] = qty
+    warehouses = dict(tx.execute(select(CommerceSettings.id, CommerceSettings.config["warehouses"])).all())
+    parts = defaultdict(lambda: defaultdict(Decimal))
+    for target, base, wid, qty in tx.execute(select(stock_totals(by_source=True))):
+        stocks[target].setdefault(base, None)
+        if qty is not None:
+            label = (warehouses.get(base) or {}).get(wid, wid or "Без разбивки")
+            parts[target, base][label] += qty
+            stocks[target][base] = (stocks[target][base] or Decimal(0)) + qty
 
     def summary(target, bases):
         values = [stocks[target][k] for k in bases if stocks[target][k] is not None]
@@ -193,7 +199,8 @@ def catalog(tx, shop):
             continue
         bases = [
             dict(
-                name=names.get(k, "1С"),
+                name=names.get(k, "1С") if len(names) > 1 else "Мой",
+                warehouses=[[name, float(value)] for name, value in sorted(parts[row.id, k].items())],
                 qty=float(stocks[row.id][k]) if stocks[row.id][k] is not None else None,
                 groups=list(groups[row.id, k].values()),
                 tabs=[i for i, scope in scopes.items() if k in scope],

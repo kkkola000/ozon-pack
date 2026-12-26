@@ -286,7 +286,7 @@ def stock_totals(source=0, *, by_source=False):
         .exists()
     )
     parts = func.jsonb_each_text(rows.c.balances).table_valued("key", "value")
-    keys = [rows.c.target, rows.c.source_id] if by_source else [rows.c.target]
+    keys = [rows.c.target, rows.c.source_id, parts.c.key] if by_source else [rows.c.target]
     return (
         select(*keys, func.sum(parts.c.value.cast(Numeric)).label("qty"))
         .select_from(rows.join(parts, true(), isouter=by_source))

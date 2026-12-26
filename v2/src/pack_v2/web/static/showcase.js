@@ -138,6 +138,49 @@
       : "—";
     return `<td><div class="product"><div class="photo">${photo}</div><div><b>${esc(p.name)}</b><div class="muted">Мой артикул · ${esc(p.article || "—")}</div><div class="muted">Артикул поставщика · ${esc(p.sku || "—")}</div></div></div></td>`;
   }
+  function stockRows(p) {
+    return p.bases.map((base, index) => {
+      const text = esc(base.name) + ": " + (base.qty == null ? "—" : base.qty + " шт.");
+      if (!base.warehouses.length) return `<b class="stock-line">${text}</b>`;
+      const id = "stock-" + p.key + "-" + index;
+      const parts = base.warehouses.map(([name, qty]) =>
+        `<div><span>${esc(name)}</span><b>${qty} шт.</b></div>`
+      ).join("");
+      return `<button class="stock-line" popovertarget="${id}">${text}</button>
+        <div class="stock-detail" id="${id}" popover><b>Остатки · ${esc(base.name)}</b>${parts}</div>`;
+    }).join("") || "—";
+  }
+  function bindStockDetails() {
+    for (const button of $("rows").querySelectorAll("button.stock-line")) {
+      const tip = button.popoverTargetElement;
+      if (!tip) continue;
+      let timer;
+      tip.ontoggle = () => {
+        if (!tip.matches(":popover-open")) return;
+        const rect = button.getBoundingClientRect();
+        const width = tip.offsetWidth, height = tip.offsetHeight;
+        let left = rect.right + 10, top = rect.top;
+        if (left + width > innerWidth - 10) {
+          left = rect.left - width - 10;
+          if (left < 10) {
+            left = 10;
+            top = rect.bottom + height + 20 < innerHeight ? rect.bottom + 8 : rect.top - height - 8;
+          }
+        }
+        tip.style.left = left + "px";
+        tip.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + "px";
+      };
+      for (const el of [button, tip]) {
+        el.onpointerenter = (event) => {
+          clearTimeout(timer);
+          if (event.pointerType === "mouse") tip.showPopover();
+        };
+        el.onpointerleave = (event) => {
+          if (event.pointerType === "mouse") timer = setTimeout(() => tip.hidePopover(), 180);
+        };
+      }
+    }
+  }
   function step(p) {
     return `<td><div class="step${cart.has(p.key) ? " selected" : ""}" data-key="${p.key}"><button aria-label="Уменьшить" data-d="-1">−</button><input aria-label="Количество" type="number" min="0" max="9999" value="${cart.get(p.key) || 0}"><button aria-label="Увеличить" data-d="1">+</button></div></td>`;
   }
@@ -214,14 +257,15 @@
         .slice((page - 1) * size, page * size)
         .map(
           (p) =>
-            `<tr>${product(p)}<td><b>Мой: ${p.qty == null ? "—" : p.qty + " шт."}</b>${p.bases.length>1?p.bases.map(b=>`<div class="muted">${esc(b.name)} · ${b.qty==null?"—":b.qty+" шт."}</div>`).join(""):""}<div class="muted">${p.supplier ? esc(p.supplier + ": " + p.stock) : "Без сопоставления"}</div></td><td class="price"><b>${esc(p.label)}</b></td>${step(p)}</tr>`,
+            `<tr>${product(p)}<td>${stockRows(p)}<div class="muted">${p.supplier ? esc(p.supplier + ": " + p.stock) : "Без сопоставления"}</div></td><td class="price"><b>${esc(p.label)}</b></td>${step(p)}</tr>`,
         )
         .join("") || '<tr><td colspan="4">Товары не найдены</td></tr>';
+    bindStockDetails();
     const pages = Math.ceil(items.length / size);
     $("pager").innerHTML =
       "<span>Всего: " +
       items.length +
-      '</span><select aria-label="На странице" id="size">' +
+      '</span><label for="size">На странице</label><select id="size">' +
       [10, 20, 50, 100]
         .map((n) => `<option ${size === n ? "selected" : ""}>${n}</option>`)
         .join("") +

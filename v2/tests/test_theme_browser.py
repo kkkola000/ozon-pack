@@ -779,3 +779,47 @@ def test_replenishment_independent_stocks(theme_page, db):
     page.reload()
     expect(buttons).to_have_text(["ANEX: 0 шт.", "Остатки ИП: —"])
     expect(buttons.nth(1)).to_be_disabled()
+
+
+def test_showcase_stock_and_pages(theme_page, client, db):
+    from uuid import uuid4
+
+    from pack_v2.modules.catalog.models import CommerceItem, CommerceSettings, Product
+
+    with db.transaction() as tx:
+        for key, name, warehouse in [(1, "ANEX", "Москва"), (2, "Остатки ИП", "Реутов")]:
+            tx.add(CommerceSettings(id=key, config=dict(title=name, warehouses={"w": warehouse})))
+        products = [Product(id=uuid4(), name=f"Sample {i:02}") for i in range(21)]
+        tx.add_all(products)
+        tx.flush()
+        for i, product in enumerate(products):
+            for key in (1, 2):
+                tx.add(
+                    CommerceItem(
+                        source_id=key,
+                        external_id=str(i),
+                        product_id=product.id,
+                        payload={} if key == 2 and i == 0 else {"balances": {"w": str(key + 1)}},
+                    )
+                )
+    csrf = client.get("/api/v2/me").json()["csrf"]
+    response = client.post("/replenishment/showcases", data=dict(csrf=csrf, title="Shop", pin="1234"))
+    token = response.headers["location"].split("edit=")[1]
+    p = theme_page
+    p.goto("http://testserver/showcase#" + token)
+    expect(p.locator("#rows tr")).to_have_count(20)
+    first = p.locator("#rows tr").first
+    expect(first.locator(".stock-line")).to_have_text(["ANEX: 2 шт.", "Остатки ИП: —"])
+    first.locator("button.stock-line").hover()
+    expect(p.locator(".stock-detail:popover-open")).to_contain_text("Москва")
+    expect(p.locator(".stock-detail:popover-open")).not_to_contain_text("Реутов")
+    first.locator("[data-d='1']").click()
+    p.fill("#q", "Sample")
+    expect(p.locator("#size option")).to_have_text(["10", "20", "50", "100"])
+    p.select_option("#size", "10")
+    p.locator("#pager button").last.click()
+    expect(p.locator("#rows tr")).to_have_count(1)
+    expect(p.locator("#q")).to_have_value("Sample")
+    p.select_option("#size", "100")
+    expect(p.locator("#rows tr")).to_have_count(21)
+    expect(first.locator(".step input")).to_have_value("1")
