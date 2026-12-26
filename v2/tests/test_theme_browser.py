@@ -689,8 +689,16 @@ def test_showcase_cart(theme_page, client, db):
     p.goto("http://testserver" + link)
     row = p.locator("tr").filter(has_text="Cloud T")
     expect(row.locator("input")).to_have_value("0")
+    step = row.locator(".step")
+    row.locator("input").fill("2")
+    expect(step).to_have_css("background-color", "rgb(0, 0, 0)")
+    row.locator("input").fill("0")
+    expect(step).not_to_have_css("background-color", "rgb(0, 0, 0)")
     row.locator("[data-d='1']").click()
+    expect(step).to_have_css("background-color", "rgb(0, 0, 0)")
+    expect(step.locator("input")).to_have_css("color", "rgb(255, 255, 255)")
     p.click("#basket")
+    expect(step).to_have_css("background-color", "rgb(0, 0, 0)")
     expect(p.locator("h2")).to_contain_text("1")
     assert p.locator("#download").bounding_box()["y"] < p.locator("table").bounding_box()["y"]
     p.fill("#pin", "0123")
@@ -698,6 +706,16 @@ def test_showcase_cart(theme_page, client, db):
     expect(p.locator("table")).to_contain_text("987")
     p.click("[data-d='-1']")
     expect(p.locator("main")).to_contain_text("Корзина пуста")
+    p.click("#back")
+    for button in p.locator("[data-d='1']").all():
+        button.click()
+    p.click("#basket")
+    expect(p.locator(".cart .step")).to_have_count(2)
+    p.get_by_role("button", name="Очистить корзину").click()
+    expect(p.locator("main")).to_contain_text("Корзина пуста")
+    p.reload()
+    expect(p.locator("#count")).to_have_text("0")
+    expect(p.locator(".step.selected")).to_have_count(0)
 
 
 def test_showcase_retry(theme_page, client, db):

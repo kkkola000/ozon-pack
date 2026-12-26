@@ -139,7 +139,7 @@
     return `<td><div class="product"><div class="photo">${photo}</div><div><b>${esc(p.name)}</b><div class="muted">Мой артикул · ${esc(p.article || "—")}</div><div class="muted">Артикул поставщика · ${esc(p.sku || "—")}</div></div></div></td>`;
   }
   function step(p) {
-    return `<td><div class="step" data-key="${p.key}"><button aria-label="Уменьшить" data-d="-1">−</button><input aria-label="Количество" type="number" min="0" max="9999" value="${cart.get(p.key) || 0}"><button aria-label="Увеличить" data-d="1">+</button></div></td>`;
+    return `<td><div class="step${cart.has(p.key) ? " selected" : ""}" data-key="${p.key}"><button aria-label="Уменьшить" data-d="-1">−</button><input aria-label="Количество" type="number" min="0" max="9999" value="${cart.get(p.key) || 0}"><button aria-label="Увеличить" data-d="1">+</button></div></td>`;
   }
   function count() {
     $("count").textContent = [...cart.values()].reduce((a, b) => a + b, 0);
@@ -152,6 +152,7 @@
     if (n) cart.set(key, n);
     else cart.delete(key);
     input.value = n;
+    box.classList.toggle("selected", n > 0);
     try {
       sessionStorage.setItem("cart:" + token, JSON.stringify([...cart]));
     } catch {}
@@ -160,6 +161,10 @@
   }
   app.addEventListener("click", (e) => {
     if (e.target.matches("[data-d]")) change(e.target, +e.target.dataset.d);
+  });
+  app.addEventListener("input", (e) => {
+    if (e.target.matches(".step input"))
+      e.target.closest(".step").classList.toggle("selected", e.target.valueAsNumber >= 1);
   });
   app.addEventListener("change", (e) => {
     if (e.target.matches(".step input")) change(e.target, 0);
@@ -258,11 +263,21 @@
         ? `
  <section class="row">${costs ? '<button id="hide">Скрыть себестоимость</button>' : '<form class="row" id="unlock"><input id="pin" type="password" autocomplete="off" required maxlength="4" pattern="[0-9]{4}" inputmode="numeric" placeholder="Код ••••"><button>Показать себестоимость</button></form>'}
  <span id="err" role="alert"></span><div class="right"><h2>Итого · ${total((p) => p.price)}</h2>${costs ? '<div class="muted">Себестоимость · ' + total((p) => costs[p.key]) + "</div>" : ""}</div>
+ <button id="clear-cart">Очистить корзину</button>
  <button class="black" id="download">↓ Скачать таблицу</button></section>
  <section class="sheet cart"><table><thead><tr><th>Товар</th><th>Цена</th>${costs ? "<th>Себестоимость за шт.</th>" : ""}<th>Количество</th><th>Сумма</th></tr></thead><tbody>${items.map((p) => `<tr>${product(p)}<td data-title="Цена">${esc(p.label)}</td>${costs ? '<td data-title="Себестоимость">' + price(costs[p.key]) + "</td>" : ""}${step(p)}<td data-title="Сумма"><b>${p.price == null ? "—" : rub(p.price * cart.get(p.key))}</b></td></tr>`).join("")}</tbody></table></section>`
         : "<section>Корзина пуста</section>");
     $("back").onclick = list;
     if (!items.length) return;
+    $("clear-cart").onclick = () => {
+      cart.clear();
+      costs = null;
+      pin = "";
+      try {
+        sessionStorage.removeItem("cart:" + token);
+      } catch {}
+      basket();
+    };
     const err = $("err");
     if (costs)
       $("hide").onclick = () => {

@@ -139,6 +139,18 @@ td .muted {
 .step input {
   appearance: textfield;
 }
+.step.selected {
+  background: #000;
+  border-color: #000;
+}
+.step.selected button,
+.step.selected input {
+  background: transparent;
+  color: #fff;
+}
+.step.selected button:hover {
+  background: #292929;
+}
 .step input::-webkit-inner-spin-button {
   appearance: none;
 }
