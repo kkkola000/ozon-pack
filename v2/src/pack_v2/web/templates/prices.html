@@ -35,13 +35,12 @@
 <div class="section-heading price-meta"><span class="muted small" id="price-count">Товаров · {{ total }}{% if rate_count %} · Тарифов Селект · {{ rate_count }} · Применено в кабинете · {{ matched_count }}{% endif %}</span><span class="muted small" id="price-time">{% if loaded %}Обновлено {{ msk(loaded) }} МСК{% endif %}</span></div>
 <section class="panel price-report"><div class="table-scroll"><table>
 {% set heading='Начисление' if net else 'Комиссия' %}
-<thead><tr><th>Товар</th><th>Цена без акций</th><th>Цена покупателя</th>{% if net %}<th>Себестоимость</th>{% endif %}<th>{{ heading }} FBS</th><th>{{ heading }} FBO</th><th>{{ heading }} realFBS</th></tr></thead>
+<thead><tr><th>Товар</th><th>Цена без акций</th><th>Цена покупателя</th><th>{{ heading }} FBS</th><th>{{ heading }} FBO</th><th>{{ heading }} realFBS</th></tr></thead>
 <tbody>{% for row in rows %}{% set v=row.values_json %}
 <tr><td><strong>{{ row.name or row.article }}</strong><div class="muted small">{{ row.article if row.name else '' }}{{ ' · ' if row.name else '' }}ID {{ row.product_id }}{% if v.get("select_rates") %} · Селект{% endif %}</div></td>
 <td><strong>{{ fmt(v.price,v.currency) }}</strong></td>
 <td>{{ fmt(v.get('customer_price'),v.get('customer_currency',v.currency)) }}</td>
-{% set cost,reason=purchases.get(row.product_id,(none,'')) %}
-{% if net %}<td title="{{ reason }}">{{ fmt(cost,v.currency) }}</td>{% endif %}
+{% set cost=purchases.get(row.product_id,(none,))[0] %}
 {% for scheme,title in [('fbs','FBS'),('fbo','FBO'),('rfbs','realFBS')] %}
 {% set fee=fee_details(v,scheme,cost,net) %}
 <td>{% if fee %}
@@ -63,7 +62,7 @@
   </div>
 {% endif %}</td>
 {% endfor %}</tr>
-{% else %}<tr><td class="muted" colspan="{{ 7 if net else 6 }}">{{ 'Товары не найдены' if q else 'Нет данных. Нажмите «Обновить данные».' }}</td></tr>{% endfor %}</tbody>
+{% else %}<tr><td class="muted" colspan="6">{{ 'Товары не найдены' if q else 'Нет данных. Нажмите «Обновить данные».' }}</td></tr>{% endfor %}</tbody>
 </table></div>{{ pager(page,pages) }}</section>
 {% else %}<section class="panel muted">Нет доступных активных кабинетов Ozon.</section>{% endif %}
 {% endblock %}

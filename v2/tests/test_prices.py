@@ -89,6 +89,8 @@ def test_price_report(client, db, owner, setup_catalog, monkeypatch):
         )
     net = client.get(page + "?net=1&q=ABC-2").text
     assert "price-average" not in html
+    assert "<th>Себестоимость</th>" not in net
+    assert "Себестоимость" in net.split('class="fee-card"', 1)[1].split("</td>", 1)[0]
     assert "price-average low" in net and "2,77 %" in net
     assert "price-average good" in net
     assert "34,62 ₽ *" in net and "1 000,5 ₽" in net and "Себестоимость" in net
