@@ -3,7 +3,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, Form, Query, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import delete, func, insert, or_, select
 
 from pack_v2.infrastructure.models import AuditEvent
@@ -15,6 +15,7 @@ from pack_v2.web.query import AccountFilter, msk
 from pack_v2.web.views import render
 
 from .models import OzonPrice
+from .price_export import workbook
 
 router = APIRouter()
 PAGE = "/reports/prices"
@@ -78,6 +79,49 @@ def accounts_for(state, user):
     ]
 
 
+def filtered_prices(stmt, q):
+    if q:
+        stmt = stmt.where(
+            or_(
+                *(
+                    col.icontains(q, autoescape=True)
+                    for col in (OzonPrice.article, OzonPrice.product_id, OzonPrice.name)
+                )
+            )
+        )
+    return stmt.order_by(OzonPrice.name, OzonPrice.article, OzonPrice.product_id)
+
+
+@router.get(PAGE + "/excel")
+def export_prices(request: Request, account_id: UUID, q: str = Query("", max_length=160)):
+    state = request.app.state
+    user = current(request).user
+    user.require_account(account_id)
+    if not any(a.id == account_id for a in accounts_for(state, user)):
+        raise DomainError("Выберите активный кабинет Ozon")
+    stmt = filtered_prices(select(OzonPrice).where(OzonPrice.account_id == account_id), q.strip())
+    with state.db.transaction(user) as tx:
+        rows = tx.scalars(stmt.execution_options(yield_per=500))
+        content = workbook(
+            (
+                row,
+                {
+                    title: fee_details(row.values_json, scheme)
+                    for title, scheme in (("FBS", "fbs"), ("FBO", "fbo"), ("realFBS", "rfbs"))
+                },
+            )
+            for row in rows
+        )
+    return Response(
+        content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": 'attachment; filename="ozon-prices.xlsx"',
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
 @router.get(PAGE)
 def report(
     request: Request,
@@ -104,26 +148,12 @@ def display(request, saved, account_id, q="", page=1, error=None):
         with state.db.transaction(saved.user) as tx:
             stmt = select(OzonPrice).where(OzonPrice.account_id == account.id)
             loaded = tx.scalar(stmt.with_only_columns(func.max(OzonPrice.loaded_at)))
-            if q:
-                stmt = stmt.where(
-                    or_(
-                        *(
-                            col.icontains(q, autoescape=True)
-                            for col in (OzonPrice.article, OzonPrice.product_id, OzonPrice.name)
-                        )
-                    )
-                )
+            stmt = filtered_prices(stmt, q)
             total = tx.scalar(select(func.count()).select_from(stmt.subquery()))
             size = page_size(request)
             pages = max(1, (total + size - 1) // size)
             page = min(page, pages)
-            rows = list(
-                tx.scalars(
-                    stmt.order_by(OzonPrice.name, OzonPrice.article, OzonPrice.product_id)
-                    .limit(size)
-                    .offset((page - 1) * size)
-                )
-            )
+            rows = list(tx.scalars(stmt.limit(size).offset((page - 1) * size)))
     return render(
         request,
         "prices.html",

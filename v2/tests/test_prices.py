@@ -1,7 +1,9 @@
 import json
+from io import BytesIO
 
 import httpx
 from conftest import login
+from openpyxl import load_workbook
 from test_catalog import setup_catalog as setup_catalog
 
 
@@ -43,6 +45,19 @@ def test_price_report(client, owner, setup_catalog, monkeypatch):
     assert "ABC-2" in html and "ABC-1" not in html
     assert "12,5 %" in html and "0 %" in html and "172,5 ₽ *" in html and "995,5 ₽" not in html
     assert "Возврат и отмена (вне итога) · 50 ₽" in html
+    assert "Скачать Excel" in html
+    url = f"{page}/excel?account_id={account}"
+    response = client.get(url + "&q=ABC-2")
+    assert response.status_code == 200 and "ozon-prices.xlsx" in response.headers["content-disposition"]
+    sheet = load_workbook(BytesIO(response.content)).active
+    assert sheet.max_row == 2
+    assert sheet["B2"].value == "ABC-2"
+    assert sheet["C2"].value == "2"
+    assert sheet["E2"].value == 1250
+    assert sheet["H2"].value == 172.5
+    assert sheet["J2"].value is None
+    assert sheet["K2"].value == "FBS, FBO"
+    assert load_workbook(BytesIO(client.get(url).content)).active.max_row == 3
     monkeypatch.setattr(remote, "handle", lambda req: httpx.Response(403, json={}))
     html = client.post(page + "/load", data=body).text
     assert "403" in html and "ABC-1" in html
@@ -74,3 +89,15 @@ def test_fee_ranges():
     assert fee_details(values, "rfbs")["label"] == "301,5 ₽"
     del values["acquiring"]
     assert fee_details(values, "rfbs")["partial"]
+
+
+def test_price_excel_preserves_catalog_text():
+    from types import SimpleNamespace
+
+    from pack_v2.modules.reports.price_export import workbook
+
+    row = SimpleNamespace(name="=1+1", article="00123", product_id="123456789012345678", values_json={})
+    sheet = load_workbook(BytesIO(workbook([(row, dict.fromkeys(("FBS", "FBO", "realFBS")))]))).active
+    assert sheet["A2"].data_type == "s" and sheet["A2"].value == "=1+1"
+    assert sheet["B2"].value == "00123"
+    assert sheet["C2"].value == row.product_id
