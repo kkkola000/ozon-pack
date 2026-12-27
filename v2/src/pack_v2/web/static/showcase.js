@@ -43,6 +43,7 @@
           action,
           pin,
           cart: Object.fromEntries(cart),
+          ...(action === "excel" && {base: filters.base, tab: Number(filters.tab)}),
         }),
       });
       if (!response.ok)

@@ -240,6 +240,8 @@ class Order(BaseModel):
     action: Literal["list", "cost", "excel"] = "list"
     cart: dict[str, int] = Field(default_factory=dict, max_length=5000)
     pin: str = Field("", max_length=4)
+    base: str = Field("", max_length=80)
+    tab: int | None = Field(None, ge=0)
 
 
 @router.get("/showcase")
@@ -300,15 +302,30 @@ def public(request: Request, order: Order):
             return JSONResponse(
                 {k: float(costs[k]) if costs[k] is not None else None for k in order.cart}, headers=HEADERS
             )
-        return spreadsheet(data["products"], order.cart, costs if order.pin else None)
+        return spreadsheet(
+            data["products"],
+            order.cart,
+            costs if order.pin else None,
+            base=order.base,
+            tab=order.tab if data["tabs"] else None,
+        )
 
 
-def spreadsheet(products, cart, costs):
+def spreadsheet(products, cart, costs, *, base="", tab=None):
     book = Workbook()
     sheet = book.active
     sheet.title = "Корзина"
     sheet.append(
-        ["Товар", "Артикул", "Поставщик", "Артикул поставщика", "Количество", "Цена", "Сумма"]
+        [
+            "Товар",
+            "Артикул",
+            "Поставщик",
+            "Артикул поставщика",
+            "Количество",
+            "Цена",
+            "Сумма",
+            "Остаток 1С, шт.",
+        ]
         + (["Себестоимость за шт.", "Себестоимость"] if costs else [])
     )
     total = cost = 0
@@ -321,7 +338,13 @@ def spreadsheet(products, cart, costs):
         value = Decimal(str(p["price"])) * n if p["price"] is not None else None
         missing_price |= value is None
         total += value or 0
-        row = [p["name"], p["article"], p["supplier"], p["sku"], n, p["price"], value]
+        quantities = [
+            Decimal(str(b["qty"]))
+            for b in p["bases"]
+            if b["qty"] is not None and (not base or b["name"] == base) and (tab is None or tab in b["tabs"])
+        ]
+        stock = sum(quantities) if quantities else None
+        row = [p["name"], p["article"], p["supplier"], p["sku"], n, p["price"], value, stock]
         if costs:
             subtotal = costs[k] * n if costs[k] is not None else None
             missing_cost |= subtotal is None
@@ -331,10 +354,10 @@ def spreadsheet(products, cart, costs):
         for cell in sheet[sheet.max_row][:4]:
             cell.data_type = "s"
     sheet.append(
-        ["Итого", None, None, None, sum(cart.values()), None, None if missing_price else total]
+        ["Итого", None, None, None, sum(cart.values()), None, None if missing_price else total, None]
         + ([None, None if missing_cost else cost] if costs else [])
     )
-    for col in "ABCDEFGHI":
+    for col in "ABCDEFGHIJ":
         sheet.column_dimensions[col].width = 55 if col == "A" else 23
     stream = io.BytesIO()
     book.save(stream)

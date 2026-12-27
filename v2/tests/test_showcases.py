@@ -73,9 +73,37 @@ def test_showcase(client, owner, db):
     cart = {products[0]["key"]: 2}
     assert public(second, action="cost", cart=cart, pin="0123").status_code == 409
     assert public(key, action="cost", cart=cart, pin="0123").json() == {products[0]["key"]: 987}
-    for pin, columns in [("", 7), ("0123", 9)]:
+    for pin, columns in [("", 8), ("0123", 10)]:
         sheet = load_workbook(BytesIO(public(key, action="excel", cart=cart, pin=pin).content)).active
+        assert sheet["H1"].value == "Остаток 1С, шт."
+        assert sheet["H2"].value == 5 and sheet["H3"].value is None
+        assert sheet["E3"].value == 2 and sheet["G3"].value == 3000
+        if pin:
+            assert sheet["J3"].value == 1974
         assert sheet.max_column == columns and sheet["G2"].value == 3000 and sheet["D2"].data_type == "s"
     for _ in range(5):
         assert public(key, action="cost", cart=cart, pin="9999").status_code == 403
     assert public(key, action="excel", cart=cart, pin="0123").status_code == 429
+
+
+def test_cart_excel_stock_scope():
+    from pack_v2.modules.catalog.showcases import spreadsheet
+
+    product = dict(
+        key="a",
+        name="Item",
+        article="A",
+        supplier="Supplier",
+        sku="B",
+        price=100,
+        bases=[dict(name="North", qty=0, tabs=[0]), dict(name="South", qty=3, tabs=[1])],
+    )
+    for filters, expected in [
+        ({}, 3),
+        ({"base": "North"}, 0),
+        ({"tab": 1}, 3),
+        ({"tab": 0, "base": "South"}, None),
+    ]:
+        result = spreadsheet([product], {"a": 2}, None, **filters)
+        sheet = load_workbook(BytesIO(result.body)).active
+        assert sheet["H2"].value == expected
