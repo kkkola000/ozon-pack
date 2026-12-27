@@ -30,7 +30,7 @@ def fmt(value, unit):
     return (digits.replace(",", " ").replace(".", ",") + " " + ("₽" if unit == "RUB" else unit)).strip()
 
 
-def fee_details(values, scheme):
+def fee_details(values, scheme, cost=None, net=False):
     rate = values.get(scheme)
     price = values.get("price")
     if rate is None or price is None:
@@ -63,6 +63,15 @@ def fee_details(values, scheme):
         sum(y for _, x, y in lines if x is not None and y is not None),
     ]
     partial = any(x is None or y is None for _, x, y in lines)
+    if net:
+        base = money(price)
+        cost = money(cost)
+        lines = [
+            ("Цена без акций", base, base),
+            ("Минус комиссия", totals[1], totals[0]),
+            ("Себестоимость", cost, cost),
+        ]
+        totals = [base - (cost or 0) - fee for fee in reversed(totals)]
     unit = values.get("currency", "")
     label = fmt(totals[1], unit)
     if totals[0] != totals[1]:
@@ -92,26 +101,43 @@ def filtered_prices(stmt, q):
     return stmt.order_by(OzonPrice.name, OzonPrice.article, OzonPrice.product_id)
 
 
+def purchase(row, lookup):
+    if not lookup:
+        return None, ""
+    if row.values_json.get("currency") != "RUB":
+        return None, "Валюта цены не RUB"
+    return lookup(row.product_id, row.article)
+
+
+def export_rows(rows, lookup):
+    for row in rows:
+        cost, reason = purchase(row, lookup)
+        fees = {
+            title: fee_details(row.values_json, scheme, cost, net=lookup is not None)
+            for title, scheme in (("FBS", "fbs"), ("FBO", "fbo"), ("realFBS", "rfbs"))
+        }
+        yield row, fees, cost, reason
+
+
+def check_cost_access(user):
+    user.require("settings")
+    user.require("products")
+
+
 @router.get(PAGE + "/excel")
-def export_prices(request: Request, account_id: UUID, q: str = Query("", max_length=160)):
+def export_prices(request: Request, account_id: UUID, net: bool = False, q: str = Query("", max_length=160)):
     state = request.app.state
     user = current(request).user
+    if net:
+        check_cost_access(user)
     user.require_account(account_id)
     if not any(a.id == account_id for a in accounts_for(state, user)):
         raise DomainError("Выберите активный кабинет Ozon")
     stmt = filtered_prices(select(OzonPrice).where(OzonPrice.account_id == account_id), q.strip())
     with state.db.transaction(user) as tx:
+        lookup = state.catalog.purchase_lookup(tx, account_id) if net else None
         rows = tx.scalars(stmt.execution_options(yield_per=500))
-        content = workbook(
-            (
-                row,
-                {
-                    title: fee_details(row.values_json, scheme)
-                    for title, scheme in (("FBS", "fbs"), ("FBO", "fbo"), ("realFBS", "rfbs"))
-                },
-            )
-            for row in rows
-        )
+        content = workbook(export_rows(rows, lookup), net=net)
     return Response(
         content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -127,12 +153,16 @@ def report(
     request: Request,
     account_id: AccountFilter = None,
     q: str = Query("", max_length=160),
+    net: bool = False,
     page: int = Query(1, ge=1, le=10000),
 ):
-    return display(request, current(request), account_id, q.strip(), page)
+    return display(request, current(request), account_id, q.strip(), page, net=net)
 
 
-def display(request, saved, account_id, q="", page=1, error=None):
+def display(request, saved, account_id, q="", page=1, error=None, net=False):
+    if net:
+        check_cost_access(saved.user)
+    purchases = {}
     state = request.app.state
     accounts = accounts_for(state, saved.user)
     if account_id:
@@ -154,12 +184,18 @@ def display(request, saved, account_id, q="", page=1, error=None):
             pages = max(1, (total + size - 1) // size)
             page = min(page, pages)
             rows = list(tx.scalars(stmt.limit(size).offset((page - 1) * size)))
+            if net and rows:
+                lookup = state.catalog.purchase_lookup(tx, account.id)
+                purchases = {r.product_id: purchase(r, lookup) for r in rows}
     return render(
         request,
         "prices.html",
         saved=saved,
         title="Цены и комиссии",
         active_tab="prices",
+        net=net,
+        can_net=saved.user.can("products") and saved.user.can("settings"),
+        purchases=purchases,
         accounts=accounts,
         account=account,
         q=q,
@@ -176,9 +212,11 @@ def display(request, saved, account_id, q="", page=1, error=None):
 
 
 @router.post(PAGE + "/load")
-def load(request: Request, account_id: UUID = Form(), csrf: str = Form("")):
+def load(request: Request, account_id: UUID = Form(), csrf: str = Form(""), net: bool = Form(False)):
     saved = current(request)
     check_csrf(saved, csrf)
+    if net:
+        check_cost_access(saved.user)
     state = request.app.state
     saved.user.require_account(account_id)
     if not any(a.id == account_id for a in accounts_for(state, saved.user)):
@@ -192,7 +230,7 @@ def load(request: Request, account_id: UUID = Form(), csrf: str = Form("")):
         with state.connections.reader_for_sync(source) as reader:
             prices = reader.product_prices()
     except ReadError as exc:
-        return display(request, saved, account_id, error=str(exc))
+        return display(request, saved, account_id, error=str(exc), net=net)
     with state.db.transaction(saved.user) as tx:
         state.connections.lock_source(tx, source)
         if tx.scalar(
@@ -225,4 +263,4 @@ def load(request: Request, account_id: UUID = Form(), csrf: str = Form("")):
                 details={"message": "Загружены цены и комиссии Ozon", "count": len(prices)},
             )
         )
-    return RedirectResponse(PAGE + "?account_id=" + str(account_id), 303)
+    return RedirectResponse(PAGE + "?account_id=" + str(account_id) + ("&net=1" if net else ""), 303)

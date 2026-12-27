@@ -4,34 +4,45 @@
 <div class="section-heading">
   <div><p class="eyebrow">Отчёты · Ozon</p><h1>Цены и комиссии</h1></div>
   {% if account %}<div class="price-actions">
-    {% if total %}<a class="btn" href="/reports/prices/excel?account_id={{ account.id }}&amp;q={{ q|urlencode }}">{{ icon('download') }} Скачать Excel</a>{% endif %}
+    {% if total %}<a class="btn" href="/reports/prices/excel?account_id={{ account.id }}&amp;q={{ q|urlencode }}{% if net %}&amp;net=1{% endif %}">{{ icon('download') }} Скачать Excel</a>{% endif %}
     <form action="/reports/prices/load" method="post">
+    {% if net %}<input type="hidden" name="net" value="1">{% endif %}
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="account_id" value="{{ account.id }}">
     <button class="btn primary">{{ icon('refresh') }} Обновить данные</button>
   </form></div>{% endif %}
 </div>
 {% if error %}<p role="alert" class="badge err">{{ error }}</p>{% endif %}
 {% if account %}
+{% if can_net %}
+<nav class="tabs" aria-label="Расчёт">
+  <a class="tab {{ 'active' if not net }}" href="?{{ request.url.remove_query_params('net').query }}">По сумме комиссий</a>
+  <a class="tab {{ 'active' if net }}" href="?{{ request.url.include_query_params(net=1).query }}">По сумме начисления</a>
+</nav>
+{% endif %}
 <form class="catalog-filters" data-auto-filters>
+  {% if net %}<input type="hidden" name="net" value="1">{% endif %}
   <label>Кабинет<select name="account_id">{% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if a.id==account.id }}>{{ a.title }}</option>{% endfor %}</select></label>
   <label class="catalog-search">Поиск<input type="search" name="q" value="{{ q }}" placeholder="Название, артикул или ID товара" maxlength="160"></label>
 </form>
 <div class="section-heading price-meta"><span class="muted small" id="price-count">Товаров · {{ total }}</span><span class="muted small" id="price-time">{% if loaded %}Обновлено {{ msk(loaded) }} МСК{% endif %}</span></div>
 <section class="panel price-report"><div class="table-scroll"><table>
-<thead><tr><th>Товар</th><th>Цена без акций</th><th>Комиссия FBS</th><th>Комиссия FBO</th><th>Комиссия realFBS</th></tr></thead>
+{% set heading='Начисление' if net else 'Комиссия' %}
+<thead><tr><th>Товар</th><th>Цена без акций</th>{% if net %}<th>Себестоимость</th>{% endif %}<th>{{ heading }} FBS</th><th>{{ heading }} FBO</th><th>{{ heading }} realFBS</th></tr></thead>
 <tbody>{% for row in rows %}{% set v=row.values_json %}
 <tr><td><strong>{{ row.name or row.article }}</strong><div class="muted small">{{ row.article if row.name else '' }}{{ ' · ' if row.name else '' }}ID {{ row.product_id }}</div></td>
 <td><strong>{{ fmt(v.price,v.currency) }}</strong></td>
+{% set cost,reason=purchases.get(row.product_id,(none,'')) %}
+{% if net %}<td title="{{ reason }}">{{ fmt(cost,v.currency) }}</td>{% endif %}
 {% for scheme,title in [('fbs','FBS'),('fbo','FBO'),('rfbs','realFBS')] %}
-{% set fee=fee_details(v,scheme) %}
+{% set fee=fee_details(v,scheme,cost,net) %}
 <td>{% if fee %}
   {% set key='fee-' ~ row.product_id ~ '-' ~ scheme %}
   <button type="button" class="fee-trigger" aria-controls="{{ key }}" aria-expanded="false">{{ fee.label }}{% if fee.partial %} *{% endif %}</button>
   <div popover="auto" class="fee-card" id="{{ key }}">
-    <strong>Комиссия {{ title }}</strong>
-    <div class="fee-line muted"><span>Состав расходов</span><span>Мин.</span><span>Макс.</span></div>
+    <strong>{{ heading }} {{ title }}</strong>
+    <div class="fee-line muted"><span>{{ "Расчёт" if net else "Состав расходов" }}</span><span>Мин.</span><span>Макс.</span></div>
     {% for name,low,high in fee.lines %}
-    <div class="fee-line"><span>{{ name }}</span><span>{{ fmt(low,v.currency) if low is not none }}</span><span>{{ fmt(high,v.currency) if high is not none }}</span></div>
+    <div class="fee-line"><span>{{ name }}</span><span>{{ fmt(low,v.currency) if net or low is not none }}</span><span>{{ fmt(high,v.currency) if net or high is not none }}</span></div>
     {% endfor %}
     <div class="fee-line fee-total"><span>{{ '* По доступным данным' if fee.partial else 'Итого' }}</span>{% for amount in fee.totals %}<span>{{ fmt(amount,v.currency) }}</span>{% endfor %}</div>
     {% if scheme=='rfbs' %}<div class="muted small">Без стоимости собственной доставки</div>{% endif %}
@@ -39,7 +50,7 @@
   </div>
 {% endif %}</td>
 {% endfor %}</tr>
-{% else %}<tr><td class="muted" colspan="5">{{ 'Товары не найдены' if q else 'Нет данных. Нажмите «Обновить данные».' }}</td></tr>{% endfor %}</tbody>
+{% else %}<tr><td class="muted" colspan="{{ 6 if net else 5 }}">{{ 'Товары не найдены' if q else 'Нет данных. Нажмите «Обновить данные».' }}</td></tr>{% endfor %}</tbody>
 </table></div>{{ pager(page,pages) }}</section>
 {% else %}<section class="panel muted">Нет доступных активных кабинетов Ozon.</section>{% endif %}
 {% endblock %}

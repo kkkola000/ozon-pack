@@ -7,7 +7,7 @@ from openpyxl import load_workbook
 from test_catalog import setup_catalog as setup_catalog
 
 
-def test_price_report(client, owner, setup_catalog, monkeypatch):
+def test_price_report(client, db, owner, setup_catalog, monkeypatch):
     _, connections, account, remote = setup_catalog
     monkeypatch.setattr(client.app.state, "connections", connections)
     login(client)
@@ -58,6 +58,25 @@ def test_price_report(client, owner, setup_catalog, monkeypatch):
     assert sheet["J2"].value is None
     assert sheet["K2"].value == "FBS, FBO"
     assert load_workbook(BytesIO(client.get(url).content)).active.max_row == 3
+    from uuid import uuid4
+
+    from pack_v2.modules.catalog.models import Product, Supplier, SupplierLine
+
+    assert "По сумме начисления" in html
+    assert "1 077,5 ₽ *" in client.get(page + "?net=1&q=ABC-2").text
+    with db.transaction(owner) as tx:
+        pid, sid = uuid4(), uuid4()
+        tx.add(Product(id=pid, name="Test", article="ABC-2"))
+        tx.add(Supplier(id=sid, title="Supplier", config={}, revision=uuid4()))
+        tx.flush()
+        tx.add(
+            SupplierLine(supplier=sid, key="abc", target=pid, manual=False, data={"cost": "1 000,50 руб."})
+        )
+    net = client.get(page + "?net=1&q=ABC-2").text
+    assert "77 ₽ *" in net and "1 000,5 ₽" in net and "Себестоимость" in net
+    sheet = load_workbook(BytesIO(client.get(url + "&net=1").content)).active
+    assert sheet["L2"].value == "—" and sheet["H2"].value == 1077.5
+    assert sheet["L3"].value == 1000.5 and sheet["H3"].value == 77
     monkeypatch.setattr(remote, "handle", lambda req: httpx.Response(403, json={}))
     html = client.post(page + "/load", data=body).text
     assert "403" in html and "ABC-1" in html
@@ -87,6 +106,8 @@ def test_fee_ranges():
     assert fee_details(values, "rfbs") is None
     values["rfbs"] = "10"
     assert fee_details(values, "rfbs")["label"] == "301,5 ₽"
+    assert fee_details(values, "fbs", 2400, net=True)["label"] == "-31,51 – 78,49 ₽"
+    assert fee_details(values, "rfbs", 0, net=True)["label"] == "2 698,49 ₽"
     del values["acquiring"]
     assert fee_details(values, "rfbs")["partial"]
 
@@ -97,7 +118,41 @@ def test_price_excel_preserves_catalog_text():
     from pack_v2.modules.reports.price_export import workbook
 
     row = SimpleNamespace(name="=1+1", article="00123", product_id="123456789012345678", values_json={})
-    sheet = load_workbook(BytesIO(workbook([(row, dict.fromkeys(("FBS", "FBO", "realFBS")))]))).active
+    sheet = load_workbook(
+        BytesIO(workbook([(row, dict.fromkeys(("FBS", "FBO", "realFBS")), None, "")]))
+    ).active
     assert sheet["A2"].data_type == "s" and sheet["A2"].value == "=1+1"
     assert sheet["B2"].value == "00123"
     assert sheet["C2"].value == row.product_id
+
+
+def test_price_cost_by_barcode(db, owner, setup_catalog):
+    from uuid import uuid4
+
+    from pack_v2.modules.catalog.models import (
+        Offer,
+        OfferCode,
+        OfferRef,
+        Product,
+        ProductCode,
+        Supplier,
+        SupplierLine,
+    )
+
+    catalog, _, account, _ = setup_catalog
+    pid, oid, sid = uuid4(), uuid4(), uuid4()
+    with db.transaction(owner) as tx:
+        tx.add(Product(id=pid, name="Warehouse", article="STORE-01"))
+        tx.add(Offer(id=oid, account_id=account, name="Ozon", article="OZ-01"))
+        tx.add(Supplier(id=sid, title="Supplier", config={}, revision=uuid4()))
+        tx.flush()
+        code = dict(kind="barcode", value="0012345678905", origin="test")
+        tx.add(OfferCode(offer_id=oid, **code))
+        tx.add(ProductCode(product_id=pid, **code))
+        tx.add(OfferRef(account_id=account, offer_id=oid, kind="product_id", value="123"))
+        tx.add(SupplierLine(supplier=sid, key="abc", target=pid, manual=True, data={"cost": "0"}))
+        tx.flush()
+        assert catalog.purchase_lookup(tx, account)("123", "OZ-01") == (0, "")
+        tx.add(SupplierLine(supplier=sid, key="def", target=pid, manual=True, data={"cost": "200"}))
+        tx.flush()
+        assert catalog.purchase_lookup(tx, account)("123", "OZ-01") == (None, "Разные закупочные цены")

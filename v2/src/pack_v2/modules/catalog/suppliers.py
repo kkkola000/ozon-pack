@@ -206,3 +206,59 @@ class SupplierSync:
                 Queue.finish_in(tx, job, failed=bool(error))
         else:
             Queue(self.db).finish(job)
+
+
+def purchase_lookup(tx, account_id):
+    """Use confirmed supply targets first, then unique exact catalog identifiers."""
+    from collections import defaultdict
+
+    from .models import OfferCode, OfferRef, SupplyArchive
+
+    costs = defaultdict(set)
+    archived = set(tx.scalars(select(SupplyArchive.target)))
+    for target, raw in tx.execute(
+        select(SupplierLine.target, SupplierLine.data["cost"].astext).where(SupplierLine.target.is_not(None))
+    ):
+        value = supplier_feed.amount(raw)
+        if value is not None and 0 <= value < 10**16 and target not in archived:
+            costs[target].add(value)
+
+    idx = index(tx)
+    cards = {}
+    codes = defaultdict(set)
+    for external, oid, pid, code in tx.execute(
+        select(OfferRef.value, Offer.id, Offer.product_id, OfferCode.value)
+        .join_from(OfferRef, Offer, Offer.id == OfferRef.offer_id)
+        .outerjoin(OfferCode, (OfferCode.offer_id == Offer.id) & (OfferCode.kind != "marketplace"))
+        .where(
+            OfferRef.account_id == account_id,
+            OfferRef.kind == "product_id",
+            Offer.source_present,
+            Offer.archived.is_not(True),
+        )
+    ):
+        cards[external] = (oid, pid)
+        if code:
+            codes[oid].add(code)
+
+    def lookup(external, article):
+        oid, pid = cards.get(external, (None, None))
+        target = pid or oid
+        if target in archived:
+            return None, "В архиве"
+        if not pid and target not in costs:
+            candidates = matches(idx, {"article": article})
+            for code in codes.get(oid, ()):
+                candidates.update(matches(idx, {"barcode": code}))
+            candidates.discard(oid)
+            if len(candidates) > 1:
+                return None, "Несколько совпадений"
+            target = next(iter(candidates), None)
+        values = costs.get(target)
+        if not values or target not in idx.valid:
+            return None, "Нет закупочной цены"
+        if len(values) > 1:
+            return None, "Разные закупочные цены"
+        return next(iter(values)), ""
+
+    return lookup

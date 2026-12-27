@@ -65,6 +65,12 @@ class Catalog:
             return store.listing(tx, account_id=account_id, query=query.strip(), state=state, page=page)
 
     @staticmethod
+    def purchase_lookup(tx, account_id):
+        from .suppliers import purchase_lookup
+
+        return purchase_lookup(tx, account_id)
+
+    @staticmethod
     def product_names(tx, account_id):
         from .models import OfferRef
 

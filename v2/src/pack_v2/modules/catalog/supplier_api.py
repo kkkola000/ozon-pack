@@ -1,4 +1,3 @@
-import re
 from datetime import datetime
 from typing import Literal
 from urllib.parse import urlencode
@@ -28,7 +27,7 @@ from .models import (
     SupplierLine,
     SupplyArchive,
 )
-from .supplier_feed import FIELDS, LIMIT
+from .supplier_feed import FIELDS, LIMIT, money
 from .suppliers import index, matches, read, snapshot
 
 router = APIRouter(prefix="/replenishment")
@@ -378,17 +377,6 @@ def supply_list(
             )
         )
     return dict(items=result, pages=pages, page=page, total=total, groups=groups)
-
-
-def money(value):
-    raw = str(value).strip() if value is not None else ""
-    if not raw:
-        return "—"
-    match = re.fullmatch(r"([+-]?[0-9]+)(?:[.,]([0-9]+))?(?:₽|руб[.]?|RUB|RUR)?", "".join(raw.split()), re.I)
-    if not match:
-        return raw
-    whole, fraction = match.groups()
-    return whole + ("," + fraction if fraction and fraction.strip("0") else "") + "₽"
 
 
 @router.get("/norms.xlsx")

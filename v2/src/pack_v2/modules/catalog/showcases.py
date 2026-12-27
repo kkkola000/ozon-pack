@@ -26,7 +26,8 @@ from pack_v2.web.views import render
 from . import warehouse_queries
 from .commerce import group_tree, source_names
 from .models import CommerceSettings, Showcase, Supplier
-from .supplier_api import access, group_membership, money, stock_totals, supply_groups, supply_query
+from .supplier_api import access, group_membership, stock_totals, supply_groups, supply_query
+from .supplier_feed import amount, money
 
 router = APIRouter()
 OPS = {">": operator.gt, "≥": operator.ge, "=": operator.eq, "≤": operator.le, "<": operator.lt}
@@ -119,13 +120,6 @@ def save(
         )
         tx.add(shop)
         return RedirectResponse(url + "&edit=" + str(shop.id), 303)
-
-
-def amount(raw):
-    text = money(raw)
-    if text.endswith("₽") and re.fullmatch(r"[+-]?\d+(,\d+)?₽", text):
-        return Decimal(text[:-1].replace(",", "."))
-    return None
 
 
 def matches(cfg, supplier, groups, stock, price):

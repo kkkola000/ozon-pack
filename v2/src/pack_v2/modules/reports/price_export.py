@@ -8,7 +8,7 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 
-def workbook(rows):
+def workbook(rows, *, net=False):
     book = Workbook(write_only=True)
     sheet = book.create_sheet("Цены и комиссии")
     sheet.freeze_panes = "B2"
@@ -28,6 +28,13 @@ def workbook(rows):
     for index, width in enumerate((55, 24, 21, 12, 21, 17, 17, 17, 17, 26, 30), 1):
         sheet.column_dimensions[get_column_letter(index)].width = width
 
+    if net:
+        sheet.title = "Начисления"
+        headers[5:10] = ["Начисление " + title for title in headers[5:10]]
+        headers.extend(["Себестоимость", "Причина отсутствия себестоимости"])
+        for letter in "FGHIJLM":
+            sheet.column_dimensions[letter].width = 38
+
     def cell(value, header=False):
         if isinstance(value, str):
             value = ILLEGAL_CHARACTERS_RE.sub("", value)
@@ -43,7 +50,7 @@ def workbook(rows):
 
     sheet.append([cell(title, True) for title in headers])
     count = 1
-    for row, fees in rows:
+    for row, fees, cost, reason in rows:
         values = row.values_json
         price = values.get("price")
         data = [
@@ -60,9 +67,11 @@ def workbook(rows):
             if fee and fee["partial"]:
                 partial.append(name)
         data.append(", ".join(partial))
+        if net:
+            data.extend([cost if cost is not None else "—", reason])
         sheet.append([cell(value) for value in data])
         count += 1
-    sheet.auto_filter.ref = f"A1:K{count}"
+    sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{count}"
     out = BytesIO()
     book.save(out)
     return out.getvalue()

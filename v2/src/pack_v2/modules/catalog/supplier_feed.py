@@ -9,6 +9,7 @@ import socket
 import ssl
 import time
 from contextlib import closing
+from decimal import Decimal
 from http.client import HTTPConnection
 from itertools import islice
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
@@ -316,3 +317,21 @@ def parse(data, fields, header=1, *, positional=False):
     if not result:
         raise DomainError("Не найдено товаров с артикулом или штрихкодом")
     return list(result.values())
+
+
+def money(value):
+    raw = str(value).strip() if value is not None else ""
+    if not raw:
+        return "—"
+    match = re.fullmatch(r"([+-]?[0-9]+)(?:[.,]([0-9]+))?(?:₽|руб[.]?|RUB|RUR)?", "".join(raw.split()), re.I)
+    if not match:
+        return raw
+    whole, fraction = match.groups()
+    return whole + ("," + fraction if fraction and fraction.strip("0") else "") + "₽"
+
+
+def amount(raw):
+    text = money(raw)
+    if text.endswith("₽") and re.fullmatch(r"[+-]?\d+(,\d+)?₽", text):
+        return Decimal(text[:-1].replace(",", "."))
+    return None
