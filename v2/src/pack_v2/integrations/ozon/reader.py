@@ -82,6 +82,11 @@ class OzonReadAdapter:
         self.posting_page_size, self.info_chunk_size = posting_page_size, info_chunk_size
         self.http = OzonTransport(credentials, transport=transport, attempts=attempts, wait=wait, clock=clock)
 
+    def select_categories(self, prices):
+        from .prices import select_categories
+
+        return select_categories(self, prices)
+
     def add_customer_prices(self, prices, catalog_skus):
         from .prices import add_customer_prices
 

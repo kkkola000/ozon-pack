@@ -256,3 +256,95 @@ def test_vat_on_customer_price_only():
     del values["customer_price"]
     missing = fee_details(values, "rfbs", net=True)
     assert missing["totals"] == [1800, 1800] and missing["partial"]
+
+
+def test_select_excel(client, owner, setup_catalog, monkeypatch):
+    from openpyxl import Workbook
+
+    from pack_v2.modules.reports.select_rates import HEADERS
+
+    _, connections, account, remote = setup_catalog
+    monkeypatch.setattr(client.app.state, "connections", connections)
+    login(client)
+    url = "/reports/prices"
+    body = dict(csrf=client.get("/api/v2/me").json()["csrf"], account_id=str(account))
+    assert "Загрузить комиссии" in client.get(url).text
+    book = Workbook()
+    book.active.append(HEADERS)
+    book.active.append(["Детские товары", "Коляски", "Прогулочная", 0.06, 0.08, "8%", "9,5%"])
+    book.active.append(["Детские товары", "Другие", "Прогулочная", 0.1, 0.12, 0.12, 0.12])
+    data = BytesIO()
+    book.save(data)
+    placement = ["SELECT", "OZON_SELECT", "OZON"]
+
+    def handle(request):
+        path = request.url.path
+        if path == "/v5/product/info/prices":
+            return httpx.Response(
+                200,
+                json=dict(
+                    total=3,
+                    items=[
+                        dict(
+                            product_id=i,
+                            offer_id=f"ABC-{i}",
+                            price=dict(currency_code="RUB", price=1000),
+                            commissions=dict(
+                                sales_percent_fbs=52, sales_percent_fbo=52, sales_percent_rfbs=52
+                            ),
+                        )
+                        for i in range(1, 4)
+                    ],
+                ),
+            )
+        if path == "/v3/product/info/list":
+            return httpx.Response(
+                200,
+                json=dict(
+                    items=[dict(id=i, sku=i + 100, description_category_id=5, type_id=6) for i in range(1, 4)]
+                ),
+            )
+        if path == "/v1/product/visibility/info":
+            assert json.loads(request.content)["skus"] == ["101", "102", "103"]
+            return httpx.Response(
+                200,
+                json=dict(items=[dict(sku=i + 101, showcases_visibility=v) for i, v in enumerate(placement)]),
+            )
+        if path == "/v1/description-category/tree":
+            return httpx.Response(
+                200,
+                json=dict(
+                    result=[
+                        dict(
+                            category_name="Детские товары",
+                            children=[
+                                dict(
+                                    category_name="Коляски",
+                                    description_category_id=5,
+                                    children=[dict(type_id=6, type_name="Прогулочная")],
+                                )
+                            ],
+                        )
+                    ]
+                ),
+            )
+        assert path == "/v1/product/prices/details"
+        return httpx.Response(200, json=dict(prices=[]))
+
+    monkeypatch.setattr(remote, "handle", handle)
+    files = {"file": ("fees.xlsx", data.getvalue())}
+    assert client.post(url + "/load", data={"account_id": str(account)}, files=files).status_code == 403
+    html = client.post(url + "/load", follow_redirects=True, data=body, files=files).text
+    assert "Применено в кабинете · 1" in html
+    assert "8 %" in html and "6 %" in html and "9,5 %" in html and html.count("52 %") == 6
+    sheet = load_workbook(BytesIO(client.get(url + "/excel", params={"account_id": account}).content)).active
+    assert sheet["G2"].value == 80 and sheet["G3"].value == 520
+    assert (
+        "Не удалось прочитать"
+        in client.post(
+            url + "/load", follow_redirects=True, data=body, files={"file": ("bad.xlsx", b"bad")}
+        ).text
+    )
+    assert "8 %" in client.post(url + "/load", follow_redirects=True, data=body).text
+    placement[0] = "OZON_SELECT"
+    assert "8 %" not in client.post(url + "/load", follow_redirects=True, data=body).text

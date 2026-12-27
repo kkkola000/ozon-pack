@@ -148,3 +148,74 @@ def add_customer_prices(reader, prices, catalog_skus):
             if amount is not None and Decimal(amount) >= 0:
                 pending.remove(sku)
                 product["values_json"].update(customer_price=amount, customer_currency=currency.upper())
+
+
+def select_categories(reader, prices):
+    """Return category paths only for SKUs confirmed exclusive to Select."""
+    path = "/v3/product/info/list"
+    ids = list(prices)
+    details = {}
+    for start in range(0, len(ids), reader.info_chunk_size):
+        batch = ids[start : start + reader.info_chunk_size]
+        items = body_of(reader.http.read(path, {"product_id": batch})).get("items")
+        if not isinstance(items, list):
+            raise ReadError("invalid_response", operation=path)
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            pid = str(item.get("id"))
+            sku = str(item.get("sku"))
+            if (
+                pid not in batch
+                or not sku.isascii()
+                or not sku.isdigit()
+                or not 0 < len(sku) <= 20
+                or not int(sku)
+            ):
+                continue
+            if sku in details:
+                raise ReadError("invalid_response", operation=path)
+            details[sku] = (pid, str(item.get("description_category_id")), str(item.get("type_id")))
+
+    path = "/v1/product/visibility/info"
+    resolved_skus = {pid: sku for sku, (pid, _, _) in details.items()}
+    exclusive = {}
+    keys = list(details)
+    for start in range(0, len(keys), 350):
+        batch = keys[start : start + 350]
+        items = body_of(reader.http.read(path, {"skus": batch})).get("items")
+        if not isinstance(items, list):
+            raise ReadError("invalid_response", operation=path)
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            sku = str(item.get("sku"))
+            if sku in batch and item.get("showcases_visibility") == "SELECT":
+                pid, category, kind = details[sku]
+                exclusive[pid] = (category, kind)
+    if not exclusive:
+        return {}, resolved_skus
+
+    path = "/v1/description-category/tree"
+    nodes = reader.http.read(path, {"language": "RU"}).get("result")
+    if not isinstance(nodes, list) or not nodes:
+        raise ReadError("invalid_response", operation=path)
+    paths = {}
+    stack = [(node, (), None) for node in nodes]
+    while stack:
+        node, names, category = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        if node.get("type_id") and node.get("type_name"):
+            if len(names) >= 2:
+                key = (category, str(node["type_id"]))
+                value = (names[0], names[-1], node["type_name"])
+                paths[key] = value if paths.get(key, value) == value else None
+            continue
+        if node.get("category_name"):
+            names = (*names, node["category_name"])
+        category = str(node.get("description_category_id") or category)
+        children = node.get("children")
+        if isinstance(children, list):
+            stack.extend((child, names, category) for child in children)
+    return {pid: paths.get(key) or () for pid, key in exclusive.items()}, resolved_skus

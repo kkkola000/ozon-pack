@@ -1,4 +1,21 @@
 (() => {
+  const form = document.querySelector('[data-select-upload]');
+  if (form) {
+    const file = form.querySelector('input[type=file]');
+    const upload = form.querySelector('button');
+    upload.addEventListener('click', () => file.click());
+    file.addEventListener('change', () => {
+      if (!file.files.length) return;
+      upload.disabled = true;
+      upload.textContent = 'Загрузка…';
+      form.requestSubmit();
+    });
+    window.addEventListener('pageshow', () => {
+      file.value = '';
+      upload.disabled = false;
+      upload.textContent = 'Загрузить комиссии';
+    });
+  }
   for (const button of document.querySelectorAll('.fee-trigger')) {
     const card = document.getElementById(button.getAttribute('aria-controls'));
     let timer;

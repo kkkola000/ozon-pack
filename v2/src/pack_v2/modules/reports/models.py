@@ -59,3 +59,10 @@ class OzonPrice(Base):
     name: Mapped[str] = mapped_column(String(500))
     values_json: Mapped[dict] = mapped_column(JSONB)
     loaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SelectRates(Base):
+    __tablename__ = "ozon_select_rates"
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.marketplace_accounts.id"), primary_key=True)
+    rows: Mapped[list] = mapped_column(JSONB)
+    loaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

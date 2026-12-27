@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, Form, Query, Request
+from fastapi import APIRouter, Form, Query, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import delete, func, insert, or_, select
 
@@ -14,7 +14,8 @@ from pack_v2.web.pagination import page_size
 from pack_v2.web.query import AccountFilter, msk
 from pack_v2.web.views import render
 
-from .models import OzonPrice
+from . import select_rates
+from .models import OzonPrice, SelectRates
 from .price_export import workbook
 
 router = APIRouter()
@@ -39,7 +40,7 @@ def customer_vat(values):
 
 
 def fee_details(values, scheme, cost=None, net=False):
-    rate = values.get(scheme)
+    rate = values.get("select_rates", values).get(scheme)
     price = values.get("price")
     if rate is None or price is None:
         return None
@@ -193,11 +194,27 @@ def display(request, saved, account_id, q="", page=1, error=None, net=False):
         raise DomainError("Выберите активный кабинет Ozon")
     rows = []
     loaded = None
+    rate_count = 0
+    matched_count = 0
     total = 0
     pages = 1
     if account:
         with state.db.transaction(saved.user) as tx:
             stmt = select(OzonPrice).where(OzonPrice.account_id == account.id)
+            rate_count = (
+                tx.scalar(
+                    select(func.jsonb_array_length(SelectRates.rows)).where(
+                        SelectRates.account_id == account.id
+                    )
+                )
+                or 0
+            )
+            if rate_count:
+                matched_count = tx.scalar(
+                    select(func.count())
+                    .select_from(OzonPrice)
+                    .where(OzonPrice.account_id == account.id, OzonPrice.values_json.has_key("select_rates"))
+                )
             loaded = tx.scalar(stmt.with_only_columns(func.max(OzonPrice.loaded_at)))
             stmt = filtered_prices(stmt, q)
             total = tx.scalar(select(func.count()).select_from(stmt.subquery()))
@@ -222,6 +239,9 @@ def display(request, saved, account_id, q="", page=1, error=None, net=False):
         q=q,
         rows=rows,
         loaded=loaded,
+        rate_count=rate_count,
+        matched_count=matched_count,
+        can_upload=saved.user.can("settings"),
         total=total,
         page=page,
         pages=pages,
@@ -233,7 +253,13 @@ def display(request, saved, account_id, q="", page=1, error=None, net=False):
 
 
 @router.post(PAGE + "/load")
-def load(request: Request, account_id: UUID = Form(), csrf: str = Form(""), net: bool = Form(False)):
+def load(
+    request: Request,
+    account_id: UUID = Form(),
+    file: UploadFile | None = None,
+    csrf: str = Form(""),
+    net: bool = Form(False),
+):
     saved = current(request)
     check_csrf(saved, csrf)
     if net:
@@ -242,7 +268,17 @@ def load(request: Request, account_id: UUID = Form(), csrf: str = Form(""), net:
     saved.user.require_account(account_id)
     if not any(a.id == account_id for a in accounts_for(state, saved.user)):
         raise DomainError("Выберите активный кабинет Ozon")
+    uploaded = None
+    if file is not None:
+        saved.user.require("settings")
+        try:
+            uploaded = select_rates.read(file.file.read(select_rates.LIMIT + 1))
+        except DomainError as exc:
+            return display(request, saved, account_id, error=str(exc), net=net)
     with state.db.transaction(saved.user) as tx:
+        existing = tx.get(SelectRates, account_id)
+        rates = uploaded or (existing.rows if existing else None)
+        revision = existing.loaded_at if existing else None
         source = state.connections.source_for_sync(tx, account_id)
         skus = state.catalog.product_skus(tx, account_id)
     if source.marketplace != "ozon":
@@ -252,10 +288,16 @@ def load(request: Request, account_id: UUID = Form(), csrf: str = Form(""), net:
         with state.connections.reader_for_sync(source) as reader:
             prices = reader.product_prices()
             warning = None
+            if rates and prices:
+                categories, resolved_skus = reader.select_categories(prices)
+                skus.update(resolved_skus)
+                matched = select_rates.apply(prices, categories, rates)
+                if matched < len(categories):
+                    warning = f"Нет точного совпадения с тарифами Селект для {len(categories) - matched} товаров. Для них оставлены ставки Ozon."
             try:
                 reader.add_customer_prices(prices, skus)
             except ReadError as exc:
-                warning = f"Не удалось загрузить все цены покупателей. {exc}"
+                warning = ((warning or "") + f" Не удалось загрузить все цены покупателей. {exc}").strip()
     except ReadError as exc:
         return display(request, saved, account_id, error=str(exc), net=net)
     with state.db.transaction(saved.user) as tx:
@@ -266,6 +308,19 @@ def load(request: Request, account_id: UUID = Form(), csrf: str = Form(""), net:
             .limit(1)
         ):
             raise DomainError("Данные уже обновлены другим запросом")
+        current_rates = tx.get(SelectRates, account_id)
+        if (current_rates.loaded_at if current_rates else None) != revision:
+            raise DomainError("Комиссии уже изменились. Обновите страницу.")
+        if uploaded:
+            tx.merge(SelectRates(account_id=account_id, rows=uploaded, loaded_at=started))
+            tx.add(
+                AuditEvent(
+                    actor_id=saved.user.id,
+                    kind="ozon_select_uploaded",
+                    subject_id=account_id,
+                    details={"message": "Загружены комиссии Селект", "count": len(uploaded)},
+                )
+            )
         names = state.catalog.product_names(tx, account_id)
         tx.execute(delete(OzonPrice).where(OzonPrice.account_id == account_id))
         if prices:

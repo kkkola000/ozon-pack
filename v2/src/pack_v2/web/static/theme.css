@@ -475,10 +475,11 @@ tbody td .btn { margin:2px 0; }
 .price-report td .small { margin-top:5px; }
 .price-report .list-pager { padding:14px 22px; }
 .price-meta.section-heading { margin:18px 0; }
-.price-actions { display:flex; align-items:center; gap:10px; }
+.price-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
 .price-actions form { margin:0; }
 @media (max-width:480px) {
   .price-actions { gap:6px; }
+  .price-actions [data-select-upload] { flex-basis:100%; }
   .price-actions .btn { font-size:12px; padding-inline:8px; gap:5px; }
 }
 .price-report .fee-trigger {

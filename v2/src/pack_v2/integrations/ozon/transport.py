@@ -19,6 +19,8 @@ READ_PATHS = frozenset(
         "/v3/product/info/list",
         "/v5/product/info/prices",
         "/v1/product/prices/details",
+        "/v1/product/visibility/info",
+        "/v1/description-category/tree",
         "/v2/product/info/stocks-by-warehouse/fbs",
         "/v4/posting/fbs/list",
         "/v3/posting/fbs/get",
