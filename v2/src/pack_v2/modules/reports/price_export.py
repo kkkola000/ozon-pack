@@ -18,6 +18,7 @@ def workbook(rows, *, net=False):
         "ID Ozon",
         "Валюта",
         "Цена без акций",
+        "Цена покупателя",
         "FBS мин.",
         "FBS макс.",
         "FBO мин.",
@@ -25,14 +26,14 @@ def workbook(rows, *, net=False):
         "realFBS без доставки",
         "Неполные данные",
     ]
-    for index, width in enumerate((55, 24, 21, 12, 21, 17, 17, 17, 17, 26, 30), 1):
+    for index, width in enumerate((55, 24, 21, 12, 21, 24, 17, 17, 17, 17, 26, 30), 1):
         sheet.column_dimensions[get_column_letter(index)].width = width
 
     if net:
         sheet.title = "Начисления"
-        headers[5:10] = ["Начисление " + title for title in headers[5:10]]
+        headers[6:11] = ["Начисление " + title for title in headers[6:11]]
         headers.extend(["Себестоимость", "Причина отсутствия себестоимости"])
-        for letter in "FGHIJLM":
+        for letter in "GHIJKMN":
             sheet.column_dimensions[letter].width = 38
 
     def cell(value, header=False):
@@ -53,12 +54,14 @@ def workbook(rows, *, net=False):
     for row, fees, cost, reason in rows:
         values = row.values_json
         price = values.get("price")
+        customer = values.get("customer_price")
         data = [
             row.name,
             row.article,
             row.product_id,
             values.get("currency"),
             Decimal(price) if price is not None else None,
+            Decimal(customer) if customer is not None else "—",
         ]
         partial = []
         for name, fee in fees.items():
@@ -69,7 +72,11 @@ def workbook(rows, *, net=False):
         data.append(", ".join(partial))
         if net:
             data.extend([cost if cost is not None else "—", reason])
-        sheet.append([cell(value) for value in data])
+        cells = [cell(value) for value in data]
+        if customer is not None:
+            currency = values.get("customer_currency", values.get("currency"))
+            cells[5].number_format = f'#,##0.00 "{currency}"'
+        sheet.append(cells)
         count += 1
     sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{count}"
     out = BytesIO()

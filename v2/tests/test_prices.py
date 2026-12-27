@@ -18,6 +18,20 @@ def test_price_report(client, db, owner, setup_catalog, monkeypatch):
     calls = []
 
     def handle(request):
+        if request.url.path == "/v3/product/info/list":
+            assert json.loads(request.content)["product_id"] == ["1", "2"]
+            return httpx.Response(200, json=dict(items=[dict(id=2, sku=902), dict(id=1, sku=901)]))
+        if request.url.path == "/v1/product/prices/details":
+            assert sorted(json.loads(request.content)["skus"]) == ["901", "902"]
+            return httpx.Response(
+                200,
+                json=dict(
+                    prices=[
+                        dict(sku=901, offer_id="ABC-1", price=dict(amount="1250")),
+                        dict(sku=902, offer_id="ABC-2", customer_price=dict(amount="889.99", currency="RUB")),
+                    ]
+                ),
+            )
         assert request.url.path == "/v5/product/info/prices"
         data = json.loads(request.content)
         assert data["filter"] == {"visibility": "ALL"}
@@ -45,7 +59,7 @@ def test_price_report(client, db, owner, setup_catalog, monkeypatch):
     assert "ABC-2" in html and "ABC-1" not in html
     assert "12,5 %" in html and "0 %" in html and "172,5 ₽ *" in html and "995,5 ₽" not in html
     assert "Возврат и отмена (вне итога) · 50 ₽" in html
-    assert "Скачать Excel" in html
+    assert "Скачать Excel" in html and "Цена покупателя" in html and "889,99 ₽" in html
     url = f"{page}/excel?account_id={account}"
     response = client.get(url + "&q=ABC-2")
     assert response.status_code == 200 and "ozon-prices.xlsx" in response.headers["content-disposition"]
@@ -54,9 +68,10 @@ def test_price_report(client, db, owner, setup_catalog, monkeypatch):
     assert sheet["B2"].value == "ABC-2"
     assert sheet["C2"].value == "2"
     assert sheet["E2"].value == 1250
-    assert sheet["H2"].value == 172.5
-    assert sheet["J2"].value is None
-    assert sheet["K2"].value == "FBS, FBO"
+    assert sheet["F2"].value == 889.99 and "RUB" in sheet["F2"].number_format
+    assert sheet["I2"].value == 172.5
+    assert sheet["K2"].value is None
+    assert sheet["L2"].value == "FBS, FBO"
     assert load_workbook(BytesIO(client.get(url).content)).active.max_row == 3
     from uuid import uuid4
 
@@ -78,8 +93,16 @@ def test_price_report(client, db, owner, setup_catalog, monkeypatch):
     assert "price-average good" in net
     assert "77 ₽ *" in net and "1 000,5 ₽" in net and "Себестоимость" in net
     sheet = load_workbook(BytesIO(client.get(url + "&net=1").content)).active
-    assert sheet["L2"].value == "—" and sheet["H2"].value == 1077.5
-    assert sheet["L3"].value == 1000.5 and sheet["H3"].value == 77
+    assert sheet["M2"].value == "—" and sheet["I2"].value == 1077.5
+    assert sheet["F2"].value == "—" and sheet["F3"].value == 889.99
+    assert sheet["M3"].value == 1000.5 and sheet["I3"].value == 77
+    monkeypatch.setattr(
+        remote,
+        "handle",
+        lambda req: httpx.Response(403, json={}) if req.url.path.endswith("/details") else handle(req),
+    )
+    failed = client.post(page + "/load", data=body).text
+    assert "Не удалось загрузить все цены покупателей" in failed and "172,5 ₽" in failed
     monkeypatch.setattr(remote, "handle", lambda req: httpx.Response(403, json={}))
     html = client.post(page + "/load", data=body).text
     assert "403" in html and "ABC-1" in html
@@ -153,6 +176,9 @@ def test_price_cost_by_barcode(db, owner, setup_catalog):
         tx.add(OfferCode(offer_id=oid, **code))
         tx.add(ProductCode(product_id=pid, **code))
         tx.add(OfferRef(account_id=account, offer_id=oid, kind="product_id", value="123"))
+        tx.add(OfferRef(account_id=account, offer_id=oid, kind="sku", value="987"))
+        tx.flush()
+        assert catalog.product_skus(tx, account) == {"123": "987"}
         tx.add(SupplierLine(supplier=sid, key="abc", target=pid, manual=True, data={"cost": "0"}))
         tx.flush()
         assert catalog.purchase_lookup(tx, account)("123", "OZ-01") == (0, "")
@@ -177,3 +203,28 @@ def test_average_net_percentage():
     assert fee_details(values, "rfbs")["average_percent"] is None
     values["price"] = "0"
     assert fee_details(values, "fbo", net=True)["average_percent"] is None
+
+
+def test_customer_sku_batches():
+    from types import SimpleNamespace
+
+    from pack_v2.integrations.ozon.prices import add_customer_prices
+
+    batches = []
+
+    def read(path, body):
+        assert path == "/v1/product/prices/details"
+        batches.append(len(body["skus"]))
+        return {
+            "prices": [
+                dict(sku=int(sku), customer_price=dict(amount=sku, currency="RUB"))
+                for sku in reversed(body["skus"])
+            ]
+        }
+
+    reader = SimpleNamespace(info_chunk_size=100, http=SimpleNamespace(read=read))
+    prices = {str(i): dict(article=str(i), values_json={}) for i in range(1001)}
+    skus = {pid: str(int(pid) + 100) for pid in prices}
+    add_customer_prices(reader, prices, skus)
+    assert batches == [1000, 1]
+    assert all(row["values_json"]["customer_price"] == skus[pid] for pid, row in prices.items())

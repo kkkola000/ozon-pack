@@ -94,3 +94,57 @@ def fetch_prices(reader):
             raise ReadError("pagination", operation=PATH)
         seen.add(cursor)
     raise ReadError("pagination", operation=PATH)
+
+
+def add_customer_prices(reader, prices, catalog_skus):
+    """Match by SKU, never by response order or by the seller's price."""
+    skus = {pid: catalog_skus[pid] for pid in prices if pid in catalog_skus}
+    missing = [pid for pid in prices if pid not in skus]
+    for start in range(0, len(missing), reader.info_chunk_size):
+        batch = missing[start : start + reader.info_chunk_size]
+        path = "/v3/product/info/list"
+        items = body_of(reader.http.read(path, {"product_id": batch})).get("items")
+        if not isinstance(items, list):
+            raise ReadError("invalid_response", operation=path)
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            pid, sku = str(item.get("id")), str(item.get("sku"))
+            if pid in batch and sku.isascii() and sku.isdigit() and 0 < len(sku) <= 20 and int(sku):
+                skus[pid] = sku
+
+    by_sku = {}
+    for pid, sku in skus.items():
+        by_sku[sku] = pid if sku not in by_sku else None
+    keys = [sku for sku, pid in by_sku.items() if pid]
+    path = "/v1/product/prices/details"
+    for start in range(0, len(keys), 1000):
+        batch = keys[start : start + 1000]
+        rows = body_of(reader.http.read(path, {"skus": batch})).get("prices")
+        if not isinstance(rows, list) or len(rows) > 1000:
+            raise ReadError("invalid_response", operation=path)
+        pending = set(batch)
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            sku = str(row.get("sku"))
+            if sku not in pending:
+                continue
+            product = prices[by_sku[sku]]
+            if row.get("offer_id") and row["offer_id"] != product["article"]:
+                continue
+            money = row.get("customer_price")
+            if not isinstance(money, dict):
+                continue
+            currency = money.get("currency") or product["values_json"]["currency"]
+            if not isinstance(currency, str) or not (
+                currency.isascii() and currency.isalpha() and len(currency) == 3
+            ):
+                continue
+            try:
+                amount = number(money.get("amount"))
+            except ReadError:
+                continue
+            if amount is not None and Decimal(amount) >= 0:
+                pending.remove(sku)
+                product["values_json"].update(customer_price=amount, customer_currency=currency.upper())

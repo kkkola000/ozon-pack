@@ -71,6 +71,30 @@ class Catalog:
         return purchase_lookup(tx, account_id)
 
     @staticmethod
+    def product_skus(tx, account_id):
+        from sqlalchemy import func
+        from sqlalchemy.orm import aliased
+
+        from .models import OfferRef
+
+        sku = aliased(OfferRef)
+        return dict(
+            tx.execute(
+                select(OfferRef.value, func.min(sku.value))
+                .join_from(OfferRef, sku, sku.offer_id == OfferRef.offer_id)
+                .where(
+                    OfferRef.account_id == account_id,
+                    sku.account_id == account_id,
+                    OfferRef.kind == "product_id",
+                    sku.kind == "sku",
+                    sku.value.op("~")("^[1-9][0-9]{0,19}$"),
+                )
+                .group_by(OfferRef.value)
+                .having(func.count() == 1)
+            ).all()
+        )
+
+    @staticmethod
     def product_names(tx, account_id):
         from .models import OfferRef
 

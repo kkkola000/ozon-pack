@@ -233,12 +233,18 @@ def load(request: Request, account_id: UUID = Form(), csrf: str = Form(""), net:
         raise DomainError("Выберите активный кабинет Ozon")
     with state.db.transaction(saved.user) as tx:
         source = state.connections.source_for_sync(tx, account_id)
+        skus = state.catalog.product_skus(tx, account_id)
     if source.marketplace != "ozon":
         raise DomainError("Выберите кабинет Ozon")
     started = datetime.now(UTC)
     try:
         with state.connections.reader_for_sync(source) as reader:
             prices = reader.product_prices()
+            warning = None
+            try:
+                reader.add_customer_prices(prices, skus)
+            except ReadError as exc:
+                warning = f"Не удалось загрузить все цены покупателей. {exc}"
     except ReadError as exc:
         return display(request, saved, account_id, error=str(exc), net=net)
     with state.db.transaction(saved.user) as tx:
@@ -273,4 +279,6 @@ def load(request: Request, account_id: UUID = Form(), csrf: str = Form(""), net:
                 details={"message": "Загружены цены и комиссии Ozon", "count": len(prices)},
             )
         )
+    if warning:
+        return display(request, saved, account_id, error=warning, net=net)
     return RedirectResponse(PAGE + "?account_id=" + str(account_id) + ("&net=1" if net else ""), 303)
