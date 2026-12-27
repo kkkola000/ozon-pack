@@ -78,7 +78,7 @@ def test_price_report(client, db, owner, setup_catalog, monkeypatch):
     from pack_v2.modules.catalog.models import Product, Supplier, SupplierLine
 
     assert "По сумме начисления" in html
-    assert "1 077,5 ₽ *" in client.get(page + "?net=1&q=ABC-2").text
+    assert "1 035,12 ₽ *" in client.get(page + "?net=1&q=ABC-2").text
     with db.transaction(owner) as tx:
         pid, sid = uuid4(), uuid4()
         tx.add(Product(id=pid, name="Test", article="ABC-2"))
@@ -89,13 +89,15 @@ def test_price_report(client, db, owner, setup_catalog, monkeypatch):
         )
     net = client.get(page + "?net=1&q=ABC-2").text
     assert "price-average" not in html
-    assert "price-average low" in net and "6,16 %" in net
+    assert "price-average low" in net and "2,77 %" in net
     assert "price-average good" in net
-    assert "77 ₽ *" in net and "1 000,5 ₽" in net and "Себестоимость" in net
+    assert "34,62 ₽ *" in net and "1 000,5 ₽" in net and "Себестоимость" in net
     sheet = load_workbook(BytesIO(client.get(url + "&net=1").content)).active
     assert sheet["M2"].value == "—" and sheet["I2"].value == 1077.5
     assert sheet["F2"].value == "—" and sheet["F3"].value == 889.99
-    assert sheet["M3"].value == 1000.5 and sheet["I3"].value == 77
+    assert sheet["M3"].value == 1000.5 and sheet["I3"].value == 34.62
+    assert sheet["O2"].value == "—" and sheet["O3"].value == 42.38
+    assert "НДС (5%)" in net and "42,38 ₽" in net and "НДС (5%)" not in html
     monkeypatch.setattr(
         remote,
         "handle",
@@ -145,7 +147,7 @@ def test_price_excel_preserves_catalog_text():
 
     row = SimpleNamespace(name="=1+1", article="00123", product_id="123456789012345678", values_json={})
     sheet = load_workbook(
-        BytesIO(workbook([(row, dict.fromkeys(("FBS", "FBO", "realFBS")), None, "")]))
+        BytesIO(workbook([(row, dict.fromkeys(("FBS", "FBO", "realFBS")), None, "", None)]))
     ).active
     assert sheet["A2"].data_type == "s" and sheet["A2"].value == "=1+1"
     assert sheet["B2"].value == "00123"
@@ -228,3 +230,29 @@ def test_customer_sku_batches():
     add_customer_prices(reader, prices, skus)
     assert batches == [1000, 1]
     assert all(row["values_json"]["customer_price"] == skus[pid] for pid, row in prices.items())
+
+
+def test_vat_on_customer_price_only():
+    from pack_v2.modules.reports.prices import fee_details
+
+    values = dict(
+        currency="RUB",
+        price="2000",
+        customer_price="1050",
+        fbs="10",
+        rfbs="10",
+        acquiring="0",
+        fbs_first_mile_min_amount="0",
+        fbs_first_mile_max_amount="10",
+        fbs_direct_flow_trans_min_amount="100",
+        fbs_direct_flow_trans_max_amount="200",
+        fbs_deliv_to_customer_amount="0",
+    )
+    assert fee_details(values, "fbs")["totals"] == [300, 410]
+    assert fee_details(values, "fbs", 600, net=True)["totals"] == [940, 1050]
+    assert fee_details(values, "rfbs", net=True)["totals"] == [1750, 1750]
+    values["customer_currency"] = "USD"
+    assert fee_details(values, "rfbs", net=True)["partial"]
+    del values["customer_price"]
+    missing = fee_details(values, "rfbs", net=True)
+    assert missing["totals"] == [1800, 1800] and missing["partial"]

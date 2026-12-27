@@ -30,6 +30,14 @@ def fmt(value, unit):
     return (digits.replace(",", " ").replace(".", ",") + " " + ("₽" if unit == "RUB" else unit)).strip()
 
 
+def customer_vat(values):
+    price = values.get("customer_price")
+    currency = values.get("currency")
+    if price is None or values.get("customer_currency", currency) != currency:
+        return None
+    return (Decimal(price) * 5 / 105).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def fee_details(values, scheme, cost=None, net=False):
     rate = values.get(scheme)
     price = values.get("price")
@@ -67,12 +75,15 @@ def fee_details(values, scheme, cost=None, net=False):
     if net:
         base = money(price)
         cost = money(cost)
+        vat = customer_vat(values)
+        partial = partial or vat is None
         lines = [
             ("Цена без акций", base, base),
             ("Минус комиссия", totals[1], totals[0]),
             ("Себестоимость", cost, cost),
+            ("НДС (5%)", vat, vat),
         ]
-        totals = [base - (cost or 0) - fee for fee in reversed(totals)]
+        totals = [base - (cost or 0) - fee - (vat or 0) for fee in reversed(totals)]
         if base > 0:
             average_percent = sum(totals) / 2 * 100 / base
     unit = values.get("currency", "")
@@ -126,7 +137,7 @@ def export_rows(rows, lookup):
             title: fee_details(row.values_json, scheme, cost, net=lookup is not None)
             for title, scheme in (("FBS", "fbs"), ("FBO", "fbo"), ("realFBS", "rfbs"))
         }
-        yield row, fees, cost, reason
+        yield row, fees, cost, reason, customer_vat(row.values_json) if lookup else None
 
 
 def check_cost_access(user):

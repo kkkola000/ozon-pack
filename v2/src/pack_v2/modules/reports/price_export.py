@@ -32,7 +32,8 @@ def workbook(rows, *, net=False):
     if net:
         sheet.title = "Начисления"
         headers[6:11] = ["Начисление " + title for title in headers[6:11]]
-        headers.extend(["Себестоимость", "Причина отсутствия себестоимости"])
+        headers.extend(["Себестоимость", "Причина отсутствия себестоимости", "НДС (5%)"])
+        sheet.column_dimensions["O"].width = 16
         for letter in "GHIJKMN":
             sheet.column_dimensions[letter].width = 38
 
@@ -51,7 +52,7 @@ def workbook(rows, *, net=False):
 
     sheet.append([cell(title, True) for title in headers])
     count = 1
-    for row, fees, cost, reason in rows:
+    for row, fees, cost, reason, vat in rows:
         values = row.values_json
         price = values.get("price")
         customer = values.get("customer_price")
@@ -71,7 +72,7 @@ def workbook(rows, *, net=False):
                 partial.append(name)
         data.append(", ".join(partial))
         if net:
-            data.extend([cost if cost is not None else "—", reason])
+            data.extend([cost if cost is not None else "—", reason, vat if vat is not None else "—"])
         cells = [cell(value) for value in data]
         if customer is not None:
             currency = values.get("customer_currency", values.get("currency"))
