@@ -83,7 +83,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0048_manual_archive"
+SCHEMA_REVISION = "0049_ozon_prices"
 
 
 def create_app(

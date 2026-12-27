@@ -49,3 +49,13 @@ class ShipmentCompletion(Record, Base):
         ),
         Index("ix_shipment_completions_day_account", "report_day", "account_id"),
     )
+
+
+class OzonPrice(Base):
+    __tablename__ = "ozon_prices"
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.marketplace_accounts.id"), primary_key=True)
+    product_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    article: Mapped[str] = mapped_column(String(256))
+    name: Mapped[str] = mapped_column(String(500))
+    values_json: Mapped[dict] = mapped_column(JSONB)
+    loaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

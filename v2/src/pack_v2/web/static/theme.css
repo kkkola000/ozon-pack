@@ -468,3 +468,24 @@ tbody td .btn { margin:2px 0; }
   .list-pager { gap:12px; justify-content:space-between; }
   .list-pager nav { width:100%; justify-content:center; gap:2px; }
 }
+
+.price-report.panel { padding:0; overflow:hidden; }
+.price-report td:not(:first-child), .price-report th:not(:first-child) { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.price-report td:first-child { min-width:245px; overflow-wrap:anywhere; }
+.price-report td .small { margin-top:5px; }
+.price-report .list-pager { padding:14px 22px; }
+.price-meta.section-heading { margin:18px 0; }
+.price-report .fee-trigger {
+  background:transparent; color:inherit; font:inherit; font-weight:600; padding:4px 0;
+  border:0; border-bottom:1px dashed #9caabc; cursor:pointer;
+}
+.price-report .fee-trigger:is(:hover,[aria-expanded=true]) { color:#2563eb; }
+.price-report .fee-card {
+  position:fixed; inset:auto; margin:0; padding:18px; width:min(475px,calc(100vw - 20px));
+  box-sizing:border-box; max-height:85vh; overflow:auto; text-align:left; white-space:normal;
+  background:white; color:#161a21; font-size:14px; border:1px solid #dfe4ec;
+  box-shadow:0 12px 40px #18253b20; border-radius:17px;
+}
+.fee-card .fee-line { display:grid; grid-template-columns:1fr 24% 24%; gap:6px; margin-top:12px; }
+.fee-card .fee-line span:not(:first-child) { text-align:right; overflow-wrap:anywhere; }
+.fee-card .fee-total { border-top:1px solid #dde3eb; padding-top:12px; font-weight:700; }

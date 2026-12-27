@@ -1,0 +1,198 @@
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
+from uuid import UUID
+
+from fastapi import APIRouter, Form, Query, Request
+from fastapi.responses import RedirectResponse
+from sqlalchemy import delete, func, insert, or_, select
+
+from pack_v2.infrastructure.models import AuditEvent
+from pack_v2.integrations.public import ReadError
+from pack_v2.shared.errors import DomainError
+from pack_v2.web.deps import check_csrf, current
+from pack_v2.web.pagination import page_size
+from pack_v2.web.query import AccountFilter, msk
+from pack_v2.web.views import render
+
+from .models import OzonPrice
+
+router = APIRouter()
+PAGE = "/reports/prices"
+
+
+def fmt(value, unit):
+    if value is None:
+        return "—"
+    digits = f"{Decimal(value):,f}"
+    if "." in digits:
+        digits = digits.rstrip("0").rstrip(".")
+    return (digits.replace(",", " ").replace(".", ",") + " " + ("₽" if unit == "RUB" else unit)).strip()
+
+
+def fee_details(values, scheme):
+    rate = values.get(scheme)
+    price = values.get("price")
+    if rate is None or price is None:
+        return None
+
+    def money(value):
+        if value is not None:
+            return Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return None
+
+    def amount(key):
+        return money(values.get(f"{scheme}_{key}_amount"))
+
+    sale = money(Decimal(price) * Decimal(rate) / 100)
+    acquiring = money(values.get("acquiring"))
+    lines = [
+        ("За продажу · " + fmt(rate, "%"), sale, sale),
+        ("Эквайринг (макс.)", acquiring, acquiring),
+    ]
+    if scheme == "fbs":
+        lines.append(("Обработка отправления", amount("first_mile_min"), amount("first_mile_max")))
+    if scheme != "rfbs":
+        lines.append(("Магистраль", amount("direct_flow_trans_min"), amount("direct_flow_trans_max")))
+        last = amount("deliv_to_customer")
+        lines.append(("Последняя миля", last, last))
+
+    # Never invent a missing bound or mix a partial minimum with a complete maximum.
+    totals = [
+        sum(x for _, x, y in lines if x is not None and y is not None),
+        sum(y for _, x, y in lines if x is not None and y is not None),
+    ]
+    partial = any(x is None or y is None for _, x, y in lines)
+    unit = values.get("currency", "")
+    label = fmt(totals[1], unit)
+    if totals[0] != totals[1]:
+        label = fmt(totals[0], "") + " – " + label
+    return dict(lines=lines, totals=totals, label=label, partial=partial, returns=amount("return_flow"))
+
+
+def accounts_for(state, user):
+    user.require("reports")
+    return [
+        a
+        for a in state.connections.account_labels(user, section="reports")
+        if a.marketplace == "ozon" and a.active and (user.account_ids is None or a.id in user.account_ids)
+    ]
+
+
+@router.get(PAGE)
+def report(
+    request: Request,
+    account_id: AccountFilter = None,
+    q: str = Query("", max_length=160),
+    page: int = Query(1, ge=1, le=10000),
+):
+    return display(request, current(request), account_id, q.strip(), page)
+
+
+def display(request, saved, account_id, q="", page=1, error=None):
+    state = request.app.state
+    accounts = accounts_for(state, saved.user)
+    if account_id:
+        saved.user.require_account(account_id)
+    account = next((a for a in accounts if not account_id or a.id == account_id), None)
+    if account_id and not account:
+        raise DomainError("Выберите активный кабинет Ozon")
+    rows = []
+    loaded = None
+    total = 0
+    pages = 1
+    if account:
+        with state.db.transaction(saved.user) as tx:
+            stmt = select(OzonPrice).where(OzonPrice.account_id == account.id)
+            loaded = tx.scalar(stmt.with_only_columns(func.max(OzonPrice.loaded_at)))
+            if q:
+                stmt = stmt.where(
+                    or_(
+                        *(
+                            col.icontains(q, autoescape=True)
+                            for col in (OzonPrice.article, OzonPrice.product_id, OzonPrice.name)
+                        )
+                    )
+                )
+            total = tx.scalar(select(func.count()).select_from(stmt.subquery()))
+            size = page_size(request)
+            pages = max(1, (total + size - 1) // size)
+            page = min(page, pages)
+            rows = list(
+                tx.scalars(
+                    stmt.order_by(OzonPrice.name, OzonPrice.article, OzonPrice.product_id)
+                    .limit(size)
+                    .offset((page - 1) * size)
+                )
+            )
+    return render(
+        request,
+        "prices.html",
+        saved=saved,
+        title="Цены и комиссии",
+        active_tab="prices",
+        accounts=accounts,
+        account=account,
+        q=q,
+        rows=rows,
+        loaded=loaded,
+        total=total,
+        page=page,
+        pages=pages,
+        error=error,
+        fmt=fmt,
+        fee_details=fee_details,
+        msk=msk,
+    )
+
+
+@router.post(PAGE + "/load")
+def load(request: Request, account_id: UUID = Form(), csrf: str = Form("")):
+    saved = current(request)
+    check_csrf(saved, csrf)
+    state = request.app.state
+    saved.user.require_account(account_id)
+    if not any(a.id == account_id for a in accounts_for(state, saved.user)):
+        raise DomainError("Выберите активный кабинет Ozon")
+    with state.db.transaction(saved.user) as tx:
+        source = state.connections.source_for_sync(tx, account_id)
+    if source.marketplace != "ozon":
+        raise DomainError("Выберите кабинет Ozon")
+    started = datetime.now(UTC)
+    try:
+        with state.connections.reader_for_sync(source) as reader:
+            prices = reader.product_prices()
+    except ReadError as exc:
+        return display(request, saved, account_id, error=str(exc))
+    with state.db.transaction(saved.user) as tx:
+        state.connections.lock_source(tx, source)
+        if tx.scalar(
+            select(OzonPrice.product_id)
+            .where(OzonPrice.account_id == account_id, OzonPrice.loaded_at > started)
+            .limit(1)
+        ):
+            raise DomainError("Данные уже обновлены другим запросом")
+        names = state.catalog.product_names(tx, account_id)
+        tx.execute(delete(OzonPrice).where(OzonPrice.account_id == account_id))
+        if prices:
+            tx.execute(
+                insert(OzonPrice),
+                [
+                    dict(
+                        account_id=account_id,
+                        product_id=pid,
+                        name=names.get(pid, ""),
+                        loaded_at=started,
+                        **values,
+                    )
+                    for pid, values in prices.items()
+                ],
+            )
+        tx.add(
+            AuditEvent(
+                actor_id=saved.user.id,
+                kind="ozon_prices_loaded",
+                subject_id=account_id,
+                details={"message": "Загружены цены и комиссии Ozon", "count": len(prices)},
+            )
+        )
+    return RedirectResponse(PAGE + "?account_id=" + str(account_id), 303)

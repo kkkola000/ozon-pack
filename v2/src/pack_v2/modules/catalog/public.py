@@ -65,6 +65,18 @@ class Catalog:
             return store.listing(tx, account_id=account_id, query=query.strip(), state=state, page=page)
 
     @staticmethod
+    def product_names(tx, account_id):
+        from .models import OfferRef
+
+        return dict(
+            tx.execute(
+                select(OfferRef.value, Offer.name)
+                .join(Offer, Offer.id == OfferRef.offer_id)
+                .where(OfferRef.account_id == account_id, OfferRef.kind == "product_id")
+            ).all()
+        )
+
+    @staticmethod
     def match_offers(tx, account_id, groups):
         """Backend port for other modules; immutable marketplace identities take precedence."""
         return store.matching(tx, account_id, groups)

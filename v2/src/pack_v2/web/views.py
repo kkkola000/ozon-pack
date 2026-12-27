@@ -16,6 +16,7 @@ REPORTS = (
     ("reports", "Акты возвратов", "/reports/returns"),
     ("reports", "Отгруженные товары", "/reports/shipped"),
     ("reports", "Сверка", "/reports/reconciliation"),
+    ("reports", "Цены и комиссии", "/reports/prices"),
     ("products", "Пополнение запасов", "/replenishment"),
     ("economics", "Экономика", "/reports/economics"),
     ("logs", "Журнал", "/logs"),

@@ -107,7 +107,10 @@ class Cutoff(BaseModel):
 
 
 def build_router():
+    from .prices import router as price_router
+
     router = APIRouter()
+    router.include_router(price_router)
 
     @router.get("/reports")
     def reports_redirect(request: Request):

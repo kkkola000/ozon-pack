@@ -3,6 +3,7 @@
 from .contracts import market_title
 
 OPERATIONS = {
+    "/v5/product/info/prices": "Загрузка цен и комиссий Ozon",
     "shipment.read": "Получение отправления",
     "/content/v2/get/cards/list": "Загрузка каталога Wildberries (категория «Контент»)",
     "/api/v3/dbs/orders/new": "Новые задания Wildberries eDBS",

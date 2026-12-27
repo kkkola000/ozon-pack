@@ -82,6 +82,11 @@ class OzonReadAdapter:
         self.posting_page_size, self.info_chunk_size = posting_page_size, info_chunk_size
         self.http = OzonTransport(credentials, transport=transport, attempts=attempts, wait=wait, clock=clock)
 
+    def product_prices(self):
+        from .prices import fetch_prices
+
+        return fetch_prices(self)
+
     def warehouses(self):
         path = "/v2/warehouse/list"
         result, seen = {}, set()

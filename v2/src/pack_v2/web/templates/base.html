@@ -69,7 +69,7 @@
       </a>
       {% endfor %}
       {% if reports_nav %}<details class="dropdown reports-menu">
-        <summary class="{{ 'active' if active_tab in ('reports','logs','stickers','economics','reconciliation','replenishment') }}">Отчёты {{ icon('chevron') }}</summary>
+        <summary class="{{ 'active' if active_tab in ('prices','reports','logs','stickers','economics','reconciliation','replenishment') }}">Отчёты {{ icon('chevron') }}</summary>
         <div class="menu-list">{% for section,label,href in reports_nav %}<a href="{{ href }}" {% if request.url.path == href %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</div>
       </details>{% endif %}
     </nav>
