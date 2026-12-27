@@ -495,3 +495,6 @@ tbody td .btn { margin:2px 0; }
 .fee-card .fee-line { display:grid; grid-template-columns:1fr 24% 24%; gap:6px; margin-top:12px; }
 .fee-card .fee-line span:not(:first-child) { text-align:right; overflow-wrap:anywhere; }
 .fee-card .fee-total { border-top:1px solid #dde3eb; padding-top:12px; font-weight:700; }
+.price-report .price-average { margin-top:5px; font-size:13px; font-weight:600; }
+.price-report .price-average.low { color:#c52f36; }
+.price-report .price-average.good { color:#207347; }

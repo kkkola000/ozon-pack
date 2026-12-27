@@ -73,6 +73,9 @@ def test_price_report(client, db, owner, setup_catalog, monkeypatch):
             SupplierLine(supplier=sid, key="abc", target=pid, manual=False, data={"cost": "1 000,50 руб."})
         )
     net = client.get(page + "?net=1&q=ABC-2").text
+    assert "price-average" not in html
+    assert "price-average low" in net and "6,16 %" in net
+    assert "price-average good" in net
     assert "77 ₽ *" in net and "1 000,5 ₽" in net and "Себестоимость" in net
     sheet = load_workbook(BytesIO(client.get(url + "&net=1").content)).active
     assert sheet["L2"].value == "—" and sheet["H2"].value == 1077.5
@@ -156,3 +159,21 @@ def test_price_cost_by_barcode(db, owner, setup_catalog):
         tx.add(SupplierLine(supplier=sid, key="def", target=pid, manual=True, data={"cost": "200"}))
         tx.flush()
         assert catalog.purchase_lookup(tx, account)("123", "OZ-01") == (None, "Разные закупочные цены")
+
+
+def test_average_net_percentage():
+    from pack_v2.modules.reports.prices import fee_details
+
+    values = dict(
+        price="1000",
+        fbo="20",
+        rfbs="20",
+        fbo_direct_flow_trans_min_amount="50",
+        fbo_direct_flow_trans_max_amount="150",
+    )
+    assert fee_details(values, "fbo", 600, net=True)["average_percent"] == 10
+    assert fee_details(values, "fbo", 750, net=True)["average_percent"] == -5
+    assert fee_details(values, "rfbs", net=True)["average_percent"] == 80
+    assert fee_details(values, "rfbs")["average_percent"] is None
+    values["price"] = "0"
+    assert fee_details(values, "fbo", net=True)["average_percent"] is None

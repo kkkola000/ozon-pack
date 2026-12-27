@@ -63,6 +63,7 @@ def fee_details(values, scheme, cost=None, net=False):
         sum(y for _, x, y in lines if x is not None and y is not None),
     ]
     partial = any(x is None or y is None for _, x, y in lines)
+    average_percent = None
     if net:
         base = money(price)
         cost = money(cost)
@@ -72,11 +73,20 @@ def fee_details(values, scheme, cost=None, net=False):
             ("Себестоимость", cost, cost),
         ]
         totals = [base - (cost or 0) - fee for fee in reversed(totals)]
+        if base > 0:
+            average_percent = sum(totals) / 2 * 100 / base
     unit = values.get("currency", "")
     label = fmt(totals[1], unit)
     if totals[0] != totals[1]:
         label = fmt(totals[0], "") + " – " + label
-    return dict(lines=lines, totals=totals, label=label, partial=partial, returns=amount("return_flow"))
+    return dict(
+        lines=lines,
+        totals=totals,
+        label=label,
+        average_percent=average_percent,
+        partial=partial,
+        returns=amount("return_flow"),
+    )
 
 
 def accounts_for(state, user):

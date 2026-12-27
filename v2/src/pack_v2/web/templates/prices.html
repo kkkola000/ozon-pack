@@ -38,6 +38,10 @@
 <td>{% if fee %}
   {% set key='fee-' ~ row.product_id ~ '-' ~ scheme %}
   <button type="button" class="fee-trigger" aria-controls="{{ key }}" aria-expanded="false">{{ fee.label }}{% if fee.partial %} *{% endif %}</button>
+  {% if net and fee.average_percent is not none %}
+    {% set pct=fee.average_percent %}
+    <div class="price-average {{ 'low' if pct < 10 else 'good' }}" title="Среднее начисление в процентах от цены без акций">{{ '< 10 %' if pct < 10 and pct|round(2) == 10 else fmt(pct|round(2), '%') }}</div>
+  {% endif %}
   <div popover="auto" class="fee-card" id="{{ key }}">
     <strong>{{ heading }} {{ title }}</strong>
     <div class="fee-line muted"><span>{{ "Расчёт" if net else "Состав расходов" }}</span><span>Мин.</span><span>Макс.</span></div>
