@@ -3,7 +3,7 @@
 <script defer src="/static-v2/prices.js?v={{ version }}"></script>
 <div class="section-heading">
   <div><p class="eyebrow">Отчёты · Ozon</p><h1>Цены и комиссии</h1></div>
-  {% if account %}<div class="orders-heading-actions">
+  {% if account %}<div class="price-actions">
     {% if total %}<a class="btn" href="/reports/prices/excel?account_id={{ account.id }}&amp;q={{ q|urlencode }}">{{ icon('download') }} Скачать Excel</a>{% endif %}
     <form action="/reports/prices/load" method="post">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="account_id" value="{{ account.id }}">

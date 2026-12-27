@@ -475,6 +475,12 @@ tbody td .btn { margin:2px 0; }
 .price-report td .small { margin-top:5px; }
 .price-report .list-pager { padding:14px 22px; }
 .price-meta.section-heading { margin:18px 0; }
+.price-actions { display:flex; align-items:center; gap:10px; }
+.price-actions form { margin:0; }
+@media (max-width:480px) {
+  .price-actions { gap:6px; }
+  .price-actions .btn { font-size:12px; padding-inline:8px; gap:5px; }
+}
 .price-report .fee-trigger {
   background:transparent; color:inherit; font:inherit; font-weight:600; padding:4px 0;
   border:0; border-bottom:1px dashed #9caabc; cursor:pointer;
