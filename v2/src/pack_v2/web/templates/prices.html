@@ -39,7 +39,7 @@
 <tbody>{% for row in rows %}{% set v=row.values_json %}
 <tr><td><strong>{{ row.name or row.article }}</strong><div class="muted small">{{ row.article if row.name else '' }}{{ ' · ' if row.name else '' }}ID {{ row.product_id }}{% if v.get("select_rates") %} · Селект{% endif %}</div></td>
 <td><strong>{{ fmt(v.price,v.currency) }}</strong></td>
-<td>{{ fmt(v.get('customer_price'),v.get('customer_currency',v.currency)) }}</td>
+<td>{{ fmt(v.get('customer_price'),v.get('customer_currency',v.currency)) }}{% if v.get("from_1c") %} <span class="muted small">1С</span>{% endif %}</td>
 {% set cost=purchases.get(row.product_id,(none,))[0] %}
 {% for scheme,title in [('fbs','FBS'),('fbo','FBO'),('rfbs','realFBS')] %}
 {% set fee=fee_details(v,scheme,cost,net) %}

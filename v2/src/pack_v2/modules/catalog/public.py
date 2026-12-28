@@ -71,6 +71,12 @@ class Catalog:
         return purchase_lookup(tx, account_id)
 
     @staticmethod
+    def commerce_price_lookup(tx, account_id):
+        from .suppliers import commerce_price_lookup
+
+        return commerce_price_lookup(tx, account_id)
+
+    @staticmethod
     def product_skus(tx, account_id):
         from sqlalchemy import func
         from sqlalchemy.orm import aliased

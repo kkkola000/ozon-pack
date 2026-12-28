@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
+from types import SimpleNamespace
 from uuid import UUID
 
 from fastapi import APIRouter, Form, Query, Request, UploadFile
@@ -131,6 +132,27 @@ def purchase(row, lookup):
     return lookup(row.product_id, row.article)
 
 
+def customer_rows(rows, catalog, tx, account_id):
+    """Resolve missing prices at read time without modifying the Ozon snapshot."""
+    lookup = None
+    for row in rows:
+        values = row.values_json
+        if values.get("customer_price") is None:
+            if lookup is None:
+                lookup = catalog.commerce_price_lookup(tx, account_id)
+            price = lookup(row.product_id, row.article)
+            if price and price[1] == values.get("currency"):
+                row = SimpleNamespace(
+                    name=row.name,
+                    article=row.article,
+                    product_id=row.product_id,
+                    values_json=dict(
+                        values, customer_price=price[0], customer_currency=price[1], from_1c=True
+                    ),
+                )
+        yield row
+
+
 def export_rows(rows, lookup):
     for row in rows:
         cost, reason = purchase(row, lookup)
@@ -159,6 +181,7 @@ def export_prices(request: Request, account_id: UUID, net: bool = False, q: str 
     with state.db.transaction(user) as tx:
         lookup = state.catalog.purchase_lookup(tx, account_id) if net else None
         rows = tx.scalars(stmt.execution_options(yield_per=500))
+        rows = customer_rows(rows, state.catalog, tx, account_id)
         content = workbook(export_rows(rows, lookup), net=net)
     return Response(
         content,
@@ -222,6 +245,7 @@ def display(request, saved, account_id, q="", page=1, error=None, net=False):
             pages = max(1, (total + size - 1) // size)
             page = min(page, pages)
             rows = list(tx.scalars(stmt.limit(size).offset((page - 1) * size)))
+            rows = list(customer_rows(rows, state.catalog, tx, account.id))
             if net and rows:
                 lookup = state.catalog.purchase_lookup(tx, account.id)
                 purchases = {r.product_id: purchase(r, lookup) for r in rows}

@@ -212,7 +212,7 @@ def purchase_lookup(tx, account_id):
     """Use confirmed supply targets first, then unique exact catalog identifiers."""
     from collections import defaultdict
 
-    from .models import OfferCode, OfferRef, SupplyArchive
+    from .models import SupplyArchive
 
     costs = defaultdict(set)
     archived = set(tx.scalars(select(SupplyArchive.target)))
@@ -224,22 +224,7 @@ def purchase_lookup(tx, account_id):
             costs[target].add(value)
 
     idx = index(tx)
-    cards = {}
-    codes = defaultdict(set)
-    for external, oid, pid, code in tx.execute(
-        select(OfferRef.value, Offer.id, Offer.product_id, OfferCode.value)
-        .join_from(OfferRef, Offer, Offer.id == OfferRef.offer_id)
-        .outerjoin(OfferCode, (OfferCode.offer_id == Offer.id) & (OfferCode.kind != "marketplace"))
-        .where(
-            OfferRef.account_id == account_id,
-            OfferRef.kind == "product_id",
-            Offer.source_present,
-            Offer.archived.is_not(True),
-        )
-    ):
-        cards[external] = (oid, pid)
-        if code:
-            codes[oid].add(code)
+    cards, codes = _report_cards(tx, account_id)
 
     def lookup(external, article):
         oid, pid = cards.get(external, (None, None))
@@ -260,5 +245,95 @@ def purchase_lookup(tx, account_id):
         if len(values) > 1:
             return None, "Разные закупочные цены"
         return next(iter(values)), ""
+
+    return lookup
+
+
+def _report_cards(tx, account_id):
+    from collections import defaultdict
+
+    from .models import OfferCode, OfferRef
+
+    cards = {}
+    codes = defaultdict(set)
+    for external, oid, pid, code in tx.execute(
+        select(OfferRef.value, Offer.id, Offer.product_id, OfferCode.value)
+        .join_from(OfferRef, Offer, Offer.id == OfferRef.offer_id)
+        .outerjoin(OfferCode, (OfferCode.offer_id == Offer.id) & (OfferCode.kind != "marketplace"))
+        .where(
+            OfferRef.account_id == account_id,
+            OfferRef.kind == "product_id",
+            Offer.source_present,
+            Offer.archived.is_not(True),
+        )
+    ):
+        cards[external] = (oid, pid)
+        if code:
+            codes[oid].add(code)
+
+    return cards, codes
+
+
+def commerce_price_lookup(tx, account_id):
+    from collections import defaultdict
+    from decimal import Decimal
+
+    from .models import CommerceSettings
+
+    selected = {}
+    for source, config in tx.execute(select(CommerceSettings.id, CommerceSettings.config)):
+        types = config.get("types", {})
+        selected[source] = config.get("price") or (next(iter(types)) if len(types) == 1 else None)
+    if not any(selected.values()):
+        return lambda external, article: None
+
+    idx = index(tx)
+    cards, codes = _report_cards(tx, account_id)
+    prices = defaultdict(set)
+    variants = set()
+    records = []
+    for source, external, pid, oid, amounts, deleted in tx.execute(
+        select(
+            CommerceItem.source_id,
+            CommerceItem.external_id,
+            CommerceItem.product_id,
+            CommerceItem.offer_id,
+            CommerceItem.payload["prices"],
+            CommerceItem.payload["deleted"],
+        ).where(CommerceItem.present)
+    ):
+        target = current_target(idx, pid or oid)
+        if not target or deleted:
+            continue
+        if "#" in external:
+            variants.add((source, target, external.split("#")[0]))
+        price = (amounts or {}).get(selected.get(source))
+        if price:
+            records.append((source, target, external, price))
+    for source, target, external, (amount, currency) in records:
+        if (source, target, external) in variants:
+            continue
+        unit = currency.upper()
+        if unit in ("RUR", "РУБ", "643"):
+            unit = "RUB"
+        prices[target].add((Decimal(amount), unit))
+
+    def lookup(external, article):
+        oid, pid = cards.get(external, (None, None))
+        target = pid or oid
+        if not pid and target not in idx.commerce:
+            candidates = matches(idx, {"article": article})
+            for code in codes.get(oid, ()):
+                candidates.update(matches(idx, {"barcode": code}))
+            candidates.discard(oid)
+            if len(candidates) != 1:
+                return None
+            target = candidates.pop()
+        values = prices.get(target)
+        if values and len(values) == 1:
+            amount, unit = next(iter(values))
+            if amount > 0 and unit:
+                return str(amount), unit
+        return None
 
     return lookup

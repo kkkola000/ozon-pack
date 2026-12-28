@@ -87,6 +87,18 @@ def test_price_report(client, db, owner, setup_catalog, monkeypatch):
         tx.add(
             SupplierLine(supplier=sid, key="abc", target=pid, manual=False, data={"cost": "1 000,50 руб."})
         )
+    from pack_v2.modules.catalog.models import CommerceItem, CommerceSettings
+
+    with db.transaction(owner) as tx:
+        tx.merge(CommerceSettings(id=1, config={"price": "retail"}))
+        tx.add(
+            CommerceItem(
+                source_id=1,
+                external_id="abc",
+                product_id=pid,
+                payload={"prices": {"retail": ["1050", "RUR"], "other": ["900", "RUB"]}},
+            )
+        )
     net = client.get(page + "?net=1&q=ABC-2").text
     assert "price-average" not in html
     assert "<th>Себестоимость</th>" not in net
@@ -106,6 +118,21 @@ def test_price_report(client, db, owner, setup_catalog, monkeypatch):
         lambda req: httpx.Response(403, json={}) if req.url.path.endswith("/details") else handle(req),
     )
     failed = client.post(page + "/load", data=body).text
+    assert "1 050 ₽" in failed and 'class="muted small">1С' in failed
+    sheet = load_workbook(BytesIO(client.get(url + "&net=1").content)).active
+    assert sheet["F3"].value == 1050 and sheet["O3"].value == 50
+    with db.transaction(owner) as tx:
+        tx.merge(CommerceSettings(id=2, config={"types": {"sale": "Продажа"}}))
+        tx.add(
+            CommerceItem(
+                source_id=2, external_id="abc", product_id=pid, payload={"prices": {"sale": ["1200", "RUB"]}}
+            )
+        )
+    assert load_workbook(BytesIO(client.get(url).content)).active["F3"].value == "—"
+    with db.transaction(owner) as tx:
+        tx.get(CommerceItem, (2, "abc")).present = False
+        tx.get(CommerceItem, (1, "abc")).present = False
+    assert load_workbook(BytesIO(client.get(url).content)).active["F3"].value == "—"
     assert "Не удалось загрузить все цены покупателей" in failed and "172,5 ₽" in failed
     monkeypatch.setattr(remote, "handle", lambda req: httpx.Response(403, json={}))
     html = client.post(page + "/load", data=body).text
