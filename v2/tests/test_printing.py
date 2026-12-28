@@ -31,7 +31,7 @@ from test_sticker_archive import saved, saved_mark
 from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.modules.catalog.models import Offer, OfferCode, Product, ProductCode
 from pack_v2.modules.documents.models import ShipmentLabel
-from pack_v2.modules.printing import pdf, profiles
+from pack_v2.modules.printing import pdf, profiles, signing
 from pack_v2.modules.printing.models import PrintJob, PrintSettings
 from pack_v2.modules.printing.public import Printing
 from pack_v2.shared.errors import Conflict, DomainError, Forbidden, NotFound
@@ -450,3 +450,31 @@ def test_mark_reveal_and_archive_reprint_are_independent(
     assert printing.file(reprint, UUID(job["id"])).startswith(b"%PDF-")
     with pytest.raises(Forbidden):
         printing.file(reader, UUID(job["id"]))
+
+
+def test_import_qz_pair(printing, owner, client, identity):
+    path = "/api/v2/printing/qz/certificate"
+    old = printing.certificate(owner)
+    key, cert = signing.create()
+    files = {"certificate": ("digital-certificate.txt", cert), "private_key": ("private-key.pem", key)}
+    headers = {"x-csrf-token": saved(client).csrf_token}
+    assert "data-qz-import" in client.get("/settings/printing").text
+    assert client.post(path, files=files).status_code == 403
+    for invalid, status in [(old, 400), ("invalid", 400), ("x" * 32769, 413)]:
+        bad = {**files, "certificate": ("invalid.txt", invalid)}
+        assert client.post(path, files=bad, headers=headers).status_code == status
+        assert printing.certificate(owner) == old
+    assert client.post(path, files=files, headers=headers).json() == {"ok": True}
+    assert client.get(path).text == cert
+    value = "a" * 64
+    signature = printing.sign(owner, value)
+    x509.load_pem_x509_certificate(cert.encode()).public_key().verify(
+        base64.b64decode(signature), value.encode(), padding.PKCS1v15(), hashes.SHA512()
+    )
+    identity.create_user(owner, "printer-only", PASSWORD, "packer", frozenset({"stickers"}))
+    client.post("/logout", data={"csrf": saved(client).csrf_token})
+    login(client, "printer-only")
+    assert "data-qz-import" not in client.get("/settings/printing").text
+    assert (
+        client.post(path, files=files, headers={"x-csrf-token": saved(client).csrf_token}).status_code == 403
+    )

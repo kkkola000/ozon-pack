@@ -283,3 +283,24 @@ def test_qz_client_protocol(printing, owner, archive_page):
     digest = hashlib.sha256(json.dumps(body, separators=(",", ":")).encode()).hexdigest()
     key = x509.load_pem_x509_certificate(cert["certificate"].encode()).public_key()
     key.verify(base64.b64decode(find["signature"]), digest.encode(), padding.PKCS1v15(), hashes.SHA512())
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+def test_qz_import_form(print_page):
+    from pack_v2.modules.printing import signing
+
+    page, _ = print_page
+    key, cert = signing.create()
+    page.goto("/settings/printing")
+    page.get_by_text("Загрузить сертификат QZ Tray", exact=True).click()
+    form = page.locator("[data-qz-import]")
+    for field, filename, content in (
+        ("certificate", "digital-certificate.txt", cert.encode()),
+        ("private_key", "private-key.pem", key),
+    ):
+        form.locator(f"[name={field}]").set_input_files(
+            {"name": filename, "mimeType": "application/octet-stream", "buffer": content}
+        )
+    form.locator("button[type=submit]").click()
+    expect(page.locator("[data-qz-result]")).to_contain_text("Сертификат и ключ заменены")
+    assert page.request.get("/api/v2/printing/qz/certificate").text() == cert

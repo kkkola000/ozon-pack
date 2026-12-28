@@ -538,6 +538,15 @@ class Printing:
                 tx.add(AuditEvent(actor_id=actor.id, kind="printing_certificate_created"))
             return row.certificate
 
+    def replace_certificate(self, actor, certificate, private_key):
+        actor.require("settings")
+        key, pem = signing.validate_pair(certificate, private_key)
+        with self.db.transaction(actor) as tx:
+            row = self._settings(tx, lock=True)
+            row.encrypted_key = self.box.seal(key)
+            row.certificate = pem
+            tx.add(AuditEvent(actor_id=actor.id, kind="printing_certificate_imported"))
+
     def sign(self, actor, value):
         self.certificate(actor)
         with self.db.transaction(actor) as tx:

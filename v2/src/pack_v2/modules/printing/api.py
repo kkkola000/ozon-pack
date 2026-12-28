@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, UploadFile
 from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -195,6 +195,16 @@ def build_router():
     def certificate(request: Request, download: bool = False):
         headers = {"Content-Disposition": 'attachment; filename="override.crt"'} if download else {}
         return PlainTextResponse(request.app.state.printing.certificate(actor(request)), headers=headers)
+
+    @router.post("/qz/certificate")
+    def replace_certificate(request: Request, certificate: UploadFile, private_key: UploadFile):
+        user = actor(request, True)
+        user.require("settings")
+        # AuthBodyLimit caps the entire multipart request at 16 KiB.
+        cert = certificate.file.read()
+        key = private_key.file.read()
+        request.app.state.printing.replace_certificate(user, cert, key)
+        return {"ok": True}
 
     @router.post("/qz/sign")
     async def sign(request: Request):

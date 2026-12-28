@@ -2,6 +2,31 @@
   const root = document.querySelector('[data-printing-settings]'); if (!root) return;
   const api = window.PackPrinting, body = root.querySelector('[data-printer-rows]');
   let setup = JSON.parse(root.dataset.setup), rows = structuredClone(setup.profiles), names = [], busy = false;
+  root.querySelector('[data-qz-import]')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget, button = form.querySelector('button');
+    const result = root.querySelector('[data-qz-result]');
+    button.disabled = true;
+    result.hidden = true;
+    try {
+      const response = await fetch(form.action, {
+        method: 'POST', body: new FormData(form),
+        headers: {'X-CSRF-Token': document.querySelector('meta[name=csrf-token]').content}
+      });
+      if (response.status === 413) throw new Error("Слишком большие файлы. Лимит запроса — 16 КБ.");
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '');
+      form.reset();
+      result.className = 'notice success';
+      result.textContent = 'Сертификат и ключ заменены. Перезагрузите открытые страницы панели на всех рабочих местах.';
+    } catch (error) {
+      result.className = 'notice error';
+      result.textContent = error.message || 'Не удалось загрузить сертификат и ключ';
+    } finally {
+      button.disabled = false;
+      result.hidden = false;
+    }
+  });
   const sizes = {'58x40':'58×40 мм','75x120':'75×120 мм','100x150':'100×150 мм',a4:'A4',custom:'Свой размер…'};
   const titles = {'ozon:label':'Ozon: стикеры','yandex:label':'Яндекс Маркет: ярлыки','avito:label':'Авито: этикетки','wildberries:label':'Wildberries eDBS: стикеры панели','marking:duplicate':'Дубликаты «Честный знак»','pack:sheet':'Лист заказов А4','returns:sheet':'Лист возвратов А4','returns:act':'Акт возврата А4'};
   const papers = {'58x40':[58,40],'75x120':[75,120],'100x150':[100,150],a4:[210,297]};
