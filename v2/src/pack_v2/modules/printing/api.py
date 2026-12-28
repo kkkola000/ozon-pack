@@ -194,6 +194,7 @@ def build_router():
     @router.get("/qz/certificate")
     def certificate(request: Request, download: bool = False):
         headers = {"Content-Disposition": 'attachment; filename="override.crt"'} if download else {}
+        headers["Cache-Control"] = "no-store"
         return PlainTextResponse(request.app.state.printing.certificate(actor(request)), headers=headers)
 
     @router.post("/qz/certificate")
@@ -204,6 +205,11 @@ def build_router():
         cert = certificate.file.read()
         key = private_key.file.read()
         request.app.state.printing.replace_certificate(user, cert, key)
+        return {"ok": True}
+
+    @router.post("/qz/certificate/regenerate")
+    def regenerate_certificate(request: Request):
+        request.app.state.printing.regenerate_certificate(actor(request, True))
         return {"ok": True}
 
     @router.post("/qz/sign")

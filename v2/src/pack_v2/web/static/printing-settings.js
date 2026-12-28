@@ -2,6 +2,23 @@
   const root = document.querySelector('[data-printing-settings]'); if (!root) return;
   const api = window.PackPrinting, body = root.querySelector('[data-printer-rows]');
   let setup = JSON.parse(root.dataset.setup), rows = structuredClone(setup.profiles), names = [], busy = false;
+  root.querySelector('[data-qz-create]')?.addEventListener('click', async event => {
+    if (!window.confirm('Заменить сертификат и закрытый ключ QZ Tray для всех рабочих мест? Для печати потребуется установить новый сертификат.')) return;
+    const button = event.currentTarget, result = root.querySelector('[data-qz-created]');
+    button.disabled = true;
+    result.hidden = true;
+    try {
+      await api.json('/qz/certificate/regenerate', {});
+      result.className = 'notice success';
+      result.textContent = 'Сертификат создан. Скачайте override.crt, установите его на каждом рабочем месте, перезапустите QZ Tray и обновите страницу панели.';
+    } catch (error) {
+      result.className = 'notice error';
+      result.textContent = error.message || 'Не удалось создать сертификат';
+    } finally {
+      button.disabled = false;
+      result.hidden = false;
+    }
+  });
   root.querySelector('[data-qz-import]')?.addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.currentTarget, button = form.querySelector('button');

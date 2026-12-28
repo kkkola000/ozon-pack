@@ -540,12 +540,21 @@ class Printing:
 
     def replace_certificate(self, actor, certificate, private_key):
         actor.require("settings")
-        key, pem = signing.validate_pair(certificate, private_key)
+        self._store_pair(
+            actor, signing.validate_pair(certificate, private_key), "printing_certificate_imported"
+        )
+
+    def regenerate_certificate(self, actor):
+        actor.require("settings")
+        self._store_pair(actor, signing.create(), "printing_certificate_regenerated")
+
+    def _store_pair(self, actor, pair, event):
+        key, pem = pair
         with self.db.transaction(actor) as tx:
             row = self._settings(tx, lock=True)
             row.encrypted_key = self.box.seal(key)
             row.certificate = pem
-            tx.add(AuditEvent(actor_id=actor.id, kind="printing_certificate_imported"))
+            tx.add(AuditEvent(actor_id=actor.id, kind=event))
 
     def sign(self, actor, value):
         self.certificate(actor)

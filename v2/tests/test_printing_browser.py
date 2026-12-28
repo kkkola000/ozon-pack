@@ -304,3 +304,20 @@ def test_qz_import_form(print_page):
     form.locator("button[type=submit]").click()
     expect(page.locator("[data-qz-result]")).to_contain_text("Сертификат и ключ заменены")
     assert page.request.get("/api/v2/printing/qz/certificate").text() == cert
+
+
+@pytest.mark.skipif(not shutil.which("chromium"), reason="System Chromium required")
+def test_qz_regenerate(print_page):
+    page, _ = print_page
+    page.goto("/settings/printing")
+    path = "/api/v2/printing/qz/certificate"
+    old = page.request.get(path).text()
+    button = page.locator("[data-qz-create]")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    button.click()
+    assert page.request.get(path).text() == old
+    page.once("dialog", lambda dialog: dialog.accept())
+    button.click()
+    expect(page.locator("[data-qz-created]")).to_contain_text("Сертификат создан")
+    new = page.request.get(path + "?download=1").text()
+    assert new != old and "BEGIN CERTIFICATE" in new and "PRIVATE KEY" not in new

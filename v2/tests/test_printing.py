@@ -478,3 +478,21 @@ def test_import_qz_pair(printing, owner, client, identity):
     assert (
         client.post(path, files=files, headers={"x-csrf-token": saved(client).csrf_token}).status_code == 403
     )
+
+
+def test_regenerate_qz_pair(printing, owner, client, identity):
+    path = "/api/v2/printing/qz/certificate/regenerate"
+    old = printing.certificate(owner)
+    assert client.post(path).status_code == 403
+    assert client.post(path, headers={"x-csrf-token": saved(client).csrf_token}).json() == {"ok": True}
+    cert = printing.certificate(owner)
+    assert cert != old
+    value = "b" * 64
+    x509.load_pem_x509_certificate(cert.encode()).public_key().verify(
+        base64.b64decode(printing.sign(owner, value)), value.encode(), padding.PKCS1v15(), hashes.SHA512()
+    )
+    identity.create_user(owner, "printer-only", PASSWORD, "packer", frozenset({"stickers"}))
+    client.post("/logout", data={"csrf": saved(client).csrf_token})
+    login(client, "printer-only")
+    assert client.post(path, headers={"x-csrf-token": saved(client).csrf_token}).status_code == 403
+    assert printing.certificate(owner) == cert
