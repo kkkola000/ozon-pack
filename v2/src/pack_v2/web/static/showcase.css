@@ -335,3 +335,90 @@ button.stock-line:hover {
 .stock-detail span { overflow-wrap: anywhere; }
 .stock-detail div b { white-space: nowrap; }
 #pager button, #pager select { height: 44px; min-width: 44px; }
+
+.mobile { display:none }
+#desktop { display:contents }
+.picker { position:relative; flex:1; min-width:155px }
+.picker label { margin-bottom:6px }
+.picker > button {
+  width:100%; justify-content:space-between; font-weight:400;
+  font-size:14px; color:#101317;
+}
+.picker > button span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.picker > button::after {
+  content:""; width:7px; height:7px; flex:none; margin-bottom:4px;
+  border:solid #64748b; border-width:0 1.5px 1.5px 0; transform:rotate(45deg);
+}
+.picker > button[aria-expanded=true] { border-color:#222; box-shadow:0 0 0 2px #10131712 }
+.picker > button[aria-expanded=true]::after { transform:rotate(225deg); margin:4px 0 0 }
+.choices { background:white; padding:5px; border-radius:14px; overflow:auto }
+.picker .choices {
+  position:absolute; z-index:3; top:calc(100% + 6px); width:100%;
+  max-height:260px; border:1px solid #dfe5ec; box-shadow:0 12px 35px #0f172a20;
+}
+.choices button {
+  width:100%; justify-content:space-between; text-align:left; height:auto;
+  min-height:44px; font-size:14px; font-weight:400; border:none; overflow-wrap:anywhere;
+}
+.choices button[aria-pressed=true] { background:#edf0f4; font-weight:600 }
+.choices button[aria-pressed=true]::after { content:"✓" }
+#chips { display:flex; flex-wrap:wrap; gap:6px }
+#chips:not(:empty) { margin-bottom:12px }
+#chips button { background:#e9edf2; height:auto; min-height:36px; border:0; overflow-wrap:anywhere }
+.copy { height:24px; padding:0 4px; color:inherit; border:0; font-size:16px }
+.supplier {
+  background:#eef1f4; color:#42516a; padding:7px 10px; font-size:13px;
+  line-height:1.35; font-weight:600; border-radius:8px; width:fit-content;
+  max-width:100%; margin-top:5px; overflow-wrap:anywhere;
+}
+.balance { min-width:170px }
+.balance .stock-line { height:auto }
+.actions { display:flex; gap:10px }
+.actions button { flex:1; padding-inline:6px }
+@media (min-width:951px) {
+  .actions.mobile { display:none }
+}
+@media (max-width:950px) {
+  main { padding:18px 14px calc(92px + env(safe-area-inset-bottom)) }
+  header { flex-wrap:nowrap; gap:8px; margin-bottom:14px }
+  header > div { min-width:0; overflow-wrap:anywhere }
+  header button { flex:none; padding:0 10px }
+  h1 { font-size:22px; margin:3px 0 }
+  input, select { font-size:16px }
+  .mobile { display:flex }
+  .filters { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; margin:0 0 12px; padding:0; background:none; border:none }
+  .filters label span, #desktop { display:none }
+  #q { height:48px; padding-left:40px }
+  .filters label { position:relative }
+  .filters label::before,.filters label::after { content:""; position:absolute; pointer-events:none }
+  .filters label::before { left:15px; top:15px; width:11px; height:11px; border:2px solid #65748a; border-radius:50% }
+  .filters label::after { left:26px; top:29px; width:7px; height:2px; background:#65748a; transform:rotate(45deg) }
+  #summary { margin:0 0 12px; overflow-wrap:anywhere }
+  #panel {
+    margin:auto 0 0; width:100%; max-width:none; max-height:88dvh; color:inherit;
+    border:0; border-radius:22px 22px 0 0; padding:20px 18px calc(22px + env(safe-area-inset-bottom));
+  }
+  #panel::backdrop { background:#0c162a55 }
+  #panel header button { width:44px; font-size:22px }
+  #draft .picker { margin-bottom:14px }
+  .picker .choices { position:static; margin-top:6px; box-shadow:none }
+  #panel .actions { margin-top:18px }
+  .sheet tr { grid-template-columns:minmax(0,1fr) 132px; align-items:center; gap:12px; padding:16px }
+  .product { gap:12px; font-size:15px; line-height:1.35 }
+  .product > div:last-child { min-width:0 }
+  .photo { width:79px; height:92px }
+  .product .muted { font-size:12px; margin-top:3px }
+  .balance { grid-column:1/-1; display:grid; grid-template-columns:1fr minmax(132px,auto); gap:8px; align-items:center; min-width:0 }
+  button.stock-line { text-decoration:underline dashed #a3adba; text-underline-offset:5px; min-height:36px }
+  .supplier { width:100%; text-align:center; margin:0; padding:8px }
+  #rows td:last-child { grid-column:auto }
+  #rows td[colspan] { grid-column:1/-1 }
+  .price { font-size:18px; white-space:normal }
+  .step button { width:44px; height:44px; font-size:21px }
+  .step input { width:42px; height:44px; padding:0; font-weight:600 }
+  #cartBar {
+    position:fixed; z-index:2; left:50%; transform:translateX(-50%); bottom:calc(12px + env(safe-area-inset-bottom));
+    width:min(460px,94%); min-height:54px; height:auto; border-radius:16px; box-shadow:0 5px 25px #0002;
+    justify-content:space-between; font-size:14px; padding-inline:18px;
+  }
+}

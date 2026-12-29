@@ -9,6 +9,7 @@
     rub = (n) => n.toLocaleString("ru-RU") + " ₽";
   const icon =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h3l3 13h12l2-9H6"/><circle cx="10" cy="20" r="1"/><circle cx="19" cy="20" r="1"/></svg>';
+  const symbol = path => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
   const token = location.hash.slice(1),
     app = $("app"),
     cart = new Map();
@@ -62,12 +63,141 @@
       clearTimeout(timer);
     }
   }
-  function select(id, label, values, first) {
-    const options =
-      first === undefined
-        ? values.map((v, i) => [String(i), v])
-        : [["", first], ...values.map((v) => [v, v])];
-    return `<label>${label}<select id="${id}">${options.map(([v, l]) => `<option value="${esc(v)}" ${filters[id] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
+  const narrow = matchMedia("(max-width: 950px)");
+  const defaults = {...filters};
+  const fields = new Map();
+  const sorts = [
+    ["name", "Название А → Я", "Название Я → А"],
+    ["qty", "Сначала меньше остаток", "Сначала больше остаток"],
+    ["price", "Сначала дешевле", "Сначала дороже"],
+  ];
+  function closeMenus() {
+    for (const button of app.querySelectorAll(".picker [aria-expanded=true]")) {
+      button.setAttribute("aria-expanded", "false");
+      button.nextElementSibling.hidden = true;
+    }
+  }
+  document.addEventListener("click", e => {
+    if (!e.target.closest(".picker")) closeMenus();
+  });
+  document.addEventListener("keydown", e => {
+    const open = app.querySelector(".picker [aria-expanded=true]");
+    if (open && e.key === "Escape") {
+      e.preventDefault();
+      closeMenus();
+      open.focus();
+    }
+  });
+  narrow.addEventListener("change", () => {
+    if ($("basket")) list();
+  });
+
+  function controls(root, state, update) {
+    root.innerHTML = [...fields].map(([id, {label}]) =>
+      `<div class="picker"><label for="${id}">${label}</label>
+      <button id="${id}" aria-expanded="false" aria-controls="options-${id}"></button>
+      <div id="options-${id}" class="choices" hidden></div></div>`
+    ).join("") + `<label>Цена до, ₽<input id="max" type="number" inputmode="decimal" min="0" step="any" value="${esc(state.max)}"></label>`;
+    $("max").oninput = e => {
+      if (!e.target.validity.valid) return;
+      state.max = e.target.value;
+      update();
+    };
+    for (const [id, {options}] of fields) {
+      const trigger = $(id), menu = trigger.nextElementSibling;
+      const paint = () => {
+        trigger.innerHTML = `<span>${esc(options.get(state[id]))}</span>`;
+      };
+      paint();
+      trigger.onclick = () => {
+        const opening = menu.hidden;
+        closeMenus();
+        if (!opening) return;
+        menu.replaceChildren();
+        for (const [value, label] of options) {
+          const option = document.createElement("button");
+          option.textContent = label;
+          option.setAttribute("aria-pressed", state[id] === value);
+          option.onclick = () => {
+            state[id] = value;
+            closeMenus();
+            paint();
+            update();
+            trigger.focus();
+          };
+          menu.append(option);
+        }
+        trigger.setAttribute("aria-expanded", "true");
+        menu.hidden = false;
+        if (narrow.matches) menu.scrollIntoView({block:"nearest"});
+      };
+    }
+  }
+  function panel(title, content) {
+    const d = $("panel");
+    d.innerHTML = `<header><h2 id="panel-title">${title}</h2><button aria-label="Закрыть">×</button></header>${content}`;
+    d.querySelector("button").onclick = () => d.close();
+    d.onclose = () => d.replaceChildren();
+    d.showModal();
+  }
+  function filterPanel() {
+    const draft = {...filters};
+    panel("Фильтры", '<div id="draft"></div><div class="actions"><button id="reset">Сбросить</button><button class="black" id="apply"></button></div>');
+    const refresh = () => $("apply").textContent = "Показать · " + matching(draft).length;
+    controls($("draft"), draft, refresh);
+    refresh();
+    $("reset").onclick = () => reset(false);
+    $("apply").onclick = () => {
+      if (!$("max").reportValidity()) return;
+      Object.assign(filters, draft);
+      $("panel").close();
+      reloadRows();
+    };
+  }
+  function sortPanel() {
+    panel("Сортировка", '<div class="choices"></div>');
+    for (const [key, asc, desc] of sorts) {
+      for (const direction of [1,-1]) {
+        const option = document.createElement("button");
+        option.textContent = direction === 1 ? asc : desc;
+        option.setAttribute("aria-pressed", sort === key && dir === direction);
+        option.onclick = () => {
+          sort = key;
+          dir = direction;
+          $("panel").close();
+          reloadRows();
+        };
+        $("panel").lastElementChild.append(option);
+      }
+    }
+  }
+  function reset(search) {
+    Object.assign(filters, defaults, {size:filters.size, q:search ? "" : filters.q, tab:filters.tab});
+    page = 1;
+    list();
+  }
+  function reloadRows() {
+    page = 1;
+    rows();
+  }
+  function chips() {
+    const active = [...fields.keys(), "max"].filter(id => id !== "tab" && filters[id]);
+    $("openFilters").innerHTML = symbol("M3 7h6m4 0h8M3 17h11m4 0h3M9 4v6M17 14v6") + "Фильтры" + (active.length ? " · " + active.length : "");
+    $("chips").replaceChildren();
+    if (sort !== "name" || dir !== 1) active.push("sort");
+    for (const id of active) {
+      const chip = document.createElement("button");
+      const label = id === "sort" ? sorts.find(row => row[0] === sort)[dir === 1 ? 1 : 2]
+        : id === "max" ? "До " + rub(+filters.max) : filters[id];
+      chip.textContent = label + " ×";
+      chip.onclick = () => {
+        if (id === "sort") {sort = "name"; dir = 1;}
+        else filters[id] = "";
+        page = 1;
+        list();
+      };
+      $("chips").append(chip);
+    }
   }
   function list() {
     pin = "";
@@ -75,25 +205,21 @@
     const options = (fn) =>
       [...new Set(shop.products.flatMap(fn).filter(Boolean))].sort();
     const bases = options((p) => p.bases.map((b) => b.name));
+    fields.clear();
+    const add = (key, label, values, first) => fields.set(key, {label, options:
+      new Map(first ? [["", first], ...values.map(v => [v,v])] : values.map((v,i) => [String(i),v]))});
+    if (shop.tabs.length) add("tab", "Витрина", shop.tabs);
+    if (bases.length > 1) add("base","База 1С",bases,"Все базы");
+    add("supplier","Поставщик",options(p=>p.supplier),"Все поставщики");
+    add("group","Группа номенклатуры",options(p=>p.groups),"Все группы");
+    add("stock","Остаток 1С",["В наличии","Без остатка"],"Любой");
     app.innerHTML = `<header><div><small>Витрина</small><h1>${esc(shop.title)}</h1></div><button id="basket" class="black">${icon} Корзина · <span id="count"></span></button></header>
- <section class="filters">${shop.tabs.length ? select("tab", "Витрина", shop.tabs) : ""}
- ${bases.length>1?select("base","База 1С",bases,"Все базы"):""}
- <label>Поиск<input id="q" placeholder="Название или артикул" value="${esc(filters.q)}"></label>
- ${select(
-   "supplier",
-   "Поставщик",
-   options((p) => p.supplier),
-   "Все поставщики",
- )}
- ${select(
-   "group",
-   "Группа номенклатуры",
-   options((p) => p.groups),
-   "Все группы",
- )}
- ${select("stock", "Остаток 1С", ["В наличии", "Без остатка"], "Любой")}
- <label>Цена до, ₽<input id="max" type="number" min="0" value="${esc(filters.max)}"></label>
- <button id="reset">Сбросить</button></section>
+ <section class="filters"><label><span>Поиск</span><input id="q" type="search" aria-label="Поиск" placeholder="Название или артикул" value="${esc(filters.q)}"></label>
+ <div id="desktop"></div>
+ <div class="actions mobile"><button id="openFilters">Фильтры</button><button id="openSort">${symbol("M7 20V4l-4 4m4-4 4 4m6-4v16l4-4m-4 4-4-4")}Сортировка</button></div></section>
+ <div id="chips"></div><div class="mobile muted" id="summary"></div>
+ <dialog id="panel" aria-labelledby="panel-title"></dialog>
+ <button class="mobile black" id="cartBar" hidden></button>
  <section class="sheet"><table><thead><tr>${[
    ["name", "Товар"],
    ["qty", "Остаток"],
@@ -107,23 +233,15 @@
      "",
    )}<th>В корзине</th></tr></thead><tbody id="rows"></tbody></table></section><div class="row" id="pager"></div>`;
     $("basket").onclick = basket;
-    $("reset").onclick = () => {
-      Object.assign(filters, {
-        q: "",
-        supplier: "",
-        base: "",
-        group: "",
-        stock: "",
-        max: "",
-      });
-      page = 1;
-      list();
-    };
-    document.querySelector(".filters").oninput = (e) => {
-      filters[e.target.id] = e.target.value;
-      page = 1;
-      rows();
-    };
+    $("cartBar").onclick = basket;
+    $("openFilters").onclick = filterPanel;
+    $("openSort").onclick = sortPanel;
+    $("q").oninput = e => { filters.q = e.target.value; reloadRows(); };
+    if (!narrow.matches) {
+      controls($("desktop"), filters, reloadRows);
+      $("desktop").insertAdjacentHTML("beforeend", '<button id="reset">Сбросить</button>');
+      $("reset").onclick = () => reset(true);
+    }
     for (const b of document.querySelectorAll("[data-sort]"))
       b.onclick = () => {
         dir = sort === b.dataset.sort ? -dir : 1;
@@ -137,7 +255,7 @@
     const photo = p.image.startsWith("https://")
       ? `<img loading="lazy" alt="" referrerpolicy="no-referrer" src="${esc(p.image)}">`
       : "—";
-    return `<td><div class="product"><div class="photo">${photo}</div><div><b>${esc(p.name)}</b><div class="muted">Мой артикул · ${esc(p.article || "—")}</div><div class="muted">Артикул поставщика · ${esc(p.sku || "—")}</div></div></div></td>`;
+    return `<td><div class="product"><div class="photo">${photo}</div><div><b>${esc(p.name)}</b><div class="muted">Артикул · ${esc(p.article || "—")}${p.article ? ` <button class="copy" aria-label="Копировать артикул" data-article="${esc(p.article)}">⧉</button>` : ""}</div><div class="muted">${esc(p.supplier || "Артикул поставщика")} · ${esc(p.sku || "—")}</div></div></div></td>`;
   }
   function stockRows(p) {
     return p.bases.map((base, index) => {
@@ -185,8 +303,18 @@
   function step(p) {
     return `<td><div class="step${cart.has(p.key) ? " selected" : ""}" data-key="${p.key}"><button aria-label="Уменьшить" data-d="-1">−</button><input aria-label="Количество" type="number" min="0" max="9999" value="${cart.get(p.key) || 0}"><button aria-label="Увеличить" data-d="1">+</button></div></td>`;
   }
+  function total(items, fn) {
+    return items.some(p => fn(p) == null) ? "—"
+      : rub(items.reduce((sum,p) => sum + fn(p) * cart.get(p.key), 0));
+  }
   function count() {
-    $("count").textContent = [...cart.values()].reduce((a, b) => a + b, 0);
+    const quantity = [...cart.values()].reduce((a,b) => a+b, 0);
+    $("count").textContent = quantity;
+    $("cartBar").hidden = !quantity;
+    if (quantity && narrow.matches) {
+      const items = shop.products.filter(p => cart.has(p.key));
+      $("cartBar").innerHTML = `<span>В корзине · ${quantity} шт.</span><span>${total(items,p=>p.price)} →</span>`;
+    }
   }
   function change(el, d) {
     const box = el.closest(".step"),
@@ -204,6 +332,12 @@
     else basket();
   }
   app.addEventListener("click", (e) => {
+    if (e.target.matches(".copy")) {
+      const article = e.target.dataset.article;
+      const fallback = () => window.prompt("Артикул", article);
+      if (navigator.clipboard) navigator.clipboard.writeText(article).then(() => e.target.textContent = "✓", fallback);
+      else fallback();
+    }
     if (e.target.matches("[data-d]")) change(e.target, +e.target.dataset.d);
   });
   app.addEventListener("input", (e) => {
@@ -213,13 +347,8 @@
   app.addEventListener("change", (e) => {
     if (e.target.matches(".step input")) change(e.target, 0);
   });
-  function rows() {
-    count();
-    for (const k of ["name", "qty", "price"])
-      $("sort-" + k).textContent = k === sort ? (dir === 1 ? "↑" : "↓") : "⌄";
-    const f = filters,
-      size = +f.size;
-    const items = shop.products
+  function matching(f) {
+    return shop.products
       .map((p) => {
         const bases = p.bases.filter(
           (b) => (!shop.tabs.length || b.tabs.includes(+f.tab)) && (!f.base || b.name === f.base),
@@ -244,7 +373,15 @@
             .join(" ")
             .toLowerCase()
             .includes(f.q.trim().toLowerCase()),
-      )
+      );
+  }
+  function rows() {
+    count();
+    for (const k of ["name", "qty", "price"])
+      $("sort-" + k).textContent = k === sort ? (dir === 1 ? "↑" : "↓") : "⌄";
+    chips();
+    const size = +filters.size;
+    const items = matching(filters)
       .sort((a, b) =>
         a[sort] == null || b[sort] == null
           ? Number(a[sort] == null) - Number(b[sort] == null)
@@ -253,12 +390,13 @@
               ? a.name.localeCompare(b.name, "ru")
               : a[sort] - b[sort]),
       );
+    $("summary").textContent = (shop.tabs[+filters.tab] ? shop.tabs[+filters.tab] + " · " : "") + "Товаров · " + items.length;
     $("rows").innerHTML =
       items
         .slice((page - 1) * size, page * size)
         .map(
           (p) =>
-            `<tr>${product(p)}<td>${stockRows(p)}<div class="muted">${p.supplier ? esc(p.supplier + ": " + p.stock) : "Без сопоставления"}</div></td><td class="price"><b>${esc(p.label)}</b></td>${step(p)}</tr>`,
+            `<tr>${product(p)}<td class="balance"><div>${stockRows(p)}</div><div class="supplier">${p.supplier ? esc(p.supplier + ": " + p.stock) : "Без сопоставления"}</div></td><td class="price"><b>${esc(p.label)}</b></td>${step(p)}</tr>`,
         )
         .join("") || '<tr><td colspan="4">Товары не найдены</td></tr>';
     bindStockDetails();
@@ -298,16 +436,12 @@
   }
   function basket() {
     const items = shop.products.filter((p) => cart.has(p.key));
-    const total = (fn) =>
-      items.some((p) => fn(p) == null)
-        ? "—"
-        : rub(items.reduce((sum, p) => sum + fn(p) * cart.get(p.key), 0));
     app.innerHTML =
       `<header><div><small>${esc(shop.title)}</small><h1>Корзина</h1></div><button id="back">← К товарам</button></header>` +
       (items.length
         ? `
  <section class="row">${costs ? '<button id="hide">Скрыть себестоимость</button>' : '<form class="row" id="unlock"><input id="pin" type="password" autocomplete="off" required maxlength="4" pattern="[0-9]{4}" inputmode="numeric" placeholder="Код ••••"><button>Показать себестоимость</button></form>'}
- <span id="err" role="alert"></span><div class="right"><h2>Итого · ${total((p) => p.price)}</h2>${costs ? '<div class="muted">Себестоимость · ' + total((p) => costs[p.key]) + "</div>" : ""}</div>
+ <span id="err" role="alert"></span><div class="right"><h2>Итого · ${total(items, (p) => p.price)}</h2>${costs ? '<div class="muted">Себестоимость · ' + total(items, (p) => costs[p.key]) + "</div>" : ""}</div>
  <button id="clear-cart">Очистить корзину</button>
  <button class="black" id="download">↓ Скачать таблицу</button></section>
  <section class="sheet cart"><table><thead><tr><th>Товар</th><th>Цена</th>${costs ? "<th>Себестоимость за шт.</th>" : ""}<th>Количество</th><th>Сумма</th></tr></thead><tbody>${items.map((p) => `<tr>${product(p)}<td data-title="Цена">${esc(p.label)}</td>${costs ? '<td data-title="Себестоимость">' + price(costs[p.key]) + "</td>" : ""}${step(p)}<td data-title="Сумма"><b>${p.price == null ? "—" : rub(p.price * cart.get(p.key))}</b></td></tr>`).join("")}</tbody></table></section>`

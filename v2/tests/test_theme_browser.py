@@ -823,3 +823,35 @@ def test_showcase_stock_and_pages(theme_page, client, db):
     p.select_option("#size", "100")
     expect(p.locator("#rows tr")).to_have_count(21)
     expect(first.locator(".step input")).to_have_value("1")
+
+
+def test_showcase_mobile_filters(theme_page, client, db):
+    from test_showcases import setup_store
+
+    p = theme_page
+    config = setup_store(client, db)
+    result = client.post("/replenishment/showcases", data=config)
+    token = result.headers["location"].split("edit=")[1]
+    client.cookies.clear()
+    p.set_viewport_size({"width": 390, "height": 844})
+    p.goto("http://testserver/showcase#" + token)
+    expect(p.locator("#q")).to_be_visible()
+    expect(p.locator("#rows tr")).to_have_count(2)
+    p.click("#openFilters")
+    p.click("#supplier")
+    p.get_by_role("button", name="Brand", exact=True).click()
+    p.click("#panel header button")
+    expect(p.locator("#rows tr")).to_have_count(2)
+    p.click("#openFilters")
+    p.click("#stock")
+    p.get_by_role("button", name="В наличии", exact=True).click()
+    expect(p.locator("#apply")).to_contain_text("1")
+    p.click("#apply")
+    expect(p.locator("#rows .supplier")).to_have_text("Brand: —")
+    p.click("#openSort")
+    p.get_by_role("button", name="Сначала дешевле").click()
+    p.click("[data-d='1']")
+    expect(p.locator("#cartBar")).to_contain_text("1 500 ₽")
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    p.click("#cartBar")
+    expect(p.locator(".cart .step input")).to_have_value("1")
