@@ -263,3 +263,27 @@ def test_installer_does_not_replace_unmanaged_configuration(deployment):
         access.setup_https("panel.example.org", is_ip=False)
     assert unmanaged.read_text() == "existing configuration"
     assert all("certonly" not in cmd for cmd in deployment)
+
+
+def test_domain_http_guard_survives_failed_first_certificate(deployment, monkeypatch):
+    host = "panel.example.org"
+    challenge = access.NGINX / "ozon-pack-v2-acme.conf"
+
+    def fail_issue(*args):
+        if "certonly" in args:
+            raise subprocess.CalledProcessError(1, args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(access, "run", fail_issue)
+        with pytest.raises(subprocess.CalledProcessError):
+            access.setup_https(host, is_ip=False)
+    guard = challenge.read_text()
+    assert "server_name ~^www[.] ~^[0-9.]+$" in guard
+    assert "return 444;" in guard and "return 308" not in guard
+    access.setup_https(host, is_ip=False)
+    config = challenge.read_text()
+    assert config.startswith(guard)
+    assert 'if ($http_host !~* "^panel[.]example[.]org(:80)?$")' in config
+    assert "return 308 https://panel.example.org$request_uri;" in config
+    access.setup_https("8.8.8.8", is_ip=True)
+    assert "return 444;" not in challenge.read_text()

@@ -120,13 +120,28 @@ def lineage(host: str) -> str:
     return "pack-" + hashlib.sha256(host.encode("ascii")).hexdigest()[:24]
 
 
-def challenge_site(host: str) -> str:
+def http_guard() -> str:
+    # Match before the distribution's default site without claiming default_server
+    # or overriding unrelated named sites. Nginx strips the port before matching.
+    return """server {
+    listen 80;
+    listen [::]:80;
+    server_name ~^www[.] ~^[0-9.]+$ ~^\\[.*\\]$;
+    return 444;
+}
+"""
+
+
+def challenge_site(host: str, *, is_ip: bool) -> str:
+    name = host.replace(".", "[.]")
     return (
         MARKER
+        + ("" if is_ip else http_guard())
         + f"""server {{
     listen 80;
     listen [::]:80;
     server_name {host};
+    if ($http_host !~* "^{name}(:80)?$") {{ return 421; }}
     location ^~ /.well-known/acme-challenge/ {{
         root {WEBROOT};
         default_type text/plain;
@@ -282,10 +297,14 @@ def setup_https(host: str, *, is_ip: bool) -> None:
             raise ValueError(f"Существующий файл {path} не принадлежит установщику панели")
         saved[path] = path.read_text() if path.exists() else None
     try:
-        write_managed(challenge, challenge_site(host))
+        write_managed(challenge, challenge_site(host, is_ip=is_ip))
         run("nginx", "-t")
         run("systemctl", "enable", "--now", "nginx.service")
         run("systemctl", "reload", "nginx.service")
+        # Keep the distribution welcome page blocked on a failed first issuance.
+        # Existing installations always recover their previous host configuration.
+        if not is_ip and saved[challenge] is None and saved[secure] is None:
+            saved[challenge] = MARKER + http_guard()
         target = ["--preferred-profile", "shortlived", "--ip-address", host] if is_ip else ["-d", host]
         run(
             str(CERTBOT),
