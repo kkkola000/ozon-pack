@@ -13,6 +13,7 @@ source "$1"
 v2_commit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 v2_access_helper="$TEST_ROOT/ozon-pack-v2-access.mock.py"
 touch "$v2_access_helper"
+if [[ $CASE == panel_only ]]; then v2_panel_only=1; fi
 if [[ $CASE == domain ]]; then v2_domain=panel.example.org; fi
 v2_checkout="$TEST_ROOT/checkout"
 v2_app="$v2_checkout/v2"
@@ -53,7 +54,7 @@ v2_fake_python() {
         cp -p "$TEST_ROOT/python-stub" .venv/bin/python
     fi
     if [[ $1 == *ozon-pack-v2-access.*.py ]]; then
-        if [[ $CASE == cert_error && $* == *--setup-https* ]]; then return 1; fi
+        if [[ ( $CASE == cert_error || $CASE == configure_local_error ) && $* == *--setup-https* ]]; then return 1; fi
         if [[ $* == *--domain* ]]; then echo panel.example.org; return; fi
         if [[ $CASE == ip_error ]]; then echo 'synthetic address error' >&2; return 1; fi
         printf '%s\n' 203.0.113.10
@@ -146,7 +147,7 @@ curl() {
     record curl "$@"
     [[ $CASE != ready_error || $* != *127.0.0.1:8001/readyz* ]] || return 22
 }
-if [[ $CASE == configure ]]; then
+if [[ $CASE == configure || $CASE == configure_local* ]]; then
     v2_configure_access
 else
     v2_preflight
@@ -178,12 +179,14 @@ def run_installer(tmp_path, case="ok"):
         (tmp_path / "trust/allowed_signers").write_text("original")
     if case == "checkout":
         (tmp_path / "checkout").mkdir()
-    if case == "configure":
+    if case in ("configure", "configure_local", "configure_local_error"):
         app = tmp_path / "checkout" / "v2"
         (app / ".venv" / "bin").mkdir(parents=True)
         (app / ".venv" / "bin" / "python").write_text(PYTHON_STUB)
         (app / ".venv" / "bin" / "python").chmod(0o700)
         (app / ".env.v2").write_text("old-secrets-must-stay\n")
+        if case.startswith("configure_local"):
+            (app / ".env.v2").write_text('PACK_V2_ALLOWED_HOSTS=["127.0.0.1"]\n')
         (tmp_path / "units" / "ozon-pack-v2-web.service").write_text("old-unit-must-stay\n")
     env = {key: value for key, value in os.environ.items() if not key.startswith("PACK_V2_")}
     if case == "inherited_config":
@@ -523,3 +526,42 @@ def test_no_terminal_never_silently_selects_an_ip():
         timeout=5,
     )
     assert result.returncode and "--domain" in result.stderr and "--public-ip" in result.stderr
+
+
+def test_panel_only_skips_network_provisioning(tmp_path):
+    result, trace = run_installer(tmp_path, "panel_only")
+    assert result.returncode == 0, result.stderr
+    for step in (
+        "verify-commit",
+        "--env-file .env.v2 --local-only",
+        "migrate",
+        "create-owner",
+        "setup-updater",
+        "/readyz",
+    ):
+        assert step in trace
+    for step in ("nginx", "ufw", "--setup-https", "--connect-to", "--domain", "--ip "):
+        assert step not in trace
+    assert "setup-https.sh" in result.stdout
+
+
+def test_https_from_loopback_keeps_web_running_during_acme(tmp_path):
+    result, trace = run_installer(tmp_path, "configure_local")
+    assert result.returncode == 0, result.stderr
+    assert "systemctl stop" not in trace
+    assert trace.index("--setup-https") < trace.index("systemctl restart ozon-pack-v2-web.service")
+    assert "create-owner" not in trace and "migrate" not in trace
+
+
+@pytest.mark.parametrize("script,flag", [("install-panel.sh", "--domain"), ("setup-https.sh", "--commit")])
+def test_split_installers_reject_other_stage_options(script, flag):
+    entry = INSTALLER.with_name(script)
+    subprocess.run(["bash", "-n", str(entry)], check=True)
+    assert subprocess.run(["bash", str(entry), flag, "example.org"]).returncode == 2
+
+
+def test_failed_https_after_local_install_can_be_retried(tmp_path):
+    result, trace = run_installer(tmp_path, "configure_local_error")
+    assert result.returncode and "--setup-https" in trace
+    assert "systemctl stop" not in trace and "systemctl restart" not in trace
+    assert "--env-file" not in trace and "generate-env" not in trace

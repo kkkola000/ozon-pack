@@ -74,14 +74,15 @@ def discover_ip() -> str:
     raise ValueError("Не удалось определить внешний IPv4. Укажите --public-ip АДРЕС")
 
 
-def configure(path: Path, address: str) -> None:
-    address = validate_ip(address) if re.fullmatch(r"[0-9.]+", address) else validate_domain(address)
+def configure(path: Path, address: str | None) -> None:
+    if address is not None:
+        address = validate_ip(address) if re.fullmatch(r"[0-9.]+", address) else validate_domain(address)
     if path.is_symlink():
         raise ValueError("Конфигурация не должна быть символической ссылкой")
     original = path.stat()
     # Replace, never append to the old public host list. Loopback is for updater probes only.
     values = {
-        "PACK_V2_ALLOWED_HOSTS": json.dumps([address, "127.0.0.1"]),
+        "PACK_V2_ALLOWED_HOSTS": json.dumps([address, "127.0.0.1"] if address else ["127.0.0.1"]),
         "PACK_V2_ENVIRONMENT": "production",
         "PACK_V2_SECURE_COOKIES": "true",
     }
@@ -339,6 +340,7 @@ def setup_https(host: str, *, is_ip: bool) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Настройка HTTPS для Pack")
     address = parser.add_mutually_exclusive_group()
+    address.add_argument("--local-only", action="store_true")
     address.add_argument("--ip")
     address.add_argument("--domain")
     action = parser.add_mutually_exclusive_group()
@@ -346,6 +348,11 @@ def main() -> int:
     action.add_argument("--setup-https", action="store_true")
     args = parser.parse_args()
     try:
+        if args.local_only:
+            if not args.env_file:
+                parser.error("--local-only требует --env-file")
+            configure(args.env_file, None)
+            return 0
         if args.domain is not None:
             host = validate_domain(args.domain)
         else:

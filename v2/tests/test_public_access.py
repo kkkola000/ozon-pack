@@ -287,3 +287,16 @@ def test_domain_http_guard_survives_failed_first_certificate(deployment, monkeyp
     assert "return 308 https://panel.example.org$request_uri;" in config
     access.setup_https("8.8.8.8", is_ip=True)
     assert "return 444;" not in challenge.read_text()
+
+
+def test_local_stage_then_https_preserves_secrets(tmp_path):
+    env = tmp_path / "env"
+    env.write_text("SECRET=keep\nPACK_V2_SECURE_COOKIES=false\n")
+    cmd = [sys.executable, "-I", str(access.__file__), "--env-file", str(env)]
+    run_python([*cmd, "--local-only"], check=True)
+    assert 'PACK_V2_ALLOWED_HOSTS=["127.0.0.1"]' in env.read_text()
+    assert "PACK_V2_SECURE_COOKIES=true" in env.read_text()
+    assert "PACK_V2_ENVIRONMENT=production" in env.read_text()
+    run_python([*cmd, "--domain", "panel.example.org"], check=True)
+    assert 'PACK_V2_ALLOWED_HOSTS=["panel.example.org", "127.0.0.1"]' in env.read_text()
+    assert "SECRET=keep" in env.read_text()

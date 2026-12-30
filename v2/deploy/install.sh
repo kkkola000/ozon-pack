@@ -15,6 +15,7 @@ v2_pg_version=
 v2_public_ip=
 v2_domain=
 v2_host=
+v2_panel_only=0
 v2_endpoint=()
 v2_web_args='--host 127.0.0.1 --port 8001 --proxy-headers --forwarded-allow-ips 127.0.0.1'
 v2_commit=
@@ -140,6 +141,7 @@ v2_check_web() {
         rm -f -- "$v2_startup_errors"
         fail 'Панель не запустилась. Проверьте: sudo journalctl -u ozon-pack-v2-web -n 80 --no-pager'
     fi
+    if (( v2_panel_only )); then return 0; fi
     printf '\nПроверяем сертификат и страницу входа https://%s/login…\n' "$v2_host"
     curl --noproxy '*' --fail --silent --show-error --output /dev/null --max-time 15 \
         --connect-to "$v2_host:443:127.0.0.1:443" "https://$v2_host/login" || \
@@ -168,9 +170,11 @@ ExecStart=
 ExecStart=$v2_app/.venv/bin/uvicorn pack_v2.bootstrap.app:create_app --factory --env-file $v2_app/.env.v2 $v2_web_args
 UNIT
     chmod 644 "$v2_units_dir/ozon-pack-v2-web.service.d/20-public-access.conf"
-    # Stop serving the old HTTP listener even if validation of the certificate fails.
     systemctl daemon-reload
-    systemctl stop ozon-pack-v2-web.service
+    # Leave the loopback-only first stage running if ACME fails. Stop legacy listeners.
+    if ! grep -Fxq 'PACK_V2_ALLOWED_HOSTS=["127.0.0.1"]' "$v2_app/.env.v2"; then
+        systemctl stop ozon-pack-v2-web.service
+    fi
     v2_enable_https
     "$v2_python" -I "$v2_access_helper" --env-file "$v2_app/.env.v2" "${v2_endpoint[@]}" >/dev/null
     systemctl restart ozon-pack-v2-web.service
@@ -242,9 +246,11 @@ v2_install_updater() { bash "$v2_app/deploy/install_updater.sh" --no-restart; }
 
 v2_install() {
     printf '%s\n' 'Установка отдельной v2. Каталог старой панели /opt/ozon-pack не используется.'
+    local -a web_packages=()
+    if (( ! v2_panel_only )); then web_packages+=(nginx); fi
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        python3 python3-venv git openssh-client curl ca-certificates iproute2 postgresql postgresql-client util-linux sudo nginx
+        python3 python3-venv git openssh-client curl ca-certificates iproute2 postgresql postgresql-client util-linux sudo "${web_packages[@]}"
     v2_find_python
     v2_check_port
     v2_database_preflight
@@ -255,8 +261,12 @@ v2_install() {
     [[ $(git -C "$v2_stage/repo" rev-parse HEAD) == "$v2_commit" ]] || fail 'Полученный выпуск не совпал с утверждённым SHA. Код не запускался.'
     v2_check_release
     if [[ -z $v2_access_helper ]]; then v2_access_helper="$v2_stage/repo/v2/deploy/public_access.py"; fi
-    v2_access_address
-    v2_enable_https
+    if (( v2_panel_only )); then
+        v2_endpoint=(--local-only)
+    else
+        v2_access_address
+        v2_enable_https
+    fi
     mv -T "$v2_stage/repo" "$v2_checkout"
     if [[ $v2_access_helper == "$v2_stage/"* ]]; then v2_access_helper="$v2_app/deploy/public_access.py"; fi
     cd "$v2_app"
@@ -316,6 +326,11 @@ UNIT
     v2_check_web
     systemctl is-active --quiet ozon-pack-v2-web.service
     systemctl is-active --quiet ozon-pack-v2-worker.service
+    if (( v2_panel_only )); then
+        printf '\nv2 установлена. Логин admin. Доступ только через 127.0.0.1:8001.\n'
+        printf 'Из корня проверенной копии репозитория выполните sudo bash v2/deploy/setup-https.sh\n'
+        return 0
+    fi
     printf '\nv2 установлена. Логин: admin. Панель доступна: https://%s\n' "$v2_host"
 
 }
@@ -325,14 +340,22 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     while (( $# )); do
         case "$1" in
             --commit) (( $# >= 2 )) || fail 'После --commit нужен SHA.'; v2_commit=$2; shift 2 ;;
+            --panel-only) v2_panel_only=1; shift ;;
             --configure-access) v2_configure_only=1; shift ;;
             --domain) [[ -n ${2:-} ]] || fail 'После --domain нужен домен'; v2_domain=$2; shift 2 ;;
             --public-ip) [[ -n ${2:-} ]] || fail 'После --public-ip нужен адрес'; v2_public_ip=$2; shift 2 ;;
             *) fail "Неизвестный параметр: $1" ;;
         esac
     done
-    v2_choose_endpoint
+    if (( v2_panel_only )); then
+        [[ -z $v2_domain && -z $v2_public_ip && $v2_configure_only == 0 ]] || fail 'Для HTTPS используйте setup-https.sh.'
+    else
+        v2_choose_endpoint
+    fi
     if (( v2_configure_only )); then
+        v2_require_root
+        exec 9>/run/ozon-pack-v2-https.lock
+        flock -n 9 || fail 'Настройка HTTPS уже выполняется. Дождитесь завершения.'
         v2_configure_access
     else
         v2_preflight
