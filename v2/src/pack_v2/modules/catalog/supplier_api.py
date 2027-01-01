@@ -57,6 +57,8 @@ def view(
     page: int = Query(1, ge=1, le=10000),
 ):
     saved = access(request)
+    if tab == "settings":
+        saved.user.require("purchase_cost")
     if sort == "default":
         sort, direction = "name", "asc"
     catalog = request.app.state.catalog
@@ -176,6 +178,7 @@ def preview(
     header: int = Form(1, ge=0, le=1000),
 ):
     saved = access(request, csrf)
+    saved.user.require("purchase_cost")
     try:
         data, link = source_data(saved, request.app.state.catalog.suppliers, link, file, sid, revision)
         if data is None:
@@ -210,6 +213,7 @@ def save(
     cost: str = Form(""),
 ):
     saved = access(request, csrf)
+    saved.user.require("purchase_cost")
     service = request.app.state.catalog.suppliers
     if not title.strip():
         raise DomainError("Укажите название поставщика")
@@ -373,7 +377,16 @@ def supply_list(
                 item,
                 norm=row.quantity,
                 shortage=display(row.shortage) if row.shortage is not None else None,
-                prices=[(sources[str(line.supplier)].title, line.data)] if line else [(None, {})],
+                prices=[
+                    (
+                        sources[str(line.supplier)].title,
+                        line.data
+                        if user.can("purchase_cost")
+                        else {k: v for k, v in line.data.items() if k != "cost"},
+                    )
+                ]
+                if line
+                else [(None, {})],
             )
         )
     return dict(items=result, pages=pages, page=page, total=total, groups=groups)
@@ -382,6 +395,7 @@ def supply_list(
 @router.get("/norms.xlsx")
 def download_norms(request: Request):
     saved = access(request)
+    saved.user.require("export")
     with request.app.state.db.transaction(saved.user) as tx:
         data = stock_norms.export(tx, saved.user)
     return Response(

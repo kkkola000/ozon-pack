@@ -11,8 +11,10 @@ SECTION_LABELS = {
     "returns": "Возвраты",
     "products": "Товары",
     "reports": "Отчёты",
-    "economics": "Просмотр экономики",
+    "economics": "Прибыль и просмотр экономики",
     "economics_edit": "Редактирование экономики (включает просмотр)",
+    "purchase_cost": "Закупочные цены",
+    "export": "Экспорт таблиц (Excel и CSV)",
     "logs": "Журнал",
     "stickers": "Стикеры",
     "mark_reveal": "Просмотр полных ЧЗ",
@@ -48,10 +50,19 @@ class Principal:
     def can(self, section: str) -> bool:
         if self.role == "owner":
             return True
+        if section == "staff":
+            return self.role == "admin" and self.account_ids != frozenset()
         if section == "settings":
-            return self.role == "admin" and self.account_ids is None
+            return self.role == "admin" and self.account_ids is None and self.warehouse_ids is None
+        if section in ("integrations", "security"):
+            return False
         if section == "printing":
             return True
+        # Economics reports cover the whole company. They cannot be scoped by cabinet or warehouse.
+        if section in ("economics", "economics_edit") and (
+            self.account_ids is not None or self.warehouse_ids is not None
+        ):
+            return False
         if section == "economics" and "economics_edit" in self.sections:
             return True
         return section in self.sections
@@ -66,3 +77,27 @@ class Authenticated:
     user: Principal
     session_id: UUID
     csrf_token: str
+
+
+def may_delegate(actor, role, sections, accounts, warehouses):
+    """Access must be contained in the manager's current permissions, including future scope."""
+    if actor.role == "owner":
+        return True
+    if not actor.can("staff") or role != "packer" or not all(actor.can(s) for s in sections):
+        return False
+    if actor.account_ids is not None and (accounts is None or not set(accounts) <= actor.account_ids):
+        return False
+    return actor.warehouse_ids is None or (warehouses is not None and set(warehouses) <= actor.warehouse_ids)
+
+
+def may_manage(actor, target):
+    return may_delegate(actor, target.role, target.sections, target.account_ids, target.warehouse_ids)
+
+
+def rights_snapshot(user):
+    return {
+        "role": user.role,
+        "sections": sorted(user.sections),
+        "accounts": None if user.account_ids is None else sorted(map(str, user.account_ids)),
+        "warehouses": None if user.warehouse_ids is None else sorted(user.warehouse_ids),
+    }

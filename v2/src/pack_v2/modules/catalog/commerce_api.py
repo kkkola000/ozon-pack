@@ -16,6 +16,7 @@ from fastapi.security import HTTPBasic
 from sqlalchemy import delete, func, select
 from starlette.concurrency import run_in_threadpool
 
+from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.shared.errors import DomainError
 from pack_v2.web.deps import manager
 
@@ -49,7 +50,8 @@ def configure(
     enabled: bool = Form(False),
     price: str = Form(""),
 ):
-    manager(request, csrf)
+    saved = manager(request, csrf)
+    saved.user.require("integrations")
     if not re.fullmatch("[A-Za-z0-9_.-]{1,64}", login) or (
         password and (not password.isascii() or not 16 <= len(password) <= 128)
     ):
@@ -85,6 +87,7 @@ def configure(
             "pending_catalog": None,
             "price": price,
         }
+        tx.add(AuditEvent(actor_id=saved.user.id, kind="commerce_changed", details={"enabled": enabled}))
         tx.execute(delete(CommerceBlock).where(CommerceBlock.source_id == source_id))
     return RedirectResponse(f"/settings?tab=commerce&source={source_id}", 303)
 

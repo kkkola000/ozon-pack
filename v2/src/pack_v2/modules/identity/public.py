@@ -6,15 +6,28 @@ from typing import Annotated
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from pydantic import AfterValidator, Field
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from pack_v2.infrastructure.config import Settings
 from pack_v2.infrastructure.database import Database
+from pack_v2.infrastructure.models import AuditEvent
 from pack_v2.shared.errors import Conflict, DomainError, Forbidden, RateLimited
 
 from . import legacy
 from . import repository as store
-from .domain import MARK_RIGHTS, ROLES, SECTION_LABELS, SECTIONS, Authenticated, Principal, normalize_login
+from .domain import (
+    MARK_RIGHTS,
+    ROLES,
+    SECTION_LABELS,
+    SECTIONS,
+    Authenticated,
+    Principal,
+    may_delegate,
+    normalize_login,
+    rights_snapshot,
+)
+from .models import User
 
 
 def _unique_sections(items: list[str]) -> list[str]:
@@ -66,7 +79,7 @@ class Identity:
             defaults = (
                 {"pack", "orders", "returns"}
                 if row["role"] == "packer"
-                else SECTIONS - {"economics", "economics_edit"} - MARK_RIGHTS
+                else SECTIONS - {"economics", "economics_edit", "purchase_cost", "export"} - MARK_RIGHTS
             )
             sections = frozenset(defaults if row.get("sections") is None else row["sections"])
             sections = sections & SECTIONS
@@ -107,10 +120,24 @@ class Identity:
 
         return dict(tx.execute(select(User.id, User.login).where(User.id.in_(ids))).all())
 
+    def templates(self, actor):
+        from .control import templates
+
+        return templates(self.db, actor)
+
+    def security(self, saved, *, rights_only=False):
+        from .control import overview
+
+        return overview(self.db, saved, self.settings, rights_only=rights_only)
+
     def warehouse_choices(self, actor):
-        actor.require("settings")
+        actor.require("staff")
         with self.db.transaction(actor) as tx:
-            return store.warehouse_choices(tx)
+            return {
+                k: [v for v in rows if actor.warehouse_ids is None or v["key"] in actor.warehouse_ids]
+                for k, rows in store.warehouse_choices(tx).items()
+                if actor.account_ids is None or k in actor.account_ids
+            }
 
     def list_users(self, actor):
         from .staff import listing
@@ -148,16 +175,24 @@ class Identity:
         account_ids=None,
         warehouse_ids=None,
     ) -> Principal:
-        actor.require("settings")
-        if actor.role != "owner" and not sections & MARK_RIGHTS <= actor.sections:
-            raise Forbidden("Назначить эти права ЧЗ может только владелец или сотрудник с такими правами")
-        if actor.role not in {"owner", "admin"} or role == "owner" and actor.role != "owner":
-            raise Forbidden("Недостаточно прав для создания сотрудника")
+        actor.require("staff")
+        if not may_delegate(actor, role, sections, account_ids, warehouse_ids):
+            raise Forbidden("Можно назначить только доступные вам права, кабинеты и склады")
         if role not in ROLES or not sections <= SECTIONS:
             raise DomainError("Неизвестная роль или раздел")
         normalized, hashed = normalize_login(login), _password(password)
         try:
             with self.db.transaction() as tx:
+                tx.execute(text("SELECT pg_advisory_xact_lock(721047226)"))
+                admin = tx.get(User, actor.id, with_for_update=True)
+                if (
+                    not admin
+                    or not admin.active
+                    or not may_delegate(
+                        store.principal(tx, admin), role, sections, account_ids, warehouse_ids
+                    )
+                ):
+                    raise Forbidden("Нет доступа к созданию сотрудника с такими правами")
                 result = store.add_user(
                     tx,
                     login.strip(),
@@ -168,12 +203,21 @@ class Identity:
                     account_ids,
                     warehouse_ids,
                 )
-                store.audit(tx, "user_created", actor.id, result.id)
+                tx.add(
+                    AuditEvent(
+                        kind="user_created",
+                        actor_id=actor.id,
+                        subject_id=result.id,
+                        details={"after": {**rights_snapshot(result), "active": True}},
+                    )
+                )
                 return result
         except IntegrityError as exc:
             raise Conflict("Этот логин уже занят") from exc
 
-    def authenticate(self, login: str, password: str, address: str, previous: str | None) -> str | None:
+    def authenticate(
+        self, login: str, password: str, address: str, previous: str | None, *, mobile: bool = False
+    ) -> str | None:
         try:
             normalized = normalize_login(login)
         except DomainError:
@@ -192,6 +236,8 @@ class Identity:
                 ],
                 self.settings.login_window_seconds,
             )
+            if exceeded:
+                store.audit(tx, "login_limited")
         if exceeded:
             raise RateLimited("Слишком много попыток. Попробуйте позже")
         with self.db.transaction() as tx:
@@ -214,7 +260,12 @@ class Identity:
                 store.revoke(tx, _digest(previous))
             token = secrets.token_urlsafe(32)
             store.add_session(
-                tx, user, _digest(token), secrets.token_urlsafe(32), self.settings.session_hours
+                tx,
+                user,
+                _digest(token),
+                secrets.token_urlsafe(32),
+                self.settings.session_hours,
+                "mobile" if mobile else "web",
             )
             store.audit(tx, "login_succeeded", user.id)
             return token

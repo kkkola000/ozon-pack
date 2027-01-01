@@ -26,9 +26,7 @@ def principal(session: Session, user: User) -> Principal:
         user.role,
         SECTIONS if user.role == "owner" else frozenset(sections),
         accounts,
-        None
-        if user.role in ("owner", "admin") or user.warehouse_ids is None
-        else frozenset(user.warehouse_ids),
+        None if user.role == "owner" or user.warehouse_ids is None else frozenset(user.warehouse_ids),
     )
 
 
@@ -72,8 +70,11 @@ def warehouse_choices(session):
 
 
 def set_warehouses(session, user, values):
-    if user.role in ("owner", "admin") or values is None:
+    if user.role == "owner" or values is None:
         user.warehouse_ids = None
+        return
+    if not values:
+        user.warehouse_ids = []
         return
     session.flush()
     allowed = principal(session, user).account_ids
@@ -166,10 +167,11 @@ def read_session(session: Session, digest: str) -> Authenticated | None:
     return Authenticated(principal(session, user), saved.id, saved.csrf_token)
 
 
-def add_session(session: Session, user: User, digest: str, csrf: str, hours: int) -> None:
+def add_session(session: Session, user: User, digest: str, csrf: str, hours: int, channel: str) -> None:
     session.add(
         LoginSession(
             user_id=user.id,
+            channel=channel,
             token_digest=digest,
             csrf_token=csrf,
             auth_revision=user.auth_revision,

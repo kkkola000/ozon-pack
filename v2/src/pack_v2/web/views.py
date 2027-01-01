@@ -31,6 +31,7 @@ TABS = {
     "commerce": ("Обмен с 1С", ""),
     "returns": ("Возвраты", "Статусы и фоновая загрузка возвратов Ozon."),
     "staff": ("Сотрудники", ""),
+    "security": ("Безопасность", ""),
     "updates": ("Обновление", ""),
 }
 ACCOUNT_STATUSES = {
@@ -83,7 +84,12 @@ def settings_page(
     status: int = 200,
     printing_only: bool = False,
 ):
-    saved.user.require("printing" if printing_only else "settings")
+    if not printing_only and tab in {"staff", "printing"} and saved.user.can("staff"):
+        saved.user.require("staff")
+    elif not printing_only and tab in {"security", "accounts", "commerce"}:
+        saved.user.require("security" if tab == "security" else "integrations")
+    else:
+        saved.user.require("printing" if printing_only else "settings")
     if tab == "updates":
         request.app.state.updates.authorize(saved.user)
     selected = "printing" if printing_only else tab if tab in TABS else "printing"
@@ -97,7 +103,19 @@ def settings_page(
         saved=saved,
         tabs={"printing": TABS["printing"]}
         if printing_only
-        else {key: value for key, value in TABS.items() if key != "updates" or saved.user.role == "owner"},
+        else {
+            key: value
+            for key, value in TABS.items()
+            if saved.user.role == "owner"
+            or key in ("printing", "staff")
+            or (key == "returns" and saved.user.can("settings"))
+        },
+        role_templates=request.app.state.identity.templates(saved.user) if selected == "staff" else [],
+        security=request.app.state.identity.security(
+            saved, rights_only=request.query_params.get("events") == "rights"
+        )
+        if selected == "security"
+        else None,
         printing=request.app.state.printing.settings(saved.user) if selected == "printing" else None,
         commerce=commerce_settings(request.app.state.db) if selected == "commerce" else None,
         return_policy=request.app.state.returns.settings(saved.user) if selected == "returns" else None,
@@ -111,7 +129,7 @@ def settings_page(
         staff_warehouses=request.app.state.identity.warehouse_choices(saved.user)
         if selected == "staff"
         else {},
-        staff_accounts=request.app.state.connections.account_labels(saved.user)
+        staff_accounts=request.app.state.connections.account_labels(saved.user, section="staff")
         if selected == "staff"
         else [],
         title="Настройки",

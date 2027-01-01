@@ -1,14 +1,18 @@
 <section class="panel"><div class="section-heading"><h2>Сотрудники и доступы</h2><button class="btn" type="button" data-staff-add>Добавить сотрудника</button></div><div class="table-scroll"><table><thead><tr><th>Сотрудник</th><th>Роль</th><th>Разделы</th><th>Статус</th><th>Действия</th></tr></thead><tbody>{% for employee in staff %}<tr><td><b>{{ employee.login }}</b>{{ ' · это вы' if employee.id == user.id|string else '' }}</td><td>{{ roles[employee.role] }}</td><td>{{ 'Все разделы' if employee.role == 'owner' else 'Разделов: ' ~ employee.sections|length }}<div class="muted small">{{ 'Все кабинеты' if employee.account_ids is none else 'Кабинетов: ' ~ employee.account_ids|length }}</div></td><td><span class="badge {{ 'ok' if employee.active else '' }}">{{ 'Активен' if employee.active else 'Отключён' }}</span></td><td>{% if employee.editable %}<button class="btn small" type="button" data-staff-edit='{{ employee|tojson }}'>Изменить</button>{% else %}<span class="muted">Только владелец</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div></section>
-<dialog class="staff-dialog" data-staff-dialog><form data-staff-form><div class="section-heading"><h2 data-staff-title>Сотрудник</h2><button class="btn small" type="button" data-staff-close aria-label="Закрыть">×</button></div><label>Логин<input name="login" required maxlength="64" autocomplete="off"></label><label>Пароль<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" placeholder="Оставьте пустым, если не меняется"></label><label>Роль<select name="role" aria-label="Роль">{% for role,label in roles.items() if role != 'owner' or user.role == 'owner' %}<option value="{{ role }}">{{ label }}</option>{% endfor %}</select></label><fieldset><legend>Разделы</legend><div class="staff-access">{% for code,label in sections.items() %}<label><input type="checkbox" name="sections" value="{{ code }}"{% if code in ('mark_reveal', 'mark_reprint') and not user.can(code) %} data-unavailable disabled{% endif %}>{{ label }}</label>{% endfor %}</div></fieldset>
+<dialog class="staff-dialog" data-staff-dialog><form data-staff-form><div class="section-heading"><h2 data-staff-title>Сотрудник</h2><button class="btn small" type="button" data-staff-close aria-label="Закрыть">×</button></div><label>Логин<input name="login" required maxlength="64" autocomplete="off"></label><label>Пароль<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" placeholder="Оставьте пустым, если не меняется"></label><label>Роль<select name="role" aria-label="Роль">{% for role,label in roles.items() if role == 'packer' or user.role == 'owner' %}<option value="{{ role }}">{{ label }}</option>{% endfor %}</select></label><label data-blueprints>Шаблон прав
+<select data-template-picker><option value="">Индивидуальные права</option>
+{% for item in role_templates %}<option value="{{ item.id }}" data-rights='{{ item.sections|tojson }}'>{{ item.title }}</option>{% endfor %}
+</select><span class="muted small">Шаблон заполняет только права. Кабинеты и склады выберите отдельно.</span></label>
+<fieldset><legend>Разделы и действия</legend><div class="staff-access">{% for code,label in sections.items() %}<label><input type="checkbox" name="sections" value="{{ code }}"{% if not user.can(code) %} data-unavailable disabled{% endif %}>{{ label }}</label>{% endfor %}</div></fieldset>
 <fieldset><legend>Доступные кабинеты</legend>
-<label><input type="checkbox" name="all_accounts" checked> Все кабинеты, включая новые</label>
+<label><input type="checkbox" name="all_accounts" {% if user.account_ids is not none %}data-unavailable disabled{% endif %}> Все кабинеты, включая новые</label>
 <div class="staff-access" data-account-list hidden>
 {% for account in staff_accounts %}<label><input type="checkbox" name="account_ids" value="{{ account.id }}">{{ market_title(account.marketplace) }} · {{ account.title }}</label>{% else %}<p class="muted">Кабинеты ещё не добавлены</p>{% endfor %}
 </div>
-<p class="muted small" data-account-notice hidden>Без отметок доступа к кабинетам нет. Управление общими настройками доступно только при доступе ко всем кабинетам.</p>
+<p class="muted small" data-account-notice hidden>Без отметок доступа к кабинетам нет. Общие настройки требуют доступа ко всем кабинетам и складам.</p>
 </fieldset>
 <fieldset data-warehouse-access><legend>Склады</legend>
-<label><input type="checkbox" name="all_warehouses" checked> Все склады, включая новые</label>
+<label><input type="checkbox" name="all_warehouses" {% if user.warehouse_ids is not none %}data-unavailable disabled{% endif %}> Все склады, включая новые</label>
 {% for account in staff_accounts %}
 {% set warehouses = staff_warehouses.get(account.id, []) %}
 {% if warehouses %}
@@ -18,4 +22,31 @@
 </div>
 {% endif %}
 {% endfor %}
-</fieldset><label><input type="checkbox" name="active" checked> Активен</label><p class="muted small">После изменения данных сотруднику нужно войти заново.</p><p class="notice error" data-staff-error hidden role="alert"></p><button class="btn" type="submit">Сохранить</button></form></dialog>
+</fieldset><label><input type="checkbox" name="active" checked> Активен</label><p class="muted small">Изменение прав завершит сеансы сотрудника. Общая экономика требует доступа ко всем кабинетам и складам. Экспорт таблиц не открывает скрытые данные. Для начисления с себестоимостью нужны права на прибыль и закупочные цены.</p><p class="notice error" data-staff-error hidden role="alert"></p><button class="btn" type="submit">Сохранить</button></form></dialog>
+
+{% if user.role=='owner' %}
+<section class="panel">
+  <div class="section-heading"><h2>Шаблоны ролей</h2><button class="btn" type="button" data-template-add>Создать шаблон</button></div>
+  <p class="muted small">Применяются один раз при создании сотрудника. Изменение или удаление шаблона сохраняет права действующих сотрудников.</p>
+  {% for item in role_templates %}
+  <div class="section-heading">
+    <div><b>{{ item.title }}</b><p class="muted small">{% for k in item.sections %}{{ sections[k] }}{{ ", " if not loop.last }}{% else %}Без дополнительных прав{% endfor %}</p></div>
+    <button class="btn small" type="button" data-template-edit='{{ item|tojson }}'>Изменить шаблон</button>
+  </div>
+  {% endfor %}
+</section>
+<dialog class="staff-dialog" data-template-dialog>
+  <form data-template-form>
+    <div class="section-heading"><h2>Шаблон прав</h2><button type="button" class="btn small" data-template-close aria-label="Закрыть шаблон">×</button></div>
+    <label>Название<input name="title" maxlength="80" required placeholder="Например, менеджер склада"></label>
+    <fieldset><legend>Права сотрудника</legend><div class="staff-access">
+    {% for k,label in sections.items() %}<label><input type="checkbox" name="rights" value="{{ k }}">{{ label }}</label>{% endfor %}
+    </div></fieldset>
+    <p class="notice error" role="alert" hidden></p>
+    <div class="section-heading">
+      <button class="btn primary" type="submit">Сохранить шаблон</button>
+      <button class="btn" type="button" data-template-remove>Удалить шаблон</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}

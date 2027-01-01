@@ -2,7 +2,7 @@ import json
 from io import BytesIO
 
 import httpx
-from conftest import login
+from conftest import PASSWORD, login
 from openpyxl import load_workbook
 from test_catalog import setup_catalog as setup_catalog
 
@@ -137,6 +137,53 @@ def test_price_report(client, db, owner, setup_catalog, monkeypatch):
     monkeypatch.setattr(remote, "handle", lambda req: httpx.Response(403, json={}))
     html = client.post(page + "/load", data=body).text
     assert "403" in html and "ABC-1" in html
+
+
+def test_purchase_price_export_is_independent_of_profit(
+    client, db, owner, identity, setup_catalog, monkeypatch
+):
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from pack_v2.modules.reports.models import OzonPrice
+
+    _, connections, account, _ = setup_catalog
+    monkeypatch.setattr(client.app.state, "connections", connections)
+    with db.transaction(owner) as tx:
+        tx.add(
+            OzonPrice(
+                account_id=account,
+                product_id="1",
+                article="TEST",
+                name="Test",
+                loaded_at=datetime.now(UTC),
+                values_json={"currency": "RUB", "price": "150", "customer_price": "149"},
+            )
+        )
+    calls = []
+
+    def lookup(tx, aid):
+        calls.append(aid)
+        return lambda *_: (Decimal("93.75"), "")
+
+    monkeypatch.setattr(client.app.state.catalog, "purchase_lookup", lookup)
+    page = "/reports/prices"
+    url = f"{page}/excel?account_id={account}"
+    for who, extra in (("normal", set()), ("buyer", {"purchase_cost"}), ("analyst", {"economics"})):
+        identity.create_user(owner, who, PASSWORD, "packer", frozenset({"reports", "export"} | extra))
+        client.cookies.clear()
+        login(client, who)
+        calls.clear()
+        html = client.get(page).text
+        response = client.get(url)
+        assert response.status_code == 200
+        sheet = load_workbook(BytesIO(response.content)).active
+        assert ("93,75 ₽" in html) == (who == "buyer")
+        assert ("Себестоимость" in [cell.value for cell in sheet[1]]) == (who == "buyer")
+        assert (sheet["M2"].value == 93.75) == (who == "buyer")
+        assert bool(calls) == (who == "buyer")
+        assert client.get(url + "&net=1").status_code == 403
+        assert client.get(page + "?net=1").status_code == 403
 
 
 def test_fee_ranges():

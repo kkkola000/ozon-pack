@@ -66,6 +66,7 @@ class MatchingTable:
         return {k: card[k] for k in ("id", "revision", "product_id", "product_revision")}
 
     def export(self, actor, *, account_ids=(), market="all", query=""):
+        actor.require("export")
         self._authorize(actor)
         if (
             market not in ("all", "ozon", "yandex", "avito", "wildberries")

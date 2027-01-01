@@ -44,6 +44,9 @@ def test_staff_ui_creates_and_updates_without_losing_sections(page, client):
     browser.get_by_role("button", name="Добавить сотрудника", exact=True).click()
     dialog = browser.locator("[data-staff-dialog]")
     dialog.get_by_label("Логин", exact=True).fill("browser-operator")
+    expect(dialog.locator("[name=all_accounts]")).not_to_be_checked()
+    dialog.locator("[name=all_accounts]").check()
+    dialog.get_by_role("checkbox", name="Сборка", exact=True).check()
     dialog.locator("[name=all_warehouses]").uncheck()
     dialog.locator("[name=warehouse_ids]").first.check()
     dialog.get_by_label("Пароль", exact=True).fill(PASSWORD)
@@ -57,6 +60,34 @@ def test_staff_ui_creates_and_updates_without_losing_sections(page, client):
     dialog.get_by_role("button", name="Сохранить", exact=True).click()
     expect(browser.get_by_role("row").filter(has_text="browser-operator")).to_contain_text("Отключён")
     browser.screenshot(path="/tmp/ozon-pack-v2-staff.png", full_page=True)
+
+
+def test_template_picker_and_security_history(page):
+    browser, _ = page
+    browser.goto("http://testserver/settings?tab=staff")
+    browser.locator("[data-template-add]").click()
+    template = browser.locator("[data-template-dialog]")
+    template.locator("[name=title]").fill("Смена склада")
+    template.locator("[name=rights][value=orders]").check()
+    template.locator("[type=submit]").click()
+    expect(browser.locator("[data-template-edit]")).to_be_visible()
+    browser.locator("[data-staff-add]").click()
+    form = browser.locator("[data-staff-dialog]")
+    form.locator("[data-template-picker]").select_option(label="Смена склада")
+    expect(form.locator("[name=sections][value=orders]")).to_be_checked()
+    expect(form.locator("[name=sections][value=export]")).not_to_be_checked()
+    expect(form.locator("[name=all_accounts]")).not_to_be_checked()
+    form.locator("[name=sections][value=orders]").uncheck()
+    form.locator("[data-staff-close]").click()
+    browser.goto("http://testserver/settings?tab=security")
+    expect(browser.get_by_text("Текущий сеанс", exact=True)).to_be_visible()
+    browser.get_by_role("link", name="Изменения прав", exact=True).click()
+    browser.wait_for_url("**/settings?tab=security&events=rights")
+    expect(browser.get_by_text("Вход выполнен", exact=True)).to_have_count(0)
+    event = browser.get_by_role("row").filter(has_text="Шаблон создан").first
+    event.locator("summary").click()
+    expect(event).to_contain_text("Смена склада")
+    expect(event).to_contain_text("Заказы")
 
 
 def test_bulk_ui_recovers_refusal_and_preserves_command_after_network_loss(page, operations, owner):

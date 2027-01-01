@@ -83,7 +83,7 @@ from pack_v2.web.views import render
 
 from .models import load_models
 
-SCHEMA_REVISION = "0050_select_rates"
+SCHEMA_REVISION = "0051_staff_rights"
 
 
 def create_app(

@@ -21,7 +21,7 @@ from .crypto import SecretBox
 PRIVATE = Path("/var/lib/ozon-pack-v2/private")
 NATIVE = "ozon_pack_v2"
 ENCRYPTED = {
-    "credentials": ["account_secrets.ciphertext"],
+    "credentials": ["account_secrets.ciphertext", "suppliers.link"],
     "orders": ["shipments.encrypted_delivery", "order_operations.encrypted_confirmation"],
     "marking": ["marking_units.encrypted_code"],
     "instances": [

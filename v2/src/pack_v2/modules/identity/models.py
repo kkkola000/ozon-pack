@@ -35,7 +35,7 @@ class UserSection(Base):
     __tablename__ = "user_sections"
     __table_args__ = (
         CheckConstraint(
-            "section IN ('pack','orders','returns','products','reports','logs','stickers','economics','economics_edit','mark_reveal','mark_reprint')",
+            "section IN ('pack','orders','returns','products','reports','logs','stickers','economics','economics_edit','mark_reveal','mark_reprint','purchase_cost','export')",
             name="section",
         ),
     )
@@ -48,6 +48,7 @@ class UserSection(Base):
 class LoginSession(Record, Base):
     __tablename__ = "sessions"
     user_id: Mapped[UUID] = mapped_column(ForeignKey("pack_v2.users.id"), index=True)
+    channel: Mapped[str] = mapped_column(String(12), server_default="unknown")
     token_digest: Mapped[str] = mapped_column(String(64), unique=True)
     csrf_token: Mapped[str] = mapped_column(String(64))
     auth_revision: Mapped[int] = mapped_column(Integer)
@@ -60,3 +61,11 @@ class LoginBudget(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int] = mapped_column(Integer)
+
+
+class StaffTemplate(Record, Base):
+    __tablename__ = "staff_templates"
+    title: Mapped[str] = mapped_column(String(80))
+    normalized: Mapped[str] = mapped_column(String(160), unique=True)
+    sections: Mapped[list[str]] = mapped_column(JSONB)
+    revision: Mapped[int] = mapped_column(default=0, server_default="0")

@@ -30,7 +30,7 @@
     try{sessionStorage.setItem(successKey,String(result.changed_groups));}catch(_){}
     location.reload();
   }
-  root.querySelector('[data-matching-export]').addEventListener('click',async event=>{
+  root.querySelector('[data-matching-export]')?.addEventListener('click',async event=>{
     event.preventDefault();if(exporting)return;exporting=true;
     const link=event.currentTarget,node=root.querySelector('[data-matching-export-message]');link.setAttribute('aria-busy','true');
     try{

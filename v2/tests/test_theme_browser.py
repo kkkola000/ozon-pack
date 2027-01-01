@@ -1,7 +1,6 @@
 """Real-page geometry checks for the approved monochrome theme and portrait photos."""
 
 import shutil
-from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -130,7 +129,7 @@ def test_all_lists_apply_selected_filters_without_find(filter_page):
     cases = [
         ("/orders", "account_id", None),
         ("/products", "market", "ozon"),
-        ("/returns", "day", None),
+        ("/returns", "q", "Возврат"),
         ("/reports/shipped", "account_id", None),
         ("/reports/returns", "account_id", None),
         ("/reports/stickers", "account_id", None),
@@ -142,22 +141,28 @@ def test_all_lists_apply_selected_filters_without_find(filter_page):
         form = page.locator("form[data-auto-filters]")
         expect(form).to_have_count(1)
         field = form.locator(f"[name={name}]")
-        if name == "day":
-            value = (date.fromisoformat(field.input_value()) - timedelta(days=1)).isoformat()
+        if name == "q":
+            day = form.locator("[name=day]").input_value()
         elif value is None:
             value = field.locator("option").nth(1).get_attribute("value")
-        with page.expect_response(
-            lambda response, path=path: (
-                response.request.is_navigation_request()
-                and response.request.method == "GET"
-                and urlparse(response.url).path == path
-            )
+        # Wait for the new document, including the redirect after a sticker search.
+        with (
+            page.expect_event("load"),
+            page.expect_response(
+                lambda response, path=path: (
+                    response.request.is_navigation_request()
+                    and response.request.method == "GET"
+                    and urlparse(response.url).path == path
+                )
+            ),
         ):
-            if name == "day":
+            if name == "q":
                 field.fill(value)
             else:
                 field.select_option(value)
         expect(field).to_have_value(value)
+        if name == "q":
+            assert parse_qs(urlparse(page.url).query)["day"] == [day]
         if path != "/reports/stickers":
             assert parse_qs(urlparse(page.url).query)[name] == [value]
 
@@ -531,8 +536,16 @@ def test_manual_supplier_picker(theme_page, db):
     page.goto("http://testserver/replenishment?tab=match")
     page.get_by_role("button", name="Выбрать вручную").click()
     dialog = page.locator("[data-supplier-picker]")
-    dialog.locator("input").fill("LOCAL-123")
-    dialog.get_by_role("button", name="Мой товар · LOCAL-123").click(timeout=5000)
+    with page.expect_response(
+        lambda response: (
+            urlparse(response.url).path == "/api/v2/catalog/warehouse"
+            and parse_qs(urlparse(response.url).query).get("q") == ["LOCAL-123"]
+        )
+    ) as result:
+        dialog.locator("input").fill("LOCAL-123")
+    assert result.value.ok
+    expect(dialog.locator("[role=status]")).to_contain_text("Найдено", timeout=15000)
+    dialog.get_by_role("button", name="Мой товар · LOCAL-123").click()
     expect(page.locator("select[name=target] option:checked")).to_have_text("Мой товар · LOCAL-123")
     page.get_by_role("button", name="Сопоставить", exact=True).click()
     expect(page.locator("[data-find-product]")).to_have_count(0)

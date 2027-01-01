@@ -492,7 +492,8 @@ def test_settings_admin_without_products_can_check_sync_status_but_cannot_read_c
     login(client, "settings-only")
     assert client.get("/api/v2/catalog/sync").status_code == 200
     assert client.get("/products").status_code == 403
-    assert client.get("/settings?tab=accounts").status_code == 200
+    assert client.get("/settings?tab=accounts").status_code == 403
+    assert client.get("/settings?tab=staff").status_code == 200
 
 
 def test_article_rename_replaces_current_reference_without_changing_card_identity(setup_catalog, owner, db):

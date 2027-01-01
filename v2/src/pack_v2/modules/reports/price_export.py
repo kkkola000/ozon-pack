@@ -8,7 +8,7 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 
-def workbook(rows, *, net=False):
+def workbook(rows, *, net=False, include_cost=False):
     book = Workbook(write_only=True)
     sheet = book.create_sheet("Цены и комиссии")
     sheet.freeze_panes = "B2"
@@ -36,6 +36,10 @@ def workbook(rows, *, net=False):
         sheet.column_dimensions["O"].width = 16
         for letter in "GHIJKMN":
             sheet.column_dimensions[letter].width = 38
+
+    elif include_cost:
+        headers.append("Себестоимость")
+        sheet.column_dimensions["M"].width = 20
 
     def cell(value, header=False):
         if isinstance(value, str):
@@ -73,6 +77,8 @@ def workbook(rows, *, net=False):
         data.append(", ".join(partial))
         if net:
             data.extend([cost if cost is not None else "—", reason, vat if vat is not None else "—"])
+        elif include_cost:
+            data.append(cost if cost is not None else "—")
         cells = [cell(value) for value in data]
         if customer is not None:
             currency = values.get("customer_currency", values.get("currency"))

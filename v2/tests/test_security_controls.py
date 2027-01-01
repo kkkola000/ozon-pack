@@ -92,7 +92,13 @@ def test_staff_limits_and_sessions(client, owner, identity):
     assert rights == list(SECTION_LABELS) and len(rights) == len(SECTIONS) >= 9
     base = "/api/v2/users"
     for length in (7, 8, 9, len(rights)):
-        payload = {"login": f"employee{length}", "password": PASSWORD, "sections": rights[:length]}
+        payload = {
+            "login": f"employee{length}",
+            "password": PASSWORD,
+            "sections": rights[:length],
+            "account_ids": None,
+            "warehouse_ids": None,
+        }
         created = client.post(base, headers=csrf, json=payload)
         assert created.status_code == 201 and set(created.json()["sections"]) == set(rights[:length])
     url = base + "/" + created.json()["id"]
@@ -132,7 +138,11 @@ def test_recovery_checks_every_encrypted_column_once():
     }
     configured = [field for fields in ENCRYPTED.values() for field in fields]
     assert set(ENCRYPTED) == set(PURPOSES)
-    assert set(configured) == binary and len(configured) == len(binary)
+    # In-flight XML fragments are plain input, not a SecretBox payload.
+    plain = {"commerce_blocks.data"}
+    assert set(configured).isdisjoint(plain)
+    assert set(configured) | plain == binary
+    assert len(configured) == len(set(configured))
 
 
 def test_keyring_legacy_rotation_and_isolation(settings, tmp_path):
@@ -274,14 +284,18 @@ def test_actual_restore_and_wrong_key_stop(native_admin, settings, tmp_path):
         with TestClient(create_app(config)) as client:
             actor = client.app.state.identity.bootstrap_owner("admin", PASSWORD)
             client.app.state.connections.create(actor, "demo", "0054321", SecretStr(KEY))
-        dump = _restore_test(config, source, tmp_path)
+        # pg_dump needs the Unix socket directory and port as separate arguments.
+        tools_url = source
+        if not source.host and str(source.query.get("host", "")).startswith("/"):
+            tools_url = source.set(host=source.query["host"], port=int(source.query.get("port", "5432")))
+        dump = _restore_test(config, tools_url, tmp_path)
         assert dump.stat().st_size and dump.stat().st_mode & 0o077 == 0
         consume_receipt(dump.stem, SCHEMA_REVISION, tmp_path)
         with pytest.raises(DomainError):
             consume_receipt(dump.stem, SCHEMA_REVISION, tmp_path)
         wrong = config.model_copy(update={"encryption_key": SecretStr(Fernet.generate_key().decode())})
         with pytest.raises(DomainError):
-            _restore_test(wrong, source, tmp_path)
+            _restore_test(wrong, tools_url, tmp_path)
         with psycopg.connect(source.render_as_string(hide_password=False)) as live:
             assert live.execute("SELECT count(*) FROM pack_v2.users").fetchone() == (1,)
         with psycopg.connect(source.set(database=scratch).render_as_string(hide_password=False)) as check:
@@ -290,6 +304,55 @@ def test_actual_restore_and_wrong_key_stop(native_admin, settings, tmp_path):
         for database in created:
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(database)))
         admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(name)))
+
+
+def test_admin_scoped_staff_with_runtime_role(setup_orders, owner, identity, db, limited_role):
+    orders, _, connections, account, _ = setup_orders
+    second = connections.create(owner, "OTHER", "999999", SecretStr(KEY))
+    execute(orders, owner, account, db)
+    key = f"{account}:id:4001"
+    rights = frozenset({"orders"})
+    identity.create_user(owner, "local-admin", PASSWORD, "admin", rights, [account], [key])
+    identity.create_user(owner, "other-team", PASSWORD, "packer", rights, [second], [])
+    identity.create_user(owner, "all-stores", PASSWORD, "packer", rights, [account], None)
+    with TestClient(create_app(limited_role), follow_redirects=False) as c:
+        login(c, "local-admin")
+        headers = {"x-csrf-token": c.get("/api/v2/me").json()["csrf"]}
+        page = c.get("/settings?tab=staff")
+        assert page.status_code == 200 and "OTHER" not in page.text and key in page.text
+        assert c.get("/api/v2/users").json() == []
+        user = dict(
+            login="local-staff",
+            role="packer",
+            sections=["orders"],
+            account_ids=[str(account)],
+            warehouse_ids=[key],
+        )
+        for extra in (
+            {"account_ids": None},
+            {"warehouse_ids": None},
+            {"role": "admin"},
+            {"sections": ["export"]},
+            {"account_ids": [str(second)]},
+        ):
+            assert (
+                c.post(
+                    "/api/v2/users", json={**user, **extra, "password": PASSWORD}, headers=headers
+                ).status_code
+                == 403
+            )
+        created = c.post("/api/v2/users", json={**user, "password": PASSWORD}, headers=headers)
+        assert created.status_code == 201
+        uid = created.json()["id"]
+        assert [x["id"] for x in c.get("/api/v2/users").json()] == [uid]
+        edit = {**user, "revision": 0, "active": True}
+        assert (
+            c.patch(f"/api/v2/users/{uid}", json={**edit, "warehouse_ids": None}, headers=headers).status_code
+            == 403
+        )
+        assert (
+            c.patch(f"/api/v2/users/{uid}", json={**edit, "sections": []}, headers=headers).status_code == 200
+        )
 
 
 def test_warehouse_scope_same_account_and_same_external_id(setup_orders, owner, identity, db, limited_role):

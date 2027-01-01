@@ -24,6 +24,8 @@ def test_native_login_keeps_web_session_and_never_echoes_password(owner, client)
     assert client.cookies.get(COOKIE) == browser
     assert client.app.state.identity.current(browser)
     assert client.app.state.identity.current(data["session_token"])
+    sessions = client.app.state.identity.security(client.app.state.identity.current(browser))["sessions"]
+    assert {s["channel"] for s in sessions} == {"Браузер", "Мобильное приложение"}
     assert (
         client.post("/api/v2/mobile/login", json={"login": "admin", "password": "wrong"}).status_code == 401
     )

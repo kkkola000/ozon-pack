@@ -12,7 +12,7 @@
       <button class="btn" type="button" title="Excel с тарифами Ozon Селект для выбранного кабинета">Загрузить комиссии</button>
     </form>
     {% endif %}
-    {% if total %}<a class="btn" href="/reports/prices/excel?account_id={{ account.id }}&amp;q={{ q|urlencode }}{% if net %}&amp;net=1{% endif %}">{{ icon('download') }} Скачать Excel</a>{% endif %}
+    {% if total and user.can("export") %}<a class="btn" href="/reports/prices/excel?account_id={{ account.id }}&amp;q={{ q|urlencode }}{% if net %}&amp;net=1{% endif %}">{{ icon('download') }} Скачать Excel</a>{% endif %}
     <form action="/reports/prices/load" method="post">
     {% if net %}<input type="hidden" name="net" value="1">{% endif %}
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="account_id" value="{{ account.id }}">
@@ -35,12 +35,13 @@
 <div class="section-heading price-meta"><span class="muted small" id="price-count">Товаров · {{ total }}{% if rate_count %} · Тарифов Селект · {{ rate_count }} · Применено в кабинете · {{ matched_count }}{% endif %}</span><span class="muted small" id="price-time">{% if loaded %}Обновлено {{ msk(loaded) }} МСК{% endif %}</span></div>
 <section class="panel price-report"><div class="table-scroll"><table>
 {% set heading='Начисление' if net else 'Комиссия' %}
-<thead><tr><th>Товар</th><th>Цена без акций</th><th>Цена покупателя</th><th>{{ heading }} FBS</th><th>{{ heading }} FBO</th><th>{{ heading }} realFBS</th></tr></thead>
+<thead><tr><th>Товар</th><th>Цена без акций</th><th>Цена покупателя</th>{% if not net and user.can('purchase_cost') %}<th>Себестоимость</th>{% endif %}<th>{{ heading }} FBS</th><th>{{ heading }} FBO</th><th>{{ heading }} realFBS</th></tr></thead>
 <tbody>{% for row in rows %}{% set v=row.values_json %}
 <tr><td><strong>{{ row.name or row.article }}</strong><div class="muted small">{{ row.article if row.name else '' }}{{ ' · ' if row.name else '' }}ID {{ row.product_id }}{% if v.get("select_rates") %} · Селект{% endif %}</div></td>
 <td><strong>{{ fmt(v.price,v.currency) }}</strong></td>
 <td>{{ fmt(v.get('customer_price'),v.get('customer_currency',v.currency)) }}{% if v.get("from_1c") %} <span class="muted small">1С</span>{% endif %}</td>
 {% set cost=purchases.get(row.product_id,(none,))[0] %}
+{% if not net and user.can('purchase_cost') %}<td>{{ fmt(cost,'RUB') }}</td>{% endif %}
 {% for scheme,title in [('fbs','FBS'),('fbo','FBO'),('rfbs','realFBS')] %}
 {% set fee=fee_details(v,scheme,cost,net) %}
 <td>{% if fee %}

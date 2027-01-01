@@ -191,6 +191,6 @@ class CreateUser(BaseModel, extra="forbid"):
     login: str = Field(min_length=1, max_length=64)
     password: SecretStr
     role: str = "packer"
-    sections: SectionList = Field(default_factory=lambda: ["pack", "orders", "returns"])
-    warehouse_ids: list[str] | None = Field(default=None, max_length=3000)
-    account_ids: list[UUID] | None = Field(default=None, max_length=300)
+    sections: SectionList = Field(default_factory=list)
+    warehouse_ids: list[str] | None = Field(default_factory=list, max_length=3000)
+    account_ids: list[UUID] | None = Field(default_factory=list, max_length=300)

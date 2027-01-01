@@ -153,25 +153,26 @@ def customer_rows(rows, catalog, tx, account_id):
         yield row
 
 
-def export_rows(rows, lookup):
+def export_rows(rows, lookup, *, net):
     for row in rows:
         cost, reason = purchase(row, lookup)
         fees = {
-            title: fee_details(row.values_json, scheme, cost, net=lookup is not None)
+            title: fee_details(row.values_json, scheme, cost, net=net)
             for title, scheme in (("FBS", "fbs"), ("FBO", "fbo"), ("realFBS", "rfbs"))
         }
         yield row, fees, cost, reason, customer_vat(row.values_json) if lookup else None
 
 
 def check_cost_access(user):
-    user.require("settings")
-    user.require("products")
+    user.require("purchase_cost")
+    user.require("economics")
 
 
 @router.get(PAGE + "/excel")
 def export_prices(request: Request, account_id: UUID, net: bool = False, q: str = Query("", max_length=160)):
     state = request.app.state
     user = current(request).user
+    user.require("export")
     if net:
         check_cost_access(user)
     user.require_account(account_id)
@@ -179,10 +180,11 @@ def export_prices(request: Request, account_id: UUID, net: bool = False, q: str 
         raise DomainError("Выберите активный кабинет Ozon")
     stmt = filtered_prices(select(OzonPrice).where(OzonPrice.account_id == account_id), q.strip())
     with state.db.transaction(user) as tx:
-        lookup = state.catalog.purchase_lookup(tx, account_id) if net else None
+        include_cost = user.can("purchase_cost")
+        lookup = state.catalog.purchase_lookup(tx, account_id) if include_cost else None
         rows = tx.scalars(stmt.execution_options(yield_per=500))
         rows = customer_rows(rows, state.catalog, tx, account_id)
-        content = workbook(export_rows(rows, lookup), net=net)
+        content = workbook(export_rows(rows, lookup, net=net), net=net, include_cost=include_cost)
     return Response(
         content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -246,7 +248,7 @@ def display(request, saved, account_id, q="", page=1, error=None, net=False):
             page = min(page, pages)
             rows = list(tx.scalars(stmt.limit(size).offset((page - 1) * size)))
             rows = list(customer_rows(rows, state.catalog, tx, account.id))
-            if net and rows:
+            if saved.user.can("purchase_cost") and rows:
                 lookup = state.catalog.purchase_lookup(tx, account.id)
                 purchases = {r.product_id: purchase(r, lookup) for r in rows}
     return render(
@@ -256,7 +258,7 @@ def display(request, saved, account_id, q="", page=1, error=None, net=False):
         title="Цены и комиссии",
         active_tab="prices",
         net=net,
-        can_net=saved.user.can("products") and saved.user.can("settings"),
+        can_net=saved.user.can("purchase_cost") and saved.user.can("economics"),
         purchases=purchases,
         accounts=accounts,
         account=account,

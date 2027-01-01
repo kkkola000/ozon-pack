@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from pack_v2.web.deps import check_csrf, current
 
+from . import control
 from .public import SectionList
 
 
@@ -18,6 +19,20 @@ class EditUser(BaseModel):
     account_ids: list[UUID] | None = Field(default=None, max_length=300)
     active: bool = Field(strict=True)
     password: SecretStr | None = None
+
+
+class TemplateInput(BaseModel, extra="forbid"):
+    id: UUID | None = None
+    revision: int | None = Field(default=None, ge=0, strict=True)
+    title: str = Field("", max_length=80)
+    sections: SectionList = Field(default_factory=list)
+    remove: bool = Field(False, strict=True)
+
+
+class RevokeInput(BaseModel, extra="forbid"):
+    session_id: UUID | None = None
+    user_id: UUID | None = None
+    all_others: bool = Field(False, strict=True)
 
 
 def build_router():
@@ -43,5 +58,17 @@ def build_router():
             account_ids=payload.account_ids if "account_ids" in payload.model_fields_set else ...,
             password=payload.password.get_secret_value() if payload.password else None,
         )
+
+    @router.post("/api/v2/staff-templates")
+    def templates(request: Request, payload: TemplateInput):
+        saved = current(request)
+        check_csrf(saved, request.headers.get("x-csrf-token", ""))
+        return control.change_template(request.app.state.db, saved.user, payload)
+
+    @router.post("/api/v2/security/revoke")
+    def revoke(request: Request, payload: RevokeInput):
+        saved = current(request)
+        check_csrf(saved, request.headers.get("x-csrf-token", ""))
+        return control.revoke(request.app.state.db, saved, payload)
 
     return router

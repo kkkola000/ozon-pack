@@ -4,7 +4,7 @@
 <section class="products-page supply">
   <div class="section-heading products-heading">
     <div><p class="eyebrow">Товары и поставщики</p><h1>Пополнение запасов</h1></div>
-    <a class="btn {{ 'primary' if tab in ('settings','norms','showcases') }}" href="{{ url('settings',sid) }}">Настройки</a>
+    <a class="btn {{ 'primary' if tab in ('settings','norms','showcases') }}" href="{{ url('settings',sid) if user.can('purchase_cost') else url('norms') }}">Настройки</a>
   </div>
   <nav class="tabs products-tabs">
     <a class="tab {{ 'active' if tab=='list' }}" href="{{ url('list',sid) }}">Номенклатура</a>
@@ -13,9 +13,9 @@
   </nav>
   {% if tab in ('settings','norms','showcases') %}
   <nav class="catalog-actions products-actions" aria-label="Настройки пополнения">
-    <a class="btn {{ 'primary' if tab=='settings' }}" href="{{ url('settings',sid) }}">Поставщики</a>
+    {% if user.can("purchase_cost") %}<a class="btn {{ 'primary' if tab=='settings' }}" href="{{ url('settings',sid) }}">Поставщики</a>{% endif %}
     <a class="btn {{ 'primary' if tab=='norms' }}" href="{{ url('norms') }}">Нормативы запасов</a>
-    {% if user.account_ids is none and user.warehouse_ids is none %}<a class="btn {{ 'primary' if tab=='showcases' }}" href="{{ url('showcases') }}">Витрина</a>{% endif %}
+    {% if user.account_ids is none and user.warehouse_ids is none and user.can('purchase_cost') and user.can('export') %}<a class="btn {{ 'primary' if tab=='showcases' }}" href="{{ url('showcases') }}">Витрина</a>{% endif %}
   </nav>
   {% endif %}
   {% if tab=='showcases' %}
@@ -23,7 +23,7 @@
   {% elif tab=='norms' %}
   <section class="panel">
     <div class="section-heading"><h2>Нормативы запасов</h2>
-      <a class="btn" href="/replenishment/norms.xlsx">Скачать Excel</a>
+      {% if user.can('export') %}<a class="btn" href="/replenishment/norms.xlsx">Скачать Excel</a>{% endif %}
     </div>
     <p class="muted small">Заполните столбец «Норматив, шт.» целыми числами. Пустая ячейка удалит норматив товара.</p>
     <form class="catalog-filters" method="post" enctype="multipart/form-data" action="/replenishment/norms">
@@ -176,7 +176,7 @@
         </td>
         <td class="supply-price">
           <strong>Цена: {{ money(line.get("price")) }}</strong>
-          <div class="muted">Себестоимость: {{ money(line.get("cost")) }}</div>
+          {% if user.can('purchase_cost') %}<div class="muted">Себестоимость: {{ money(line.get("cost")) }}</div>{% endif %}
         </td>
       </tr>
       {% endfor %}

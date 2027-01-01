@@ -214,6 +214,7 @@ class Reports:
             }
 
     def csv(self, actor, *, day=None, account_id=None):
+        actor.require("export")
         output = io.StringIO(newline="")
         writer = csv.writer(output, delimiter=";")
         writer.writerow(

@@ -29,6 +29,7 @@
   {% if user and (active_tab in ('pack','returns') or selected|default('') == 'printing') %}<script src="/static-v2/scan-feedback.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab in ('returns','reports') %}<script src="/static-v2/returns.js?v={{ version }}" defer></script>{% endif %}
   {% if active_tab=='returns' %}<script src="/static-v2/returns-workspace.js?v={{ version }}" defer></script>{% endif %}
+  {% if selected|default('') == 'security' %}<script src="/static-v2/security.js?v={{ version }}" defer></script>{% endif %}
   {% if selected|default('') == 'staff' %}<script src="/static-v2/staff.js?v={{ version }}" defer></script>{% endif %}
   {% if user and (active_tab in ('pack','stickers','returns','reports') or selected|default('') == 'printing') %}<script src="/static-v2/printing.js?v={{ version }}" defer></script>{% endif %}
   {% if printing|default(false) == true or active_tab in ('pack','returns','reports') %}<script src="/static-v2/document-print.js?v={{ version }}" defer></script>{% endif %}
@@ -79,7 +80,7 @@
         <span class="mobile-account-label">{{ user.login }} {{ icon('chevron') }}</span>
       </summary>
       <div class="menu-list"><div class="account-caption"><b>{{ user.login }}</b><span>{{ roles[user.role] }}</span></div>
-        <a href="{{ '/settings' if user.can('settings') else '/settings/printing' }}" {% if active_tab == 'settings' %}aria-current="page"{% endif %}>{{ icon('settings') }} Настройки</a>
+        <a href="{{ '/settings' if user.can('settings') else '/settings?tab=staff' if user.can('staff') else '/settings/printing' }}" {% if active_tab == 'settings' %}aria-current="page"{% endif %}>{{ icon('settings') }} Настройки</a>
         <form action="/logout" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ icon('logout') }} Выйти</button></form>
       </div>
     </details>

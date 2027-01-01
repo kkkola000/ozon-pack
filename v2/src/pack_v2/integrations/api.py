@@ -58,6 +58,12 @@ class ActiveAccount(Revision):
     active: StrictBool
 
 
+def _owner(request: Request, token: str | None = None):
+    saved = manager(request, token)
+    saved.user.require("integrations")
+    return saved
+
+
 def _done(notice: str):
     return RedirectResponse("/settings?tab=accounts&notice=" + notice, 303)
 
@@ -67,12 +73,12 @@ def build_router() -> APIRouter:
 
     @router.get("/api/v2/accounts")
     def accounts(request: Request):
-        saved = manager(request)
+        saved = _owner(request)
         return [asdict(a) for a in request.app.state.connections.list_accounts(saved.user)]
 
     @router.post("/api/v2/accounts", status_code=201)
     def create(request: Request, payload: CreateAccount):
-        saved = manager(request, request.headers.get("x-csrf-token", ""))
+        saved = _owner(request, request.headers.get("x-csrf-token", ""))
         account_id = request.app.state.connections.create(
             saved.user,
             payload.title,
@@ -84,7 +90,7 @@ def build_router() -> APIRouter:
 
     @router.patch("/api/v2/accounts/{account_id}")
     def update(request: Request, account_id: UUID, payload: UpdateAccount):
-        saved = manager(request, request.headers.get("x-csrf-token", ""))
+        saved = _owner(request, request.headers.get("x-csrf-token", ""))
         request.app.state.connections.update(
             saved.user,
             account_id,
@@ -97,13 +103,13 @@ def build_router() -> APIRouter:
 
     @router.post("/api/v2/accounts/{account_id}/active")
     def active(request: Request, account_id: UUID, payload: ActiveAccount):
-        saved = manager(request, request.headers.get("x-csrf-token", ""))
+        saved = _owner(request, request.headers.get("x-csrf-token", ""))
         request.app.state.connections.set_active(saved.user, account_id, payload.revision, payload.active)
         return {"status": "saved"}
 
     @router.post("/api/v2/accounts/{account_id}/check")
     def check(request: Request, account_id: UUID, payload: Revision):
-        saved = manager(request, request.headers.get("x-csrf-token", ""))
+        saved = _owner(request, request.headers.get("x-csrf-token", ""))
         results = request.app.state.connections.verify(saved.user, account_id, payload.revision)
         return {"results": results}
 
@@ -116,7 +122,7 @@ def build_router() -> APIRouter:
         client_id: Annotated[str, Form(max_length=128)] = "",
         marketplace: Annotated[Literal["ozon", "yandex", "avito", "wildberries"], Form()] = "ozon",
     ):
-        saved = manager(request, csrf)
+        saved = _owner(request, csrf)
         try:
             request.app.state.connections.create(
                 saved.user, title, client_id, SecretStr(api_key), marketplace=marketplace
@@ -141,7 +147,7 @@ def build_router() -> APIRouter:
         title: Annotated[str, Form(max_length=200)],
         api_key: Annotated[str, Form()] = "",
     ):
-        saved = manager(request, csrf)
+        saved = _owner(request, csrf)
         try:
             request.app.state.connections.update(saved.user, account_id, revision, title, SecretStr(api_key))
         except DomainError as exc:
@@ -156,13 +162,13 @@ def build_router() -> APIRouter:
         revision: Annotated[int, Form(ge=0)],
         active: Annotated[bool, Form()],
     ):
-        saved = manager(request, csrf)
+        saved = _owner(request, csrf)
         request.app.state.connections.set_active(saved.user, account_id, revision, active)
         return _done("active")
 
     @router.post("/settings/accounts/{account_id}/warehouses")
     def warehouse_form(request: Request, account_id: UUID, csrf: Annotated[str, Form()]):
-        saved = manager(request, csrf)
+        saved = _owner(request, csrf)
         try:
             request.app.state.orders.warehouses.manual(saved.user, account_id)
         except DomainError as exc:
@@ -173,7 +179,7 @@ def build_router() -> APIRouter:
     def check_form(
         request: Request, account_id: UUID, csrf: Annotated[str, Form()], revision: Annotated[int, Form(ge=0)]
     ):
-        saved = manager(request, csrf)
+        saved = _owner(request, csrf)
         request.app.state.connections.verify(saved.user, account_id, revision)
         return _done("checked")
 

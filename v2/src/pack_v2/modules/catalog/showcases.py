@@ -36,6 +36,8 @@ HEADERS = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Re
 
 
 def check(user):
+    user.require("purchase_cost")
+    user.require("export")
     if user.account_ids is not None or user.warehouse_ids is not None:
         raise Forbidden("Для публикации нужен доступ ко всем кабинетам и складам")
 

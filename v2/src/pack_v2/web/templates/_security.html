@@ -1,0 +1,39 @@
+{% macro value(k,v) -%}
+  {% if v is none %}Все{% elif v is boolean %}{{ 'Да' if v else 'Нет' }}{% elif v is string %}{{ roles.get(v,v) if k=='role' else v }}
+  {% else %}{% for entry in v %}{{ sections.get(entry,entry) if k=='sections' else entry }}{{ ', ' if not loop.last }}{% else %}Нет{% endfor %}{% endif %}
+{%- endmacro %}
+<section class="panel">
+  <div class="section-heading"><h2>Контроль входа</h2><a class="btn small" href="/settings?tab=security{% if security.rights_only %}&amp;events=rights{% endif %}">Обновить</a></div>
+  {% if security.limited or security.failed >= 5 %}
+  <p class="notice error" role="alert">За последние 15 минут было несколько отказов входа или сработало ограничение. Проверьте события ниже.</p>
+  {% endif %}
+  <p>За 15 минут · неудачных входов <b>{{ security.failed }}</b> · срабатываний лимита <b>{{ security.limited }}</b></p>
+  <p class="muted small">Данные на момент открытия страницы. Время указано по Москве.</p>
+  <h3>Ключи шифрования</h3>
+  {% if security.purpose_count %}<p>Раздельные ключи активны · назначений {{ security.purpose_count }}. {{ 'Сохранена история ключей.' if security.rotating else '' }}</p>
+  {% else %}<p>Используется основной ключ. Набор раздельных ключей не подключён.</p>{% endif %}
+  <p class="muted small">Смена ключей выполняется на сервере. Панель не показывает их значения.</p>
+</section>
+<section class="panel">
+  <div class="section-heading"><h2>Активные сеансы · {{ security.sessions|length }}</h2>
+  {% if security.sessions|length > 1 %}<button type="button" class="btn" data-revoke="others">Завершить все, кроме текущего</button>{% endif %}</div>
+  <p hidden data-security-error class="notice error" role="alert"></p>
+  <div class="table-scroll"><table><thead><tr><th>Сотрудник</th><th>Приложение</th><th>Вход</th><th>Окончание</th><th>Управление</th></tr></thead><tbody>
+  {% for s in security.sessions %}<tr><td>{{ s.login }}</td><td>{{ s.channel }}</td><td>{{ msk(s.created) }}</td><td>{{ msk(s.expires) }}</td>
+  <td>{% if s.current %}<span class="badge ok">Текущий сеанс</span>{% else %}
+  <button type="button" class="btn small" data-revoke="one" data-id="{{ s.id }}">Завершить</button>
+  <button type="button" class="btn small" data-revoke="user" data-id="{{ s.uid }}">Все у сотрудника, кроме текущего</button>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+<section class="panel"><h2>Последние события безопасности</h2>
+<div class="tabs">
+  <a class="tab {{ 'active' if not security.rights_only }}" href="/settings?tab=security">Все события</a>
+  <a class="tab {{ 'active' if security.rights_only }}" href="/settings?tab=security&amp;events=rights">Изменения прав</a>
+</div>
+<p class="muted small">До 100 записей. Раскройте изменения, чтобы сравнить права до и после сохранения.</p>
+<div class="table-scroll"><table><thead><tr><th>Время</th><th>Кто</th><th>Событие</th><th>Сотрудник</th></tr></thead><tbody>
+{% for e in security.events %}<tr><td>{{ msk(e.time) }}</td><td>{{ e.actor }}</td><td>{{ e.label }}
+{% if e.delta %}<details><summary>Изменения</summary>
+{% for label,k,a,b in e.delta %}<p><b>{{ label }}</b> · {{ value(k,a) }} → {{ value(k,b) }}</p>{% endfor %}</details>{% endif %}</td><td>{{ e.subject }}</td></tr>
+{% else %}<tr><td colspan="4">Событий пока нет</td></tr>{% endfor %}
+</tbody></table></div></section>

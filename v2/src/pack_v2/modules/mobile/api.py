@@ -39,6 +39,7 @@ def build_router():
             payload.password.get_secret_value(),
             request.client.host if request.client else "unknown",
             None,
+            mobile=True,
         )
         if token is None:
             from fastapi import HTTPException

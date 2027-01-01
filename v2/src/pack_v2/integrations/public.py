@@ -302,7 +302,7 @@ class Connections:
     def create(
         self, actor: Principal, title: str, client_id: str, api_key: SecretStr, *, marketplace="ozon"
     ) -> UUID:
-        _manager(actor)
+        actor.require("integrations")
         if marketplace not in MARKET_TITLES:
             raise DomainError("Площадка не поддерживается")
         title, api_key_bytes = _title(title), _key(api_key, marketplace)
@@ -341,7 +341,7 @@ class Connections:
             raise Conflict(f"Кабинет с этим {name} уже добавлен. Найдите его в списке кабинетов") from exc
 
     def import_legacy_account(self, tx, actor, row):
-        _manager(actor)
+        actor.require("integrations")
         market = row["marketplace"]
         if market not in ("ozon", "yandex", "avito"):
             raise DomainError("Не поддерживается площадка старого кабинета")
@@ -385,7 +385,7 @@ class Connections:
         *,
         client_secret: SecretStr | None = None,
     ) -> None:
-        _manager(actor)
+        actor.require("integrations")
         title = _title(title)
         if api_key is not None and client_secret is not None:
             raise DomainError("Укажите один ключ выбранной площадки")
@@ -417,7 +417,7 @@ class Connections:
             store.audit(tx, actor.id, saved.id, "account_credentials_updated" if raw else "account_updated")
 
     def set_active(self, actor: Principal, account_id: UUID, revision: int, active: bool) -> None:
-        _manager(actor)
+        actor.require("integrations")
         with self.db.transaction() as tx:
             saved = store.account(tx, account_id, lock=True)
             self._revision(saved, revision)
@@ -425,7 +425,7 @@ class Connections:
             store.audit(tx, actor.id, saved.id, "account_enabled" if active else "account_disabled")
 
     def list_accounts(self, actor: Principal) -> list[AccountView]:
-        _manager(actor)
+        actor.require("integrations")
         now, result = datetime.now(UTC), []
         with self.db.transaction() as tx:
             accounts, secrets, checks = store.listing(tx)
@@ -474,7 +474,7 @@ class Connections:
         return result
 
     def verify(self, actor: Principal, account_id: UUID, revision: int) -> list[dict]:
-        _manager(actor)
+        actor.require("integrations")
         now = datetime.now(UTC)
         with self.db.transaction() as tx:
             saved = store.account(tx, account_id, lock=True)
