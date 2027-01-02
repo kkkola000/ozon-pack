@@ -292,12 +292,13 @@ def build_router():
         )
 
     @router.get("/returns/trip/print")
-    def trip_print(request: Request, account_id: AccountFilter = None):
+    def trip_print(request: Request, account_id: AccountFilter = None, preview: bool = False):
         saved = actor(request)
         snapshot = request.app.state.returns.trip_snapshot(saved.user, account_id)
         return render(
             request,
-            "return_trip.html",
+            "_return_trip_preview.html" if preview else "return_trip.html",
+            preview=preview,
             saved=saved,
             title="Лист получения возвратов",
             active_tab="returns",

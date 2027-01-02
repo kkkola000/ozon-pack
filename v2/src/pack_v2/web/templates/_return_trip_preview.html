@@ -1,0 +1,36 @@
+{% from '_icons.html' import icon %}
+<section class="orders-sheet-preview" data-a4-print='{{ print_spec|tojson }}' data-a4-auto="{{ 'true' if rows and not preview else 'false' }}">
+  <div class="orders-sheet-content"><div class="orders-sheet-paper">
+    <div class="picking-sheet trip-sheet">
+      <header><h1>Лист получения возвратов</h1><p>К выдаче: {{ rows|length }}</p></header>
+      {% if rows %}
+      <table>
+        <thead><tr><th>Номер отправления /<br> Возврат</th><th>Фото / Товары</th><th>Кабинет /<br> Склад отгрузки</th></tr></thead>
+        <tbody>
+        {% for row in rows %}
+          {% for item in row['items'] or [none] %}
+          <tr>
+            <td><b>{{ row.posting_number }}</b><div class="postings">{{ row.external_id }}</div></td>
+            <td><div class="trip-product">
+              {% if item and item.image_url and item.image_url.startswith('https://') %}
+                <img src="{{ item.image_url }}" width="57" height="76" alt="" referrerpolicy="no-referrer">
+              {% else %}<span>—</span>{% endif %}
+              {% if item %}<div><b>{{ item.name }}</b><div>Артикул {{ item.article or '—' }}</div>{{ item.quantity }} шт.</div>{% else %}<div>—</div>{% endif %}
+            </div></td>
+            <td>{{ markets.get(row.marketplace,row.marketplace) }} · {{ row.account_title }}<div>{{ row.warehouse or '—' }}</div></td>
+          </tr>
+          {% endfor %}
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<p>Возвратов к получению нет.</p>{% endif %}
+    </div>
+  </div></div>
+  <footer class="orders-sheet-footer">
+    <p class="notice no-print" data-a4-status role="status" hidden></p>
+    <div class="sheet-actions">
+      <a class="btn" href="/returns/trip.pdf{{ '?account_id=' ~ print_spec.account_id if print_spec.account_id else '' }}">{{ icon('download') }} Сохранить</a>
+      <button type="button" class="btn primary" data-a4-button {% if not rows %}disabled{% endif %}>{{ icon('print') }} Печать</button>
+    </div>
+  </footer>
+</section>

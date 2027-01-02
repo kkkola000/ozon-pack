@@ -354,7 +354,19 @@ def test_multipage_return_trip_uses_separate_printer(printing, operations, owner
     operations[2][2].return_rows = [return_raw(str(i), "ArrivedAtReturnPlace") for i in range(100, 180)]
     sync_returns(operations, owner)
     page, calls = print_page
-    page.goto("/returns/trip/print")
+    page.goto("/returns")
+    url = page.url
+    trigger = page.locator("[data-orders-sheet]")
+    dialog = page.locator("[data-orders-sheet-dialog]")
+    trigger.click()
+    expect(dialog.locator(".trip-product")).to_have_count(80)
+    assert page.url == url and not calls
+    page.keyboard.press("Escape")
+    expect(dialog).not_to_be_visible()
+    trigger.click()
+    expect(dialog.locator(".trip-product")).to_have_count(80)
+    assert not calls
+    dialog.locator("[data-a4-button]").click()
     expect(page.locator("[data-a4-status]")).to_contain_text("Задание отправлено")
     assert len(calls) == 1 and calls[0][0]["printer"] == "CZ"
     import base64

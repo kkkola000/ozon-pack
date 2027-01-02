@@ -5,7 +5,7 @@
   <div class="section-heading returns-heading">
     <h1>Возвраты</h1>
     <div class="returns-heading-actions">
-      {% if selected_tab == 'pickup' %}<a class="btn" target="_blank" rel="noopener" href="/returns/trip/print{{ '?account_id=' ~ selected_account if selected_account else '' }}">{{ icon('file') }} Лист для поездки А4</a>{% endif %}
+      {% if selected_tab == 'pickup' %}<a class="btn" aria-haspopup="dialog" aria-controls="orders-sheet-dialog" data-orders-sheet="returns" href="/returns/trip/print{{ '?account_id=' ~ selected_account if selected_account else '' }}">{{ icon('file') }} Лист для поездки А4</a>{% endif %}
       <button class="btn" type="button" data-returns-sync>{{ icon('refresh') }} Обновить возвраты</button>
     </div>
   </div>
@@ -67,4 +67,5 @@
   </details>{% endif %}
   {% endif %}
 </section>
+{% if selected_tab == 'pickup' %}{% with sheet_title='Лист возвратов' %}{% include '_sheet_dialog.html' %}{% endwith %}{% endif %}
 {% endblock %}

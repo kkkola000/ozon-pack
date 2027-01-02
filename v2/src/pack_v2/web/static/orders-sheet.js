@@ -4,6 +4,9 @@
   const dialog = document.querySelector('[data-orders-sheet-dialog]');
   if (!trigger || !dialog) return;
   const content = dialog.querySelector('[data-orders-sheet-content]');
+  const returns = trigger.dataset.ordersSheet === 'returns';
+  const sheet = returns ? 'лист возвратов' : 'лист заказов';
+  const section = returns ? 'Возвраты' : 'Сборка';
   let pending;
 
   function message(text, error = false) {
@@ -16,22 +19,22 @@
     event.preventDefault();
     if (dialog.open) return;
     const controller = new AbortController(); pending = controller;
-    message('Готовим лист заказов…');
+    message(`Готовим ${sheet}…`);
     dialog.showModal(); document.body.classList.add('orders-sheet-is-open');
     const url = new URL(trigger.href); url.searchParams.set('preview', 'true');
     const timer = setTimeout(() => controller.abort(), 30000);
     try {
       const response = await fetch(url, {signal:controller.signal});
-      if (response.redirected || [401, 403].includes(response.status)) throw new Error('Проверьте вход и доступ к разделу «Сборка»');
-      if (!response.ok) throw new Error('Не удалось загрузить лист заказов. Закройте окно и попробуйте снова');
+      if (response.redirected || [401, 403].includes(response.status)) throw new Error(`Проверьте вход и доступ к разделу «${section}»`);
+      if (!response.ok) throw new Error(`Не удалось загрузить ${sheet}. Закройте окно и попробуйте снова`);
       const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
       const preview = doc.querySelector('[data-a4-print]');
-      if (!preview) throw new Error('Не удалось получить лист заказов. Обновите страницу и попробуйте снова');
+      if (!preview) throw new Error(`Не удалось получить ${sheet}. Обновите страницу и попробуйте снова`);
       if (!dialog.open || pending !== controller) return;
       content.replaceChildren(preview);
       window.PackA4.attach(preview);
     } catch (error) {
-      if (dialog.open && pending === controller) message(controller.signal.aborted ? 'Лист заказов загружается слишком долго. Закройте окно и попробуйте снова' : error.message, true);
+      if (dialog.open && pending === controller) message(controller.signal.aborted ? `Слишком долго загружается ${sheet}. Закройте окно и попробуйте снова` : error.message, true);
     } finally { clearTimeout(timer); if (pending === controller) pending = null; }
   });
   dialog.querySelector('[data-orders-sheet-close]').addEventListener('click', () => dialog.close());

@@ -38,10 +38,7 @@
 </div><footer class="assembly-modal-footer"><span class="muted" data-assembly-footer></span><button class="btn" type="button" data-assembly-action="complete" disabled>Завершить сборку</button><a class="btn" href="/pack" data-assembly-queue hidden>К очереди</a></footer>
 </section>
 </div>
-<dialog class="orders-sheet-dialog" id="orders-sheet-dialog" data-orders-sheet-dialog aria-labelledby="orders-sheet-title">
-  <header class="orders-sheet-dialog-heading"><div><span class="small muted">Документ А4</span><h2 id="orders-sheet-title">Лист заказов</h2></div><button class="btn icon-only" type="button" data-orders-sheet-close aria-label="Закрыть лист заказов">{{ icon('close') }}</button></header>
-  <div class="orders-sheet-dialog-body" data-orders-sheet-content></div>
-</dialog>
+{% with sheet_title='Лист заказов' %}{% include '_sheet_dialog.html' %}{% endwith %}
 {% if user.role in ('owner', 'admin') %}
 <dialog class="orders-sheet-dialog" id="assembly-completed-dialog" data-completed-dialog aria-labelledby="assembly-completed-title">
   <header class="orders-sheet-dialog-heading">
