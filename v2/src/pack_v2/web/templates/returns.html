@@ -32,11 +32,11 @@
       {% if group.account.marketplace == 'ozon' and group.account.active %}<a class="btn small" target="_blank" rel="noopener" href="/returns/ozon/{{ group.account.id }}/giveout.pdf">{{ icon('scan') }} Штрихкод выдачи</a>{% endif %}
     </div>
     <div class="panel returns-table"><div class="table-scroll"><table>
-      <thead><tr><th>Номер отправления / Возврат</th><th>Фото / Товары</th><th>Кабинет / Пункт выдачи</th><th>Статус площадки</th><th>Забрать до</th></tr></thead>
+      <thead><tr><th>Номер отправления / Возврат</th><th>Фото / Товары</th><th>Кабинет / Пункт выдачи / Склад</th><th>Статус площадки</th><th>Забрать до</th></tr></thead>
       <tbody>{% for row in group.rows %}<tr data-return-id="{{ row.id }}">
         <td>{{ return_posting(row) }}<div class="muted small">{{ row.external_id }}</div>{% if row.act_id %}<a class="small" href="/returns/acts/{{ row.act_id }}">В акте</a>{% endif %}</td>
         <td>{{ products(row['items']) }}</td>
-        <td><b>{{ row.account_title }}</b><div class="muted small">{{ row.place or '—' }}</div></td>
+        <td><b>{{ row.account_title }}</b><div class="muted small">{{ row.place or '—' }}</div><div class="muted small">{{ row.warehouse or '—' }}</div></td>
         <td><span class="badge warn">{{ row.status_label }}</span></td><td>{{ msk(row.pickup_until) }}{{ ' МСК' if row.pickup_until else '' }}</td>
       </tr>{% endfor %}</tbody>
     </table></div></div>

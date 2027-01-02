@@ -1,3 +1,40 @@
-{% extends 'base.html' %}{% block content %}
-<section class="panel" data-a4-print='{{ print_spec|tojson }}' data-a4-auto="true"><div class="catalog-filters no-print"><button type="button" class="btn small" data-a4-button>Печать А4</button><p class="notice" data-a4-status role="status" hidden></p></div><h1>Лист получения возвратов</h1><table><thead><tr><th>Отправление</th><th>Кабинет / Пункт выдачи</th><th>Товары</th><th>Забрать до</th></tr></thead><tbody>{% for row in rows %}<tr><td>{{ row.posting_number }}</td><td>{{ row.account_title }}<div>{{ row.place or '—' }}</div></td><td>{% for item in row['items'] %}<div>{{ item.name }} · {{ item.quantity }} шт.</div>{% endfor %}</td><td>{{ msk(row.pickup_until) }}</td></tr>{% else %}<tr><td colspan="4">Возвратов к получению нет.</td></tr>{% endfor %}</tbody></table></section>
-{% endblock %}
+<!doctype html>
+<html lang="ru"><head><meta name="csrf-token" content="{{ csrf }}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Лист получения возвратов</title><link rel="stylesheet" href="/static-v2/assembly-sheet.css?v={{ version }}"><link rel="stylesheet" href="/static-v2/orders-sheet.css?v={{ version }}"><link rel="stylesheet" href="/static-v2/picking-sheet.css?v={{ version }}"><script src="/static-v2/printing.js?v={{ version }}" defer></script><script src="/static-v2/document-print.js?v={{ version }}" defer></script></head>
+<body>
+{% from '_icons.html' import icon %}{% include '_icon_sprite.html' %}
+<section class="orders-sheet-preview" data-a4-print='{{ print_spec|tojson }}' data-a4-auto="{{ 'true' if rows else 'false' }}">
+  <div class="orders-sheet-content"><div class="orders-sheet-paper">
+    <div class="picking-sheet trip-sheet">
+      <header><h1>Лист получения возвратов</h1><p>К выдаче: {{ rows|length }}</p></header>
+      {% if rows %}
+      <table>
+        <thead><tr><th>Номер отправления /<br> Возврат</th><th>Фото / Товары</th><th>Кабинет /<br> Склад отгрузки</th></tr></thead>
+        <tbody>
+        {% for row in rows %}
+          {% for item in row['items'] or [none] %}
+          <tr>
+            <td><b>{{ row.posting_number }}</b><div class="postings">{{ row.external_id }}</div></td>
+            <td><div class="trip-product">
+              {% if item and item.image_url and item.image_url.startswith('https://') %}
+                <img src="{{ item.image_url }}" width="57" height="76" alt="" referrerpolicy="no-referrer">
+              {% else %}<span>—</span>{% endif %}
+              {% if item %}<div><b>{{ item.name }}</b><div>Артикул {{ item.article or '—' }}</div>{{ item.quantity }} шт.</div>{% else %}<div>—</div>{% endif %}
+            </div></td>
+            <td>{{ markets.get(row.marketplace,row.marketplace) }} · {{ row.account_title }}<div>{{ row.warehouse or '—' }}</div></td>
+          </tr>
+          {% endfor %}
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<p>Возвратов к получению нет.</p>{% endif %}
+    </div>
+  </div></div>
+  <footer class="orders-sheet-footer">
+    <p class="notice no-print" data-a4-status role="status" hidden></p>
+    <div class="sheet-actions">
+      <a class="btn" href="/returns/trip.pdf{{ '?account_id=' ~ print_spec.account_id if print_spec.account_id else '' }}">{{ icon('download') }} Сохранить</a>
+      <button type="button" class="btn primary" data-a4-button {% if not rows %}disabled{% endif %}>{{ icon('print') }} Печать</button>
+    </div>
+  </footer>
+</section>
+</body></html>

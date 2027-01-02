@@ -302,6 +302,7 @@ def build_router():
             title="Лист получения возвратов",
             active_tab="returns",
             rows=snapshot["rows"],
+            markets=MARKET_TITLES,
             print_spec={
                 "kind": "returns:sheet",
                 "basis": snapshot["basis"],

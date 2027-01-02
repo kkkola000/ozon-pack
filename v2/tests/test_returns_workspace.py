@@ -148,6 +148,7 @@ def test_pickup_lists_are_grouped_and_account_filter_is_preserved(operations, ow
     browser.goto("http://testserver/returns")
     expect(browser.get_by_role("navigation", name="Разделы возвратов").get_by_role("link")).to_have_count(2)
     expect(browser.locator("[data-return-group]")).to_have_count(2)
+    expect(browser.locator(".returns-table th").nth(2)).to_have_text("Кабинет / Пункт выдачи / Склад")
     expect(browser.locator("[data-shipment-secondary]")).to_have_text("ii50082908916")
     expect(browser.locator("[data-return-barcode]")).to_have_count(2)
     expect(browser.locator("[data-return-sticker]")).to_have_count(0)
@@ -379,6 +380,8 @@ def test_act_autosaves_drafts_in_order_and_copies_only_posting(operations, owner
     browser.goto(f"http://testserver/returns/acts/{act_id}")
     act = browser.locator("[data-return-act]")
     rows = act.locator("[data-return-line]")
+    expect(act.locator(".return-act-lines th").nth(2)).to_have_text("Склад")
+    expect(rows.first.locator(".act-warehouse")).to_have_count(1)
     expect(act.locator("[data-return-save]")).to_have_count(0)
     expect(rows.first.locator("[data-shipment-secondary]")).to_have_text("ii50082908916")
     assert {node.strip() for node in rows.locator("[data-return-barcode]").all_text_contents()} == {

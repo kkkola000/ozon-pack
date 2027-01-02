@@ -22,3 +22,8 @@
  .picking-sheet th { background:var(--surface,#f3f4f6); color:var(--muted,#536073); }
  .picking-sheet header p { color:var(--muted,#536073); }
 }
+.picking-sheet.trip-sheet th:first-child { width:52mm; }
+.picking-sheet.trip-sheet th:last-child { width:55mm; text-align:left; }
+.trip-product { display:grid; grid-template-columns:15.08mm minmax(0,1fr); align-items:center; gap:3mm; }
+.trip-product > span { text-align:center; }
+.orders-sheet-footer a.btn { display:inline-flex; align-items:center; gap:9px; padding:10px 15px; border:1px solid #d3d3d3; border-radius:10px; text-decoration:none; color:#000; font:600 13px/1.4 Arial,sans-serif; }

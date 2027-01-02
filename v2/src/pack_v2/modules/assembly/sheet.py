@@ -1,59 +1,17 @@
 """Picking-list PDF matching the four-column preview, including 3:4 photographs."""
 
-import io
-from pathlib import Path
-
-from fpdf import FPDF
-
 from pack_v2.integrations import product_images
 from pack_v2.integrations.contracts import market_title
 from pack_v2.shared.errors import DomainError
-
-MARGIN, PADDING, LINE = 12, 2.65, 4.76
-PHOTO = (15.08, 20.11)
-HEADER_HEIGHT = 10.85
+from pack_v2.shared.sheet_pdf import HEADER_HEIGHT, LINE, MARGIN, PADDING, PHOTO, SheetPDF
 
 
-class PickingPDF(FPDF):
+class PickingPDF(SheetPDF):
+    titles = ("ФОТО", "ТОВАР / ОТПРАВЛЕНИЯ", "КАБИНЕТ / СКЛАД", "КОЛ-ВО")
+
     def __init__(self, paper=(210, 297)):
-        super().__init__(format=paper)
+        super().__init__(paper)
         self.widths = (22, self.w - 2 * MARGIN - 22 - 45 - 18, 45, 18)
-        self.set_margins(MARGIN, MARGIN, MARGIN)
-        self.c_margin = 0  # Explicit cell padding matches the HTML preview.
-        self.set_auto_page_break(False)
-        fonts = Path(__file__).resolve().parents[2] / "web" / "static" / "vendor"
-        self.add_font("Pack", fname=str(fonts / "DejaVuSans.ttf"))
-        self.add_font("Pack", style="B", fname=str(fonts / "DejaVuSans-Bold.ttf"))
-        self.add_page()
-
-    def lines(self, text, width, style="", size=9):
-        self.set_font("Pack", style=style, size=size)
-        return self.multi_cell(width, LINE, str(text), dry_run=True, output="LINES")
-
-    def table_header(self):
-        y = self.get_y()
-        self.set_fill_color(247, 245, 244)
-        self.rect(MARGIN, y, sum(self.widths), HEADER_HEIGHT, style="F")
-        self.set_font("Pack", style="B", size=7.5)
-        self.set_text_color(106, 106, 106)
-        x = MARGIN
-        for title, width in zip(
-            ("ФОТО", "ТОВАР / ОТПРАВЛЕНИЯ", "КАБИНЕТ / СКЛАД", "КОЛ-ВО"), self.widths, strict=True
-        ):
-            self.set_xy(x + PADDING, y + 3.45)
-            self.cell(width - 2 * PADDING, 4, title, align="C" if title == "КОЛ-ВО" else "L")
-            x += width
-        self.rule(y + HEADER_HEIGHT)
-        self.set_y(y + HEADER_HEIGHT)
-
-    def rule(self, y):
-        self.set_draw_color(211, 211, 211)
-        self.set_line_width(0.18)
-        self.line(MARGIN, y, self.w - MARGIN, y)
-
-    def next_page(self):
-        self.add_page()
-        self.table_header()
 
     def product_lines(self, item):
         width = self.widths[1] - 2 * PADDING
@@ -104,19 +62,7 @@ class PickingPDF(FPDF):
     def draw_row(self, item, photo, product, cabinet, height, continuation):
         y = self.get_y()
         self.set_text_color(0, 0, 0)
-        if photo:
-            self.image(
-                io.BytesIO(photo),
-                x=MARGIN + PADDING,
-                y=y + (height - PHOTO[1]) / 2,
-                w=PHOTO[0],
-                h=PHOTO[1],
-                keep_aspect_ratio=True,
-            )
-        else:
-            self.set_font("Pack", size=9)
-            self.set_xy(MARGIN + PADDING, y + (height - LINE) / 2)
-            self.cell(PHOTO[0], LINE, "—", align="C")
+        self.photo(photo, MARGIN + PADDING, y, height)
         product_x = MARGIN + self.widths[0] + PADDING
         line_y = y + (height - sum(v[3] for v in product)) / 2
         for text, style, size, h in product:

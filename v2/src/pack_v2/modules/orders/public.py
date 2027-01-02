@@ -131,6 +131,20 @@ class Orders:
         return dict(tx.execute(select(Shipment.id, Shipment.state).where(Shipment.id.in_(ids))).all())
 
     @staticmethod
+    def return_warehouses(tx, accounts, shipment_ids):
+        from .models import Shipment
+
+        if not shipment_ids:
+            return {}
+        return dict(
+            tx.execute(
+                select(Shipment.id, Shipment.warehouse_name).where(
+                    Shipment.id.in_(shipment_ids), Shipment.account_id.in_(accounts)
+                )
+            ).all()
+        )
+
+    @staticmethod
     def return_link(
         tx, account_id, posting_number=None, external_order_id=None, order_number=None, *, wb_items=None
     ):

@@ -482,3 +482,46 @@ def test_legacy_frozen_html_job_stays_recoverable_without_regeneration(printing,
     assert printing.html_file(owner, UUID(job["id"])) == legacy
     with db.transaction() as tx:
         assert len(list(tx.scalars(select(PrintJob)))) == 1
+
+
+def test_return_sheet_keeps_separate_positions_and_photos(sheet_photos):
+    from pack_v2.modules.returns.sheet import pdf
+
+    item = dict(name="Коляска", article="AB-05", quantity=2, image_url="https://example.org/photo")
+    row = dict(
+        posting_number="123-45",
+        external_id="RET-1",
+        marketplace="ozon",
+        account_title="Магазин",
+        warehouse="Север",
+        items=[item, item],
+    )
+    page = PdfReader(io.BytesIO(pdf([row]))).pages[0]
+    content = page.extract_text()
+    assert len(page.images) == 1
+    assert "СКЛАД ОТГРУЗКИ" in content
+    for value in ("123-45", "RET-1", "Север", "Коляска", "AB-05", "2 шт."):
+        assert content.count(value) == 2
+
+
+def test_return_shipment_warehouse_on_pickup_and_act(operations, owner, db):
+    from pack_v2.modules.orders.models import Shipment
+
+    service = operations[0]
+    remote = operations[2][2]
+    remote.return_rows = [return_raw("100", "ArrivedAtReturnPlace")]
+    synced = sync_returns(operations, owner)
+    with db.transaction() as tx:
+        record = tx.get(ReturnRecord, UUID(synced[0]["id"]))
+        tx.get(Shipment, record.shipment_id).warehouse_name = "Север"
+    pickup = service.trip_snapshot(owner)["rows"][0]
+    assert pickup["warehouse"] == "Север"
+    assert pickup["place"] != pickup["warehouse"]
+    remote.return_rows = [return_raw()]
+    sync_returns(operations, owner)
+    act_data = service.create_act(
+        owner, uuid4(), operations[2][3], datetime.now(UTC).date(), [UUID(pickup["id"])]
+    )["act"]
+    assert act_data["lines"][0]["warehouse"] == "Север"
+    page = PdfReader(io.BytesIO(service.act_pdf_data(act_data))).pages[0]
+    assert "Север" in page.extract_text()

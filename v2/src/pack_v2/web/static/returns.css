@@ -71,7 +71,7 @@
 .return-act-footer { justify-content:space-between; margin:20px 0; }
 .return-act-lines { padding:0; overflow:hidden; }
 .return-act-lines td { vertical-align:middle; }
-.return-act-lines :is(th,td):nth-child(3) { text-align:center; font-variant-numeric:tabular-nums; }
+.return-act-lines :is(th,td):nth-child(4) { text-align:center; font-variant-numeric:tabular-nums; }
 .return-act-lines th:last-child { width:26%; }
 .return-act-lines :is(select,textarea) { display:block; width:100%; min-width:130px; height:42px; }
 .return-act-lines textarea { min-width:185px; }
@@ -87,7 +87,8 @@
   .return-act-lines tbody tr:last-child { border-bottom:0; }
   .return-act-lines tbody td { display:block; grid-column:1/-1; min-width:0; overflow-wrap:anywhere; padding:0; border:0; }
   .return-act-lines tbody td:first-child { grid-column:1; }
-  .return-act-lines tbody td:nth-child(3) { grid-column:2; grid-row:1; }
+  .return-act-lines .act-warehouse::before { content:'Склад: '; color:var(--muted); }
+  .return-act-lines tbody td:nth-child(4) { grid-column:2; grid-row:1; }
   .return-act-lines :is(select,textarea) { min-width:0; }
 }
 .return-posting { display:flex; align-items:center; gap:6px; }

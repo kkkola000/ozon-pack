@@ -1,12 +1,13 @@
 {% from '_shipment_ui.html' import return_posting %}
 <section class="panel return-act-lines">
   <div class="table-scroll"><table>
-    <thead><tr><th>Отправление</th><th>Товар</th><th>Количество / Принято</th><th>Отметка</th><th>Комментарий</th></tr></thead>
+    <thead><tr><th>Отправление</th><th>Товар</th><th>Склад</th><th>Количество / Принято</th><th>Отметка</th><th>Комментарий</th></tr></thead>
     <tbody>
       {% for line in act.lines %}
       <tr data-return-line="{{ line.id }}">
         <td>{{ return_posting(line) }}</td>
         <td><b>{{ line.name }}</b><div class="muted small">{{ line.article or '—' }}</div></td>
+        <td class="act-warehouse">{{ line.warehouse or '—' }}</td>
         <td>{{ line.quantity }} / <b data-line-scanned>{{ line.scanned }}</b></td>
         <td>
           {% if locked %}{{ 'Принят' if line.decision == 'accepted' else 'Не принят' if line.decision == 'rejected' else '—' }}

@@ -411,7 +411,7 @@ class Returns:
                 .offset((page - 1) * size)
                 .limit(size)
             ).all()
-            codes = self._barcodes(tx, accounts, rows)
+            codes = self._display_fields(tx, accounts, rows)
             return {
                 "items": [dict(self._record(r, accounts), **codes[r.id]) for r in rows],
                 "total": total,
@@ -511,9 +511,10 @@ class Returns:
             [
                 r["posting_number"],
                 r["account_title"],
-                r["place"],
-                r["pickup_until"],
-                [[i["name"], i["quantity"]] for i in r["items"]],
+                r["external_id"],
+                r["marketplace"],
+                r["warehouse"],
+                [[i["name"], i["quantity"], i.get("article"), i.get("image_url")] for i in r["items"]],
             ]
             for r in rows
         ]
@@ -521,24 +522,9 @@ class Returns:
 
     @staticmethod
     def trip_pdf_rows(rows):
-        from pack_v2.shared.pdf_table import document
+        from .sheet import pdf
 
-        return document(
-            "Лист получения возвратов",
-            ["Отправление", "Кабинет / Пункт выдачи", "Товары", "Забрать до"],
-            [
-                [
-                    r["posting_number"],
-                    r["account_title"] + "\n" + (r["place"] or "—"),
-                    "\n".join(i["name"] + " × " + str(i["quantity"]) for i in r["items"]),
-                    r["pickup_until"].astimezone(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y")
-                    if r["pickup_until"]
-                    else "—",
-                ]
-                for r in rows
-            ],
-            (35, 50, 75, 25),
-        )
+        return pdf(rows)
 
     def act_pdf(self, actor, act_id, *, section="returns"):
         return self.act_pdf_data(self.detail(actor, act_id, section=section))
@@ -552,7 +538,7 @@ class Returns:
             title += " · Аннулирован"
         return document(
             title,
-            ["Отправление", "Товар", "Кол-во / Принято", "Отметка / Комментарий"],
+            ["Отправление", "Товар", "Склад", "Кол-во / Принято", "Отметка / Комментарий"],
             [
                 [
                     "\n".join(
@@ -566,6 +552,7 @@ class Returns:
                         )
                     ),
                     r["name"] + "\n" + (r["article"] or ""),
+                    r.get("warehouse") or "—",
                     f"{r['quantity']} / {r['scanned']}",
                     (
                         "Принят"
@@ -579,7 +566,7 @@ class Returns:
                 ]
                 for r in act["lines"]
             ],
-            (35, 70, 25, 55),
+            (35, 48, 30, 25, 47),
         )
 
     @staticmethod
@@ -724,10 +711,10 @@ class Returns:
             record = self._record(row, accounts)
         return {"act": act, "lines": lines, "record": record}
 
-    def _barcodes(self, tx, accounts, records):
-        labels = self.orders.return_label_barcodes(
-            tx, accounts, {record.shipment_id for record in records if record.shipment_id}
-        )
+    def _display_fields(self, tx, accounts, records):
+        shipment_ids = {record.shipment_id for record in records if record.shipment_id}
+        labels = self.orders.return_label_barcodes(tx, accounts, shipment_ids)
+        warehouses = self.orders.return_warehouses(tx, accounts, shipment_ids)
         codes = {}
         for record in records:
             # ReturnRecord.barcodes can also contain aliases for order and posting numbers.
@@ -743,7 +730,11 @@ class Returns:
             if label in aliases:
                 label = None
             sticker = next((v for v in record.barcodes if v and v != label and v not in aliases), None)
-            codes[record.id] = {"shipment_barcode": label, "return_barcode": sticker}
+            codes[record.id] = {
+                "shipment_barcode": label,
+                "return_barcode": sticker,
+                "warehouse": warehouses.get(record.shipment_id),
+            }
         return codes
 
     @staticmethod
@@ -893,7 +884,7 @@ class Returns:
                     ReturnRecord.id.in_({line.return_id for line in lines}),
                 )
             ).all()
-            codes = self._barcodes(tx, accounts, records)
+            codes = self._display_fields(tx, accounts, records)
             result["print_basis"] = document_basis([row.id, row.revision])
             result["lines"] = [
                 {
